@@ -1,0 +1,334 @@
+
+<!doctype html>
+
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, minimum-scale=1.0, initial-scale=1.0, user-scalable=yes">
+  <meta name="theme-color" content="#4F7DC9">
+  <meta charset="UTF-8">
+  <title>LoanSight: Proposal and Architecture</title>
+  <link rel="stylesheet" href="//fonts.googleapis.com/css?family=Source+Code+Pro:400|Roboto:400,300,400italic,500,700|Roboto+Mono">
+  <link rel="stylesheet" href="//fonts.googleapis.com/icon?family=Material+Icons">
+  <link rel="stylesheet" href="https://storage.googleapis.com/claat-public/codelab-elements.css">
+  <style>
+    .success {
+      color: #1e8e3e;
+    }
+    .error {
+      color: red;
+    }
+  </style>
+</head>
+<body>
+  <google-codelab-analytics gaid="UA-49880327-14" ga4id=""></google-codelab-analytics>
+  <google-codelab codelab-gaid=""
+                  codelab-ga4id=""
+                  id="loansight-proposal"
+                  title="LoanSight: Proposal and Architecture"
+                  environment="web"
+                  feedback-link="https://github.com/codeofduty3/loansight/issues">
+    
+      <google-codelab-step label="Overview" duration="2">
+        <p>LoanSight turns Fannie Mae Single-Family Loan Performance Data into origination-time default risk scores, and gives analysts an agent-driven app to score loans, review a watchlist and ask questions in plain English.</p>
+<p><strong>DAMG 7245 Big Data and Intelligent Analytics, Fall 2026 · Final Project Proposal</strong></p>
+<table>
+<tr><td colspan="2" rowspan="1"></td><td colspan="1" rowspan="1"></td></tr>
+<tr><td colspan="1" rowspan="1"><p>Team</p>
+</td><td colspan="1" rowspan="1"><p>Julio Sepulveda (data engineering), Kahan (ML and LLM/agents), Dany (cloud, app and QA)</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Proposal due</p>
+</td><td colspan="1" rowspan="1"><p>December 4, 2026</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Final delivery</p>
+</td><td colspan="1" rowspan="1"><p>December 18, 2026</p>
+</td></tr>
+</table>
+<p>The platform has four parts:</p>
+<ul>
+<li><strong>Data engineering:</strong> Airflow ingestion from the Fannie Mae API and HMDA into S3 bronze, silver and gold Parquet layers, with audit checks at every layer.</li>
+<li><strong>Machine learning:</strong> logistic regression (primary) and XGBoost (comparison), tested out of time.</li>
+<li><strong>Agents:</strong> a LangGraph router, a Risk Explainer and a Portfolio Analyst that queries the gold tables through an MCP server.</li>
+<li><strong>Application:</strong> a FastAPI backend on Render and a Streamlit front end on Streamlit Community Cloud.</li>
+</ul>
+<p>The full proposal is the <a href="https://github.com/codeofduty3/loansight#readme" target="_blank">repository README</a>.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="The problem" duration="2">
+        <p>Fannie Mae publishes loan-level origination details and month-by-month payment history. The data is valuable but hard to use:</p>
+<ul>
+<li><strong>Volume:</strong> one row per loan per month. The 2020 Q1 file alone is 8.46 GiB uncompressed and 28.3 million loan-month rows.</li>
+<li><strong>Format:</strong> pipe-delimited files with no header row and a layout that changes between releases (118 positions in the November 2026 glossary, 114 fields per row in the 2020 Q1 file).</li>
+<li><strong>Outcomes:</strong> default is only known after the payment history plays out, and 55% of 2020 Q1 loans prepaid within 36 months.</li>
+<li><strong>Access:</strong> analysts who are not data engineers cannot easily query the data or see why a model scored a loan as risky.</li>
+</ul>
+<p>Stakeholders: credit risk analysts, housing finance agencies, loss mitigation and servicing teams, regulators and researchers.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Data sources and scope" duration="3">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Source</p>
+</td><td colspan="1" rowspan="1"><p>Use</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Fannie Mae Single-Family Loan Performance Data, 2019–2021 vintages (12 quarters)</p>
+</td><td colspan="1" rowspan="1"><p>Model data</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>HMDA 2018–2020, aggregated to metro × year</p>
+</td><td colspan="1" rowspan="1"><p>Context shown in the app, not a model input</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Fannie Mae Selling Guide and data glossary</p>
+</td><td colspan="1" rowspan="1"><p>RAG corpus for the Risk Explainer</p>
+</td></tr>
+</table>
+<p><strong>Sampling:</strong> 20% of loans per quarter, selected with <code>hash(loan_id) % 5 = 0</code> in DuckDB, so every month of a sampled loan is kept. The sample has 2,340,895 loans out of 11,712,673.</p>
+<p><strong>Tested and dropped:</strong> FHFA house prices, BLS unemployment and FRED mortgage rates. They were joined and tested under a decision rule set before testing, and none passed it.</p>
+<p><strong>Access pattern:</strong> the Fannie Mae API uses OAuth client credentials and returns signed S3 links that expire in about an hour, so each download requests its link right before fetching.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Architecture" duration="3">
+        <p>The data flows in this order:</p>
+<ol type="1">
+<li><strong>Airflow</strong> (Docker, local) requests each quarter&#39;s signed link and lands the file in <strong>S3 bronze</strong>.</li>
+<li><strong>Spark on EMR Serverless or DuckDB</strong> (decision pending the instructor&#39;s guidance) parses, types and samples the data into <strong>silver</strong>, then builds the default label and features into <strong>gold</strong>.</li>
+<li>A training job fits the models and writes <strong>model artifacts</strong> and <strong>loan scores</strong>.</li>
+<li>An embedding job loads the Selling Guide into <strong>Chroma</strong>.</li>
+<li><strong>FastAPI</strong> on Render serves scores and runs the <strong>LangGraph agents</strong>.</li>
+<li><strong>Streamlit</strong> on Streamlit Community Cloud is the user interface.</li>
+</ol>
+<p>Secrets are host environment variables and GitHub Actions secrets. LLM traces go to LangSmith. The full system and data flow diagrams are in Section 5.3 of the README.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Bronze, silver and gold layers" duration="3">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Layer</p>
+</td><td colspan="1" rowspan="1"><p>Contents</p>
+</td><td colspan="1" rowspan="1"><p>Tables</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Bronze</p>
+</td><td colspan="1" rowspan="1"><p>Files exactly as downloaded, never edited</p>
+</td><td colspan="1" rowspan="1"><p><code>fannie/raw/{year}{quarter}.zip</code>, <code>hmda/raw/{year}.csv</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Silver</p>
+</td><td colspan="1" rowspan="1"><p>Typed, decoded, sampled Parquet, partitioned by acquisition year and quarter</p>
+</td><td colspan="1" rowspan="1"><p><code>fannie_origination</code> (1 row per loan), <code>fannie_performance</code> (1 row per loan-month), <code>hmda_clean</code></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Gold</p>
+</td><td colspan="1" rowspan="1"><p>Analysis-ready tables</p>
+</td><td colspan="1" rowspan="1"><p><code>loan_features</code>, <code>hmda_context</code>, <code>loan_scores</code>, <code>watchlist</code></p>
+</td></tr>
+</table>
+<p>Each quarter has a manifest with file name, size, checksum, row count and the DuckDB version used for the sampling hash. Loads are batch and quarterly: a rerun rebuilds only that quarter&#39;s partitions.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Default label" duration="3">
+        <ul>
+<li><strong>Loan age</strong> = months since first payment (field 15) + 1.</li>
+<li><strong>Default:</strong> within 36 months, 90+ days delinquent (field 40 ≥ 3) outside forbearance (field 102 ≠ F), or a default zero-balance code (02, 03, 09, 15).</li>
+<li><strong>Non-default exits:</strong> codes 06 and 16. Code 96 is censoring.</li>
+<li><strong>Primary population (conditional):</strong> loans that reach 36 months without prepaying, plus defaults.</li>
+<li><strong>Sensitivity (unconditional):</strong> all loans, with prepaid loans counted as non-defaults.</li>
+</ul>
+<p>2020 Q1 full file: 683,742 loans, unconditional default rate 2.01%, conditional 4.39%.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Proof of concept" duration="4">
+        <p>The prototyping work is in the repository as executed notebooks:</p>
+<table>
+<tr><td colspan="1" rowspan="1"><p>Notebook</p>
+</td><td colspan="1" rowspan="1"><p>What it shows</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/notebooks/01_ingestion_and_sampling.ipynb" target="_blank">01 Ingestion and sampling</a></p>
+</td><td colspan="1" rowspan="1"><p>API flow, layout and sample-share gates, manifest with checksums</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/notebooks/02_schema_and_data_quality.ipynb" target="_blank">02 Schema and data quality</a></p>
+</td><td colspan="1" rowspan="1"><p>Field counts, duplicates, missing and out-of-range values, forbearance coding</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/notebooks/03_default_label.ipynb" target="_blank">03 Default label</a></p>
+</td><td colspan="1" rowspan="1"><p>Label rebuilt from monthly records and checked against the modeling table</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/notebooks/04_context_sources.ipynb" target="_blank">04 Context sources</a></p>
+</td><td colspan="1" rowspan="1"><p>HMDA, FHFA, BLS and FRED coverage</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/notebooks/05_models_and_decision_rule.ipynb" target="_blank">05 Models and decision rule</a></p>
+</td><td colspan="1" rowspan="1"><p>Out-of-time test and the decision rule</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/notebooks/06_eda.ipynb" target="_blank">06 EDA</a></p>
+</td><td colspan="1" rowspan="1"><p>Distributions, forbearance spike, refinance wave</p>
+</td></tr>
+</table>
+<p>Key audit results on the 2020 Q1 full file: 114 fields in every row, 0 duplicate loan-month pairs, 0.05% null credit score, peak forbearance 5.5% of loan-months (May 2020).</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Models and the decision rule" duration="3">
+        <p>Out-of-time test: train on 2019 vintages, test on 2020–2021.</p>
+<table>
+<tr><td colspan="1" rowspan="1"><p>Model</p>
+</td><td colspan="1" rowspan="1"><p>Conditional AUC (primary)</p>
+</td><td colspan="1" rowspan="1"><p>Unconditional AUC</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Logistic regression</p>
+</td><td colspan="1" rowspan="1"><p>0.7769</p>
+</td><td colspan="1" rowspan="1"><p>0.7950</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>XGBoost, origination features</p>
+</td><td colspan="1" rowspan="1"><p>0.7750</p>
+</td><td colspan="1" rowspan="1"><p>0.7770</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>XGBoost, with economic features</p>
+</td><td colspan="1" rowspan="1"><p>0.7671</p>
+</td><td colspan="1" rowspan="1"><p>0.7766</p>
+</td></tr>
+</table>
+<p><strong>Decision rule (set before testing):</strong> keep economic features only if they add at least 0.005 AUC on every seed, with a bootstrap interval above zero. They did not, so they are not kept.</p>
+<p>Logistic regression is the primary model and XGBoost is the comparison. The 0.78 AUC target is met under the unconditional label and narrowly missed under the conditional label.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Agents" duration="3">
+        <p>The model produces the score. The agents explain it and answer questions about the data.</p>
+<ul>
+<li><strong>Router</strong> (smaller Claude model): sends each request to the Risk Explainer, the Portfolio Analyst or a polite refusal.</li>
+<li><strong>Risk Explainer:</strong> gets the score and its drivers (coefficients or SHAP), retrieves Selling Guide passages from Chroma, and writes a structured explanation with citations.</li>
+<li><strong>Portfolio Analyst:</strong> writes SQL from the gold schema, a validator checks it (SELECT only, approved tables, mandatory LIMIT), and up to two retries fix rejected queries. The query runs read-only through the MCP server, and the answer may use only numbers returned by the query.</li>
+</ul>
+<p>All outputs are Pydantic models, for example <code>RiskExplanation{summary, top_drivers[], cited_sources[], confidence}</code>.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Guardrails and human review" duration="2">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Layer</p>
+</td><td colspan="1" rowspan="1"><p>Mechanism</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Input</p>
+</td><td colspan="1" rowspan="1"><p>Length limits, prompt-injection detection, topic filter, refusal of protected-attribute requests</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>SQL</p>
+</td><td colspan="1" rowspan="1"><p><code>sqlglot</code> validation, table allowlist, mandatory LIMIT, read-only DuckDB connection</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Output</p>
+</td><td colspan="1" rowspan="1"><p>Pydantic schemas, a grounding check that every number came from a tool, required citations</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Fallbacks</p>
+</td><td colspan="1" rowspan="1"><p>Retry with backoff, then the smaller model, then the score and drivers without narrative</p>
+</td></tr>
+</table>
+<p><strong>Human approval is required</strong> to add loans to the watchlist, to run queries above a cost threshold, and for answers marked low-confidence.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="API and application" duration="2">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Method</p>
+</td><td colspan="1" rowspan="1"><p>Endpoint</p>
+</td><td colspan="1" rowspan="1"><p>Purpose</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>POST</p>
+</td><td colspan="1" rowspan="1"><p><code>/score</code></p>
+</td><td colspan="1" rowspan="1"><p>Score an origination profile</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>POST</p>
+</td><td colspan="1" rowspan="1"><p><code>/explain</code></p>
+</td><td colspan="1" rowspan="1"><p>Risk Explainer explanation with citations</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>POST</p>
+</td><td colspan="1" rowspan="1"><p><code>/ask</code></p>
+</td><td colspan="1" rowspan="1"><p>Portfolio Analyst answer, with SQL and data</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>GET</p>
+</td><td colspan="1" rowspan="1"><p><code>/portfolio/summary</code></p>
+</td><td colspan="1" rowspan="1"><p>Default rates by vintage, state and metro</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>GET</p>
+</td><td colspan="1" rowspan="1"><p><code>/watchlist</code></p>
+</td><td colspan="1" rowspan="1"><p>Pending and confirmed loans</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>POST</p>
+</td><td colspan="1" rowspan="1"><p><code>/watchlist/{loan_id}/review</code></p>
+</td><td colspan="1" rowspan="1"><p>Approve or reject with a reason</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>GET</p>
+</td><td colspan="1" rowspan="1"><p><code>/health</code></p>
+</td><td colspan="1" rowspan="1"><p>Service health</p>
+</td></tr>
+</table>
+<p>The Streamlit app has a what-if scorer, a portfolio dashboard, a watchlist with approve and reject actions, and an agent chat that shows the SQL behind each answer.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Testing, evaluation and cost" duration="2">
+        <ul>
+<li><strong>Unit tests:</strong> parsing, type casting, label logic, HMDA aggregation, SQL validator, Pydantic models, LLM wrappers with mocked responses.</li>
+<li><strong>Integration tests:</strong> the pipeline on a small committed sample, every API endpoint, agent flows with recorded LLM responses.</li>
+<li><strong>CI (GitHub Actions):</strong> lint, unit tests, integration tests and Docker build on every pull request.</li>
+<li><strong>LLM evaluation:</strong> a 50-question golden set for the Portfolio Analyst, rubric grading for the Risk Explainer, and a red-team set for the guardrails.</li>
+<li><strong>Cost:</strong> every LLM call is logged with tokens, latency and cost. Prompt caching, response caching and the smaller model for routing keep the cost per request low.</li>
+</ul>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Plan and team" duration="2">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Milestone</p>
+</td><td colspan="1" rowspan="1"><p>Focus</p>
+</td><td colspan="1" rowspan="1"><p>Owner</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>M1–M2</p>
+</td><td colspan="1" rowspan="1"><p>Ingestion and the big-data pipeline</p>
+</td><td colspan="1" rowspan="1"><p>Julio</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>M3</p>
+</td><td colspan="1" rowspan="1"><p>Models, agents, RAG and guardrails</p>
+</td><td colspan="1" rowspan="1"><p>Kahan</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>M4</p>
+</td><td colspan="1" rowspan="1"><p>FastAPI, MCP server, model serving</p>
+</td><td colspan="1" rowspan="1"><p>Kahan / Dany</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>M5–M6</p>
+</td><td colspan="1" rowspan="1"><p>Streamlit app and cloud deployment</p>
+</td><td colspan="1" rowspan="1"><p>Dany / Julio</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>M7</p>
+</td><td colspan="1" rowspan="1"><p>Tests, CI and evaluation</p>
+</td><td colspan="1" rowspan="1"><p>All</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>M8</p>
+</td><td colspan="1" rowspan="1"><p>Codelab, video, README and cost report</p>
+</td><td colspan="1" rowspan="1"><p>All</p>
+</td></tr>
+</table>
+<p>Final delivery: December 18, 2026.</p>
+<p><strong>Open questions for the instructor:</strong> whether Spark is required or DuckDB meets the big-data requirement, and whether a separately deployed API is required.</p>
+
+
+      </google-codelab-step>
+    
+  </google-codelab>
+
+  <script src="https://storage.googleapis.com/claat-public/native-shim.js"></script>
+  <script src="https://storage.googleapis.com/claat-public/custom-elements.min.js"></script>
+  <script src="https://storage.googleapis.com/claat-public/prettify.js"></script>
+  <script src="https://storage.googleapis.com/claat-public/codelab-elements.js"></script>
+  <script src="//support.google.com/inapp/api.js"></script>
+
+</body>
+</html>
