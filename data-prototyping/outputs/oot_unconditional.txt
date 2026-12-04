@@ -1,0 +1,29 @@
+train (2019): 422,380 loans, rate 2.27%
+test (2020-2021): 1,918,515 loans, rate 0.95%
+
+Model 0 logistic (origination) AUC=0.7950  logloss=0.0490  brier=0.0093  | 2020: 0.7873  2021: 0.8020
+Model A xgboost (origination)  AUC=0.7770  logloss=0.0504  brier=0.0094  | 2020: 0.7744  2021: 0.7793
+Model B xgboost (+ economic)   AUC=0.7766  logloss=0.0517  brier=0.0095  | 2020: 0.7691  2021: 0.7833
+seed 42: AUC gain B minus A -0.0004
+seed 1: AUC gain B minus A +0.0019
+seed 2: AUC gain B minus A -0.0005
+
+seed-42 gain CI [-0.0019, +0.0009]  min gain across seeds -0.0005
+decision (gain >= 0.005 on every seed and CI excludes 0): DO NOT KEEP
+
+Model B top 15 drivers (mean |SHAP|):
+credit_score        0.6673
+dti                 0.3991
+ltv                 0.1939
+orig_rate           0.1770
+term                0.1445
+hmda_denial_rate    0.1342
+orig_upb            0.1122
+ur                  0.1021
+fred_spread         0.0906
+hpi_chg             0.0712
+mi_pct              0.0666
+purpose_P           0.0557
+special_7           0.0449
+channel_C           0.0442
+purpose_C           0.0430

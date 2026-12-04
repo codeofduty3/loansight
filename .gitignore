@@ -1,0 +1,20 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Local data (raw Fannie Mae / HMDA files stay in S3, not Git)
+*.zip
+*.parquet
+*.duckdb
+data/
+
+# OS
+.DS_Store
