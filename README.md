@@ -54,7 +54,7 @@ The project also tests whether economic indicators improve prediction. We tested
 |---|---|
 | **Data engineering** | Airflow-orchestrated ingestion from the Fannie Mae API and HMDA; Spark transformation from raw files to bronze, silver and gold Parquet layers on S3; audit checks at every layer |
 | **Agentic components** | LangGraph multi-agent system: a router, a **Risk Explainer agent** (explains scores using model drivers and retrieval over the Fannie Mae Selling Guide) and a **Portfolio Analyst agent** (answers questions through read-only SQL over the gold tables via an MCP server) |
-| **Deployed cloud-native architecture** | AWS (S3, EMR Serverless, ECS Fargate, Secrets Manager, CloudWatch), containerized services, CI/CD via GitHub Actions |
+| **Deployed cloud-native architecture** | AWS S3 and EMR Serverless for data; FastAPI API in a Docker container on Render; Streamlit front end on Streamlit Community Cloud; CI/CD via GitHub Actions |
 | **User-facing application** | Streamlit app with a what-if loan scorer, a portfolio dashboard, a watchlist with human review, and an agent chat |
 
 **Deliverables:** the data pipeline, a trained default model with an evaluation report, the agent system, a FastAPI backend, the Streamlit app, tests and CI, the Codelab, the video, and the token and cost report.
@@ -71,7 +71,7 @@ The project also tests whether economic indicators improve prediction. We tested
 | **ETL pipelines** | Batch ingestion via API, Spark parsing and typing, origination/performance split, default-label generation, HMDA aggregation, Parquet storage, audit checks | Real-time streaming (source data is released quarterly) |
 | **LLM components** | Risk explanations, natural-language-to-SQL analyst agent, retrieval over the Selling Guide, routing, structured outputs | Fine-tuning LLMs; LLM-made credit decisions |
 | **Machine learning** | Origination-time default models: logistic regression (primary) and XGBoost (comparison); out-of-time validation; logistic coefficients and SHAP for explanations | Production underwriting use; economic features as model inputs |
-| **Cloud infrastructure** | AWS S3, EMR Serverless (Spark), ECS Fargate, Secrets Manager, CloudWatch | Multi-region deployment, autoscaling beyond a demo load |
+| **Cloud infrastructure** | AWS S3, EMR Serverless (Spark), Render (FastAPI), Streamlit Community Cloud, GitHub Actions | Multi-region deployment, autoscaling beyond a demo load |
 | **Guardrails and logging** | Input moderation, SQL restrictions, Pydantic schemas, grounding checks, protected-attribute exclusion, structured logs and token/cost logging | Formal model risk management certification |
 | **Evaluation** | Model metrics, LLM golden sets and rubric grading, unit and integration tests, CI | Third-party audits |
 
@@ -127,19 +127,19 @@ The project also tests whether economic indicators improve prediction. We tested
 
 | Layer | Choice | Justification |
 |---|---|---|
-| **Cloud** | AWS | Fannie Mae delivers files from S3 links, so landing data in S3 is natural. ECS and EMR keep the platform in one provider. |
+| **Cloud** | AWS | Fannie Mae delivers files from S3 links, so landing data in S3 is natural. EMR Serverless runs Spark on AWS. Render hosts the API and Streamlit Community Cloud hosts the front end. |
 | **Storage** | Amazon S3: bronze (raw), silver and gold (Parquet, partitioned by acquisition year and quarter) | Durable, low-cost object storage. Partitioned Parquet keeps scans efficient. |
-| **Compute** | Apache Spark on EMR Serverless; DuckDB for prototyping and the read-only SQL path | Spark parses and transforms the quarterly files in parallel. EMR Serverless avoids cluster management. DuckDB queries Parquet directly. |
-| **Data orchestration** | Apache Airflow (Docker locally; deployment target to be decided) | Schedules quarterly and annual ingestion, manages dependencies, and retries failed tasks. |
+| **Compute** | Undecided between Apache Spark on EMR Serverless and DuckDB for the quarterly transformation; DuckDB is used for prototyping and the read-only SQL path either way | Spark parses and transforms the quarterly files in parallel and fits the rubric's "parallel big-data transformation" requirement. DuckDB can process the same files on one machine and avoids cluster setup. The choice depends on the instructor's guidance and on measured full-quarter processing time. |
+| **Data orchestration** | Apache Airflow, run in Docker locally | Schedules quarterly and annual ingestion, manages dependencies, and retries failed tasks. |
 | **Machine learning** | Logistic regression (primary), XGBoost (comparison), scikit-learn, SHAP, MLflow | Logistic regression beat XGBoost out of time, and its coefficients give the Risk Explainer a simple, direct basis for explanations. XGBoost and SHAP provide the comparison. |
 | **LLM provider** | Anthropic Claude (larger model for explanations and SQL planning; smaller model for routing and validation) | Strong tool use and structured output. Smaller model for cheap steps. |
 | **Agent orchestration** | LangGraph | Explicit state graph with conditional routing, retries and human-in-the-loop interrupts. |
 | **Tool access** | MCP server with read-only DuckDB over the gold Parquet tables | A standard interface so agents query data through a controlled, auditable tool rather than raw file access. |
 | **Vector store** | Chroma | Simple to run locally and in the container. Alternatives to be evaluated if needed. |
-| **API** | FastAPI on ECS Fargate | Typed endpoints with Pydantic, async support, auto-generated OpenAPI docs. |
+| **API** | FastAPI in a Docker container on Render | Typed endpoints with Pydantic, async support, auto-generated OpenAPI docs. |
 | **CI/CD** | GitHub Actions | Lint, unit tests, integration tests on sample data, Docker builds on every pull request. |
-| **Front end** | Streamlit | Fast to build data apps with charts, forms and chat in Python. |
-| **Secrets and logging** | AWS Secrets Manager, CloudWatch, LangSmith | API credentials kept out of code; centralized logs; LLM trace and token logging. |
+| **Front end** | Streamlit, hosted on Streamlit Community Cloud | Fast to build data apps with charts, forms and chat in Python. |
+| **Secrets and logging** | Host environment variables and GitHub Actions secrets; LangSmith | API credentials kept out of code; Render's service logs; LLM trace and token logging. |
 
 ### 5.3 Architecture
 
@@ -175,7 +175,7 @@ flowchart LR
     end
 
     subgraph Serving
-        API["FastAPI<br/>ECS Fargate"]
+        API["FastAPI<br/>Render"]
         UI["Streamlit app"]
         HITL["Human review<br/>queue"]
     end
@@ -218,9 +218,9 @@ flowchart TD
 
 #### Components
 
-1. **Data ingestion.** Airflow DAGs request the Fannie Mae link for each acquisition quarter (OAuth client-credentials token, `x-public-access-token` header), download the file to S3 bronze immediately, and record file size, checksum and row count. A separate DAG pulls HMDA aggregates. Credentials come from AWS Secrets Manager.
+1. **Data ingestion.** Airflow DAGs request the Fannie Mae link for each acquisition quarter (OAuth client-credentials token, `x-public-access-token` header), download the file to S3 bronze immediately, and record file size, checksum and row count. A separate DAG pulls HMDA aggregates. Credentials come from environment variables and GitHub Actions secrets.
 2. **Cleaning and preprocessing.** Spark applies the 114-field layout, converts blanks to NULL, casts numerics and `MMYYYY` dates, decodes categorical codes, and treats MSA `00000` as non-metro. The 20% loan-level sample is applied by `hash(loan_id) % 5 = 0`, which keeps each loan's full history.
-3. **Parallel transformation.** Spark splits each quarter into origination and performance tables, builds the loan-level default label, and writes Parquet partitioned by acquisition year and quarter.
+3. **Parallel transformation.** The team is choosing between Spark on EMR Serverless and DuckDB for this step. Either engine splits each quarter into origination and performance tables, builds the loan-level default label, and writes Parquet partitioned by acquisition year and quarter.
 4. **Embedding and vector pipeline.** The Selling Guide and glossary are chunked, embedded in batch, and stored with metadata (document, section, page) for citations. Re-embedding runs only when a document changes (hash check).
 5. **LLM workflows.** A LangGraph router sends requests to the **Risk Explainer agent** (score, drivers and retrieved guidance → structured explanation) or the **Portfolio Analyst agent** (question → SQL plan → validated read-only query → result → narrative using only numbers returned by the query).
 6. **Guardrail and moderation layers.** Input checks before the router; SQL validation before the MCP tool; Pydantic validation and grounding checks before any response is returned (details in 5.6).
@@ -490,7 +490,7 @@ Model B beat Model A by +0.0051 on one seed and +0.0029 to +0.0043 on three othe
 | **M3** | Model training and evaluation (logistic and XGBoost, out-of-time); LLM integration, agents, RAG and guardrails | Kahan |
 | **M4** | Backend APIs (FastAPI), MCP server, model serving | Kahan / Dany |
 | **M5** | Front end and application (Streamlit) | Dany |
-| **M6** | Cloud deployment: ECS, EMR Serverless, S3, secrets, logging | Dany / Julio |
+| **M6** | Cloud deployment: Render (API), Streamlit Community Cloud, EMR Serverless, S3, secrets | Dany / Julio |
 | **M7** | Testing and evaluation: unit and integration tests, CI, golden sets, red-team tests | All |
 | **M8** | Final polish: Codelab, video, README, token and cost report | All |
 
@@ -518,7 +518,7 @@ Work is tracked in GitHub Projects: _[link / screenshot]_.
 |---|---|---|
 | **Julio Sepulveda** | Data engineering lead | Airflow DAGs, API ingestion, Spark transformations, S3 layer design, data quality and audit checks, HMDA aggregation |
 | **Kahan** | ML & LLM/agent engineer | Model training and evaluation, SHAP and coefficient explanations, LangGraph agents, RAG pipeline, prompts, guardrails, LLM evaluation |
-| **Dany** | Cloud, application & QA lead | AWS infrastructure, containerization and deployment, FastAPI, Streamlit app, CI/CD, test suite, documentation, Codelab and video |
+| **Dany** | Cloud, application & QA lead | Render and Streamlit deployment, containerization, FastAPI, Streamlit app, CI/CD, test suite, documentation, Codelab and video |
 
 All members review each other's pull requests and contribute to testing and documentation.
 
@@ -560,7 +560,7 @@ All members review each other's pull requests and contribute to testing and docu
 | LLM costs | Small model for routing and validation, prompt caching, response caching, batching, per-request token budget |
 | Timeline | Vertical slice first (one vintage end to end); stretch goals (Freddie Mac) only if time allows |
 | Fair-lending | No protected attributes as features; demographic inference refused by guardrails; scores labeled as analytics, not credit decisions |
-| Credentials | Secrets Manager and `.env` excluded from Git; rotate credentials; no secrets in logs |
+| Credentials | Environment variables and `.env` excluded from Git; rotate credentials; no secrets in logs |
 
 ---
 
@@ -599,7 +599,7 @@ All members review each other's pull requests and contribute to testing and docu
 **Measurement**
 - A LangGraph callback logs every LLM call to `llm_calls` (timestamp, agent, model, input tokens, cached tokens, output tokens, latency, estimated cost, request ID). LangSmith traces runs for debugging.
 - The final report includes total tokens by agent and model, cost per request type, cache hit rate, and cost per 1,000 requests.
-- Cloud costs (S3, EMR Serverless, ECS) are tracked with AWS Cost Explorer tags.
+- AWS costs (S3, EMR Serverless) are tracked with Cost Explorer tags; Render usage is tracked in its dashboard.
 
 **Cost drivers**
 - Portfolio Analyst SQL planning (schema context in the prompt) and retries after validation failures
@@ -655,6 +655,8 @@ Mortgage default risk affects lenders, investors, housing agencies and homeowner
 - Chroma: https://docs.trychroma.com
 - FastAPI: https://fastapi.tiangolo.com
 - Streamlit: https://docs.streamlit.io
+- Streamlit Community Cloud: https://share.streamlit.io
+- Render (API hosting): https://render.com/docs
 - Pydantic: https://docs.pydantic.dev
 - sqlglot: https://github.com/tobymao/sqlglot
 - GitHub Actions: https://docs.github.com/actions
