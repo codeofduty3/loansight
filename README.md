@@ -7,7 +7,7 @@
 | **Team** | Julio Sepulveda · Kahan · Dany |
 | **Proposal due** | Friday, December 4, 2026, 4:00 p.m. ET |
 | **Final delivery** | December 18, 2026 |
-| **Codelab** | [Codelab source](docs/codelab.md) · HTML build in [`docs/codelab/`](docs/codelab/loansight-proposal/index.html) |
+| **Codelab** | [Codelab source](docs/codelab.md) · HTML build in [`docs/codelab/`](docs/codelab/index.html) |
 | **Video (≤ 10 min)** | _[link to video]_ |
 
 ---
