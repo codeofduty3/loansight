@@ -360,6 +360,8 @@ flowchart LR
 
 ### 5.8 Proof of concept (data prototyping)
 
+Notebooks: [`notebooks/`](notebooks/README.md) (ingestion and sampling, schema and data quality, default label, context sources, models and decision rule, EDA). Original scripts and saved outputs: [`data-prototyping/`](data-prototyping/README.md).
+
 **Completed**
 
 1. **API access.** Registered a Fannie Mae Developer Portal application, obtained OAuth client credentials, and confirmed the token flow. Requests carry the `x-public-access-token` header.
@@ -385,7 +387,7 @@ flowchart LR
 | Loans with any forbearance month | 8.1% (55,481) |
 | Peak forbearance share | 5.5% of loan-months (May 2020) |
 
-Not yet checked: out-of-range values (credit score 300–850, LTV 1–200, DTI 0–65).
+Out-of-range values (credit score 300–850, LTV 1–200, DTI 0–65): none in the 2019–2021 sample ([notebook 02](notebooks/02_schema_and_data_quality.ipynb)).
 
 **Discrepancy found.** The glossary says field 102 (borrower assistance plan) is populated from April 2020, but the 2020 Q1 file has values in January through March 2020. The label excludes forbearance from field 102 in all months, so this affects only the early months of 2020.
 
@@ -469,7 +471,7 @@ Model B beat Model A by +0.0051 on one seed and +0.0029 to +0.0043 on three othe
 
 **Top drivers (SHAP, Model B).** Credit score, interest rate, DTI, UPB and LTV lead in both runs. Unemployment ranks sixth in the conditional run.
 
-**Preliminary EDA (proof-of-concept notebook).** Distributions of credit score, LTV and DTI; loans by state; delinquency by month since origination; the 2020 forbearance spike; and payoff rates during the 2020–2021 refinance wave.
+**Preliminary EDA ([notebook 06](notebooks/06_eda.ipynb)).** Distributions of credit score, LTV and DTI; loans by state; delinquency by month since origination; the 2020 forbearance spike; and payoff rates during the 2020–2021 refinance wave.
 
 **Lessons learned so far**
 - The API returns signed S3 links, not records, so ingestion is a two-step request-then-download pattern. Links expire quickly.
