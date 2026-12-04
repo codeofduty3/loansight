@@ -131,7 +131,7 @@ The project also tests whether economic indicators improve prediction. We tested
 | **Storage** | Amazon S3: bronze (raw), silver and gold (Parquet, partitioned by acquisition year and quarter) | Durable, low-cost object storage. Partitioned Parquet keeps scans efficient. |
 | **Compute** | Undecided between Apache Spark on EMR Serverless and DuckDB for the quarterly transformation; DuckDB is used for prototyping and the read-only SQL path either way | Spark parses and transforms the quarterly files in parallel and fits the rubric's "parallel big-data transformation" requirement. DuckDB can process the same files on one machine and avoids cluster setup. The choice depends on the instructor's guidance and on measured full-quarter processing time. |
 | **Data orchestration** | Apache Airflow, run in Docker locally | Schedules quarterly and annual ingestion, manages dependencies, and retries failed tasks. |
-| **Machine learning** | Logistic regression (primary), XGBoost (comparison), scikit-learn, SHAP, MLflow | Logistic regression beat XGBoost out of time, and its coefficients give the Risk Explainer a simple, direct basis for explanations. XGBoost and SHAP provide the comparison. |
+| **Machine learning** | Logistic regression (primary), XGBoost (comparison), scikit-learn, SHAP, MLflow | Logistic regression matched XGBoost out of time on the conditional label and beat it on the unconditional label, and its coefficients give the Risk Explainer a simple, direct basis for explanations. XGBoost and SHAP provide the comparison. |
 | **LLM provider** | Anthropic Claude (larger model for explanations and SQL planning; smaller model for routing and validation) | Strong tool use and structured output. Smaller model for cheap steps. |
 | **Agent orchestration** | LangGraph | Explicit state graph with conditional routing, retries and human-in-the-loop interrupts. |
 | **Tool access** | MCP server with read-only DuckDB over the gold Parquet tables | A standard interface so agents query data through a controlled, auditable tool rather than raw file access. |
@@ -464,7 +464,7 @@ Model B beat Model A by +0.0051 on one seed and +0.0029 to +0.0043 on three othe
 
 **Interpretation**
 1. Economic features did not improve out-of-time prediction. Under the primary label they reduced AUC, mostly in 2020, when unemployment at origination was well above anything in the 2019 training data and the trees could not extrapolate. By 2021 that penalty disappeared.
-2. Logistic regression beat XGBoost out of time under both labels (by 0.002 conditional and 0.018 unconditional). XGBoost was not tuned.
+2. Logistic regression matched or beat XGBoost out of time. In the saved runs it led by 0.002 on the conditional label and 0.018 on the unconditional label. A re-run with a newer XGBoost version reproduced the logistic results exactly but put XGBoost Model A ahead by 0.0005 on the conditional label ([notebook 05](notebooks/05_models_and_decision_rule.ipynb)), so the two models are effectively tied there. Logistic regression leads clearly only on the unconditional label. XGBoost was not tuned.
 3. The origination signal holds: out-of-time AUC of 0.777 to 0.795 is in line with the pilot.
 4. The proposal's AUC target of 0.78 is met under the unconditional label (0.795) and narrowly missed under the primary conditional label (0.777).
 5. Brier and log loss reflect the base-rate gap between training and test, so predicted probabilities need recalibration before they are presented as probabilities.
