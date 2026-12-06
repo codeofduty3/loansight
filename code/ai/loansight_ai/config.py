@@ -55,7 +55,6 @@ class Settings(BaseSettings):
 
     # ---- RAG ----
     embedding_model: str = "BAAI/bge-small-en-v1.5"
-    rag_top_k: int = 4
 
     # ---- API ----
     max_concurrent_agent_requests: int = 4   # protects free-tier LLM rate limits

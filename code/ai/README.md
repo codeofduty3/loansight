@@ -3,6 +3,9 @@
 Default-risk model, MCP data server, Selling Guide RAG, LangGraph agents (Portfolio Analyst and
 Risk Explainer), guardrails, and the FastAPI routes `/score`, `/explain`, `/ask`, `/health`.
 
+**Full technical specification (PoC + final design, Airflow pipeline, MCP, agents, RAG, deployment):**
+[`docs/ai_technical_specification.md`](../../docs/ai_technical_specification.md)
+
 ## Architecture
 
 ```
