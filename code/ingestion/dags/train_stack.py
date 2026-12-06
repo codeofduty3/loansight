@@ -11,6 +11,9 @@ Manual-trigger DAG (schedule=None). Three steps:
                           + HMDA join, trimmed to TRAIN_STACK_COLUMNS; writes the
                           train_stack parquet and a metrics JSON.
 
+After the report, publish_to_s3 copies the silver parquet + metrics to
+s3://<bucket>/silver/train_stack/ so teammates can read it from the bucket.
+
 Settings (in .env): TRAIN_STACK_QUARTERS, TRAIN_STACK_COLUMNS.
 Output: <shared>/samples/train_stack_spark/*.parquet (read it with DuckDB:
 read_parquet('.../train_stack_spark/*.parquet')).
@@ -108,6 +111,15 @@ def train_stack():
                  metrics["row_count"], metrics["by_vintage"])
         return metrics
 
+    @task
+    def publish_to_s3(metrics: dict) -> dict:
+        from loansight import storage
+
+        uris = storage.sync_dir(cfg, str(SAMPLES / "train_stack_spark"), "silver/train_stack")
+        manifest = storage.put_json(cfg, "silver/_manifests/train_stack.json", metrics)
+        log.info("published %d silver files + %s", len(uris), manifest)
+        return {"files": uris, "manifest": manifest}
+
     samples_dir = sample_quarters()
     rates_csv = fetch_hmda_rates(samples_dir)
     build = SparkSubmitOperator(
@@ -127,7 +139,7 @@ def train_stack():
         execution_timeout=timedelta(hours=2),
         retries=1,
     )
-    rates_csv >> build >> report()
+    rates_csv >> build >> publish_to_s3(report())
 
 
 train_stack()

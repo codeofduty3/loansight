@@ -58,6 +58,25 @@ def list_keys(cfg: Settings, prefix: str) -> Iterator[str]:
             yield item["Key"]
 
 
+def delete_prefix(cfg: Settings, prefix: str) -> int:
+    """Delete every key under prefix (so stale Spark part files don't pile up)."""
+    keys = [{"Key": k} for k in list_keys(cfg, prefix)]
+    for i in range(0, len(keys), 1000):
+        client(cfg).delete_objects(Bucket=cfg.s3_bucket, Delete={"Objects": keys[i:i + 1000]})
+    return len(keys)
+
+
+def sync_dir(cfg: Settings, local_dir: str, prefix: str, pattern: str = "*.parquet") -> list[str]:
+    """Replace the contents of an S3 prefix with the files matching pattern in local_dir."""
+    from pathlib import Path
+
+    files = sorted(Path(local_dir).glob(pattern))
+    if not files:
+        raise RuntimeError(f"No files matching {pattern!r} in {local_dir}")
+    delete_prefix(cfg, prefix.rstrip("/") + "/")
+    return [upload_file(cfg, str(f), f"{prefix.rstrip('/')}/{f.name}") for f in files]
+
+
 def check_bucket(cfg: Settings) -> None:
     """Fail early, with a clear message, if the bucket is missing or credentials are wrong."""
     try:
