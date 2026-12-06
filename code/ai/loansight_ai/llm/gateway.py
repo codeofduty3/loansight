@@ -51,7 +51,7 @@ class LLMUnavailable(RuntimeError):
 class LLMClient(Protocol):
     async def complete_json(self, role: Role, system: str, user: str, schema: type[T], *,
                             node: str, trace_id: str | None = None, cache_scope: str = "",
-                            temperature: float = 0.0, max_tokens: int = 1200) -> T: ...
+                            temperature: float = 0.0, max_tokens: int = 2000) -> T: ...
 
 
 @dataclass
@@ -60,6 +60,14 @@ class Provider:
     client: AsyncOpenAI
     models: dict[str, str]          # role -> model id
     json_mode: bool = True          # flipped off if the provider rejects response_format
+    reasoning: bool = True          # send reasoning_effort to reasoning models; flipped off if rejected
+
+
+REASONING_MODEL_PREFIXES = ("openai/gpt-oss", "gpt-oss", "qwen/qwen3", "deepseek-r1")
+
+
+def _is_reasoning_model(model: str) -> bool:
+    return model.lower().startswith(REASONING_MODEL_PREFIXES)
 
 
 def extract_json(text: str) -> str:
@@ -167,7 +175,7 @@ class LLMGateway:
 
     async def complete_json(self, role: Role, system: str, user: str, schema: type[T], *,
                             node: str, trace_id: str | None = None, cache_scope: str = "",
-                            temperature: float = 0.0, max_tokens: int = 1200) -> T:
+                            temperature: float = 0.0, max_tokens: int = 2000) -> T:
         key = self._cache_key(role, system, user, schema, cache_scope)
         if self.s.llm_cache_enabled and (hit := self.store.get(key)) is not None:
             try:
@@ -220,6 +228,8 @@ class LLMGateway:
             kwargs = dict(model=model, messages=messages, temperature=temperature, max_tokens=max_tokens)
             if p.json_mode:
                 kwargs["response_format"] = {"type": "json_object"}
+            if p.reasoning and _is_reasoning_model(model):
+                kwargs["reasoning_effort"] = self.s.llm_reasoning_effort
             try:
                 resp = await p.client.chat.completions.create(**kwargs)
                 usage = resp.usage
@@ -235,6 +245,9 @@ class LLMGateway:
                 self._log_error(p, model, role, node, trace_id, t0, e)
                 if p.json_mode and "response_format" in str(e).lower():
                     p.json_mode = False   # provider/model lacks JSON mode: retry in plain mode
+                    continue
+                if p.reasoning and "reasoning" in str(e).lower():
+                    p.reasoning = False   # model rejects reasoning_effort: retry without it
                     continue
                 raise LLMUnavailable(f"bad request: {str(e)[:200]}") from e
             except (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError) as e:

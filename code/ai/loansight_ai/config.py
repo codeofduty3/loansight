@@ -45,10 +45,14 @@ class Settings(BaseSettings):
     openrouter_api_key: str | None = Field(
         default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY")
     )
-    groq_model_large: str = "llama-3.3-70b-versatile"
-    groq_model_small: str = "llama-3.1-8b-instant"
-    openrouter_model_large: str = "meta-llama/llama-3.3-70b-instruct:free"
-    openrouter_model_small: str = "meta-llama/llama-3.2-3b-instruct:free"
+    # Checked Dec 2026: Groq shut down the Llama 3.x models on 2026-08-16 and recommends gpt-oss.
+    # Free lineups change often: confirm with GET {provider}/models before a demo.
+    groq_model_large: str = "openai/gpt-oss-120b"
+    groq_model_small: str = "openai/gpt-oss-20b"
+    openrouter_model_large: str = "google/gemma-4-31b-it:free"
+    openrouter_model_small: str = "google/gemma-4-26b-a4b-it:free"
+    # Reasoning models spend hidden tokens before answering; keep effort low for latency and budget.
+    llm_reasoning_effort: str = "low"
     llm_timeout_s: float = 30.0
     llm_max_retries: int = 2
     llm_cache_enabled: bool = True

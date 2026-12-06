@@ -178,7 +178,7 @@ class LoanSightAgents:
             plan = await self.llm.complete_json(
                 "large", prompts.analyst_system(schema),
                 prompts.analyst_user(state["question"], state.get("sql_failures")), SQLPlan,
-                node="plan_sql", trace_id=state["trace_id"], cache_scope=data_version, max_tokens=700)
+                node="plan_sql", trace_id=state["trace_id"], cache_scope=data_version, max_tokens=2000)
         except LLMUnavailable as e:
             return {"next": END, "status": "fallback", "fallback_used": True,
                     "answer": "The language model is unavailable right now, so I couldn't translate the question "
@@ -320,7 +320,7 @@ class LoanSightAgents:
                 "large", prompts.EXPLAIN_SYSTEM,
                 prompts.explain_user(state["profile"], sc, sc["drivers"], state.get("passages", []),
                                      state.get("explain_problems")),
-                RiskExplanation, node="explain", trace_id=state["trace_id"], max_tokens=1000)
+                RiskExplanation, node="explain", trace_id=state["trace_id"], max_tokens=2500)
         except LLMUnavailable as e:
             return {**self._template_explanation(state), "warnings": _warn(state, str(e))}
         return {"next": "check_explanation", "explanation": ex.model_dump()}

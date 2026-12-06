@@ -30,7 +30,7 @@ class FakeLLM:
         self.calls: dict[str, list[dict]] = defaultdict(list)
 
     async def complete_json(self, role, system, user, schema, *, node, trace_id=None, cache_scope="",
-                            temperature=0.0, max_tokens=1200):
+                            temperature=0.0, max_tokens=2000):
         self.calls[node].append({"role": role, "system": system, "user": user})
         queue = self.scripts.get(node)
         if not queue:
