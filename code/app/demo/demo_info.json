@@ -1,7 +1,7 @@
 {
-  "source": "synthetic",
-  "description": "",
-  "data_version": "460ee2997479",
-  "model_version": "lr-cond-20261206010330-a9b75c76",
+  "source": "fannie_mae",
+  "description": "Fannie Mae Single-Family Loan Performance data: 20% loan sample, acquisitions 2019Q1 + 2020Q1, performance through June 2026",
+  "data_version": "be75bdc23d04",
+  "model_version": "lr-cond-20261206221915-99acae22",
   "corpus_version": "b5b3ff49cb68"
 }
