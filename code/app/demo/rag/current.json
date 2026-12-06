@@ -1,0 +1,7 @@
+{
+  "corpus_version": "b5b3ff49cb68",
+  "dir": "corpus_b5b3ff49cb68",
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "chunks": 92,
+  "sections": 11
+}

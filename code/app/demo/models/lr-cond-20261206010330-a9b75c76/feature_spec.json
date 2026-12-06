@@ -1,0 +1,84 @@
+{
+  "model_version": "lr-cond-20261206010330-a9b75c76",
+  "label": "conditional",
+  "numeric": {
+    "orig_interest_rate": {
+      "min": 0,
+      "max": 20,
+      "median": 4.299
+    },
+    "orig_upb": {
+      "min": 1000,
+      "max": 5000000,
+      "median": 245000.0
+    },
+    "orig_loan_term": {
+      "min": 60,
+      "max": 480,
+      "median": 360.0
+    },
+    "credit_score": {
+      "min": 300,
+      "max": 850,
+      "median": 750.0
+    },
+    "orig_ltv": {
+      "min": 1,
+      "max": 200,
+      "median": 76.0
+    },
+    "dti": {
+      "min": 0,
+      "max": 65,
+      "median": 35.0
+    },
+    "num_units": {
+      "min": 1,
+      "max": 4,
+      "median": 1.0
+    },
+    "mi_pct": {
+      "min": 0,
+      "max": 60,
+      "median": 0.0
+    }
+  },
+  "categorical": {
+    "first_time_homebuyer": [
+      "N",
+      "Y"
+    ],
+    "loan_purpose": [
+      "C",
+      "P",
+      "R"
+    ],
+    "property_type": [
+      "CO",
+      "MH",
+      "PU",
+      "SF"
+    ],
+    "occupancy_status": [
+      "I",
+      "P",
+      "S"
+    ],
+    "channel": [
+      "B",
+      "C",
+      "R"
+    ],
+    "amortization_type": [
+      "FRM"
+    ],
+    "prepayment_penalty": [
+      "N"
+    ],
+    "special_eligibility_program": [
+      "7",
+      "F",
+      "H"
+    ]
+  }
+}

@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import DataClient
 from loansight_ai.config import Settings
+from loansight_ai.contracts import LABEL_WINDOW_MONTHS
 from loansight_ai.guardrails.input_guard import check_input
 from loansight_ai.guardrails.output_guard import check_output
 from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
@@ -52,6 +53,8 @@ log = logging.getLogger(__name__)
 
 MAX_SQL_ATTEMPTS = 3
 MAX_REWRITES = 1
+# Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
+DOMAIN_FACTS = f"{LABEL_WINDOW_MONTHS}-month default window; 90+ days delinquent"
 LOAN_ID_RE = re.compile(r"\b\d{12}\b")
 REQUIRED_PROFILE = ["credit_score", "orig_ltv", "dti", "orig_interest_rate", "orig_upb", "loan_purpose"]
 EXPLAIN_CUES = re.compile(r"\b(why|explain|score|scored|how risky|risk of|riskiness|what drives)\b", re.I)
@@ -223,7 +226,7 @@ class LoanSightAgents:
 
     async def check_narrative(self, state: AgentState) -> AgentState:
         r = state["sql_result"]
-        evidence = [r["rows"][: self.s.sql_rows_to_llm], state["question"], r["row_count"]]
+        evidence = [r["rows"][: self.s.sql_rows_to_llm], state["question"], r["row_count"], DOMAIN_FACTS]
         chk = check_output(state["answer"], evidence)
         if chk.ok:
             return {"next": END, "status": "answered", "grounded": True}
@@ -331,7 +334,7 @@ class LoanSightAgents:
         sc = state["score"]
         passages = state.get("passages", [])
         evidence = [state["profile"], {k: sc.get(k) for k in ("pd_calibrated", "risk_decile", "reference_base_rate")},
-                    sc["drivers"], [p["text"] for p in passages]]
+                    sc["drivers"], [p["text"] for p in passages], DOMAIN_FACTS]
         cited = [c for d in ex.drivers for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
         if chk.ok:

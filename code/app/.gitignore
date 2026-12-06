@@ -1,0 +1,4 @@
+# The demo artifacts must be committed for Streamlit Community Cloud (root .gitignore ignores these types).
+!demo/**/*.duckdb
+!demo/**/*.parquet
+.streamlit/secrets.toml

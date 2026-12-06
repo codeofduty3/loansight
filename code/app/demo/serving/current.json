@@ -1,0 +1,12 @@
+{
+  "data_version": "460ee2997479",
+  "model_version": "lr-cond-20261206010330-a9b75c76",
+  "built_at": "2026-12-06T01:06:41+00:00",
+  "quarters": "2019Q1,2020Q1",
+  "path": "loansight_460ee2997479.duckdb",
+  "tables": [
+    "loan_features",
+    "loan_scores",
+    "vintage_summary"
+  ]
+}

@@ -1,0 +1,7 @@
+# Installed on top of the Airflow image, pinned by the Airflow constraints file.
+apache-airflow-providers-apache-spark
+pyspark
+boto3
+requests
+# 20% loan sampling in the train_stack DAG (same hash as the team prototype).
+duckdb

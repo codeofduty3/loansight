@@ -86,6 +86,8 @@ cp .env.example .env          # add GROQ_API_KEY and/or OPENROUTER_API_KEY
 
 # Real data (needs FNMA_CLIENT_ID / FNMA_CLIENT_SECRET): 20% samples into ~/fannie_raw
 bash ../../data-prototyping/scripts/sample_quarters.sh 2019:Q1 2020:Q1
+#   ... or from manually downloaded quarter files (no API):
+#   .venv/bin/python -m loansight_ai.data.sample_local ~/Downloads/2019Q1.zip ~/Downloads/2020Q1.zip
 .venv/bin/python -m loansight_ai.data.build_gold --quarters 2019Q1 2020Q1
 #   ... or synthetic data for development:
 #   .venv/bin/python -m loansight_ai.data.synthetic --quarters 2019Q1 2020Q1 --out var/raw_synth
@@ -105,6 +107,10 @@ curl -s localhost:8000/score -H 'content-type: application/json' \
   -d '{"credit_score":640,"orig_ltv":95,"dti":45,"orig_interest_rate":6.5,"orig_upb":300000,"loan_purpose":"C"}'
 curl -s localhost:8000/ask -H 'content-type: application/json' -d '{"question":"Default rate by quarter?"}'
 ```
+
+## Demo UI
+
+Streamlit app for the TA and professor: [`code/app`](../app/README.md).
 
 ## Tests
 

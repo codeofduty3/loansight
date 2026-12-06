@@ -1,0 +1,259 @@
+{
+  "model_version": "lr-cond-20261206010330-a9b75c76",
+  "label": "conditional",
+  "train": {
+    "n": 3467,
+    "base_rate": 0.05336025382174791,
+    "quarters": [
+      "2019Q1"
+    ]
+  },
+  "calibration_set": {
+    "n": 1769,
+    "base_rate": 0.03278688524590164,
+    "platt_a": 0.8933256627345258,
+    "platt_b": -0.13413682131357046
+  },
+  "test": {
+    "n": 1769,
+    "defaults": 58,
+    "base_rate": 0.03278688524590164,
+    "roc_auc": 0.7231302525242347,
+    "pr_auc": 0.09200956653244882,
+    "brier_raw": 0.030948258223288515,
+    "brier_calibrated": 0.030901746557403027,
+    "log_loss_raw": 0.13463688091405313,
+    "log_loss_calibrated": 0.13347795903013362,
+    "mean_pd_raw": 0.026829007352636554,
+    "mean_pd_calibrated": 0.03244565135885859,
+    "top_decile_recall": 0.3448275862068966,
+    "top_decile_precision": 0.11299435028248588,
+    "random_baseline_recall": 0.1,
+    "calibration": [
+      {
+        "bin": 1,
+        "n": 177,
+        "mean_predicted": 0.0047179292151307605,
+        "observed_rate": 0.005649717514124294
+      },
+      {
+        "bin": 2,
+        "n": 177,
+        "mean_predicted": 0.008297064996254851,
+        "observed_rate": 0.011299435028248588
+      },
+      {
+        "bin": 3,
+        "n": 177,
+        "mean_predicted": 0.011495691091765103,
+        "observed_rate": 0.011299435028248588
+      },
+      {
+        "bin": 4,
+        "n": 177,
+        "mean_predicted": 0.01495758068050206,
+        "observed_rate": 0.022598870056497175
+      },
+      {
+        "bin": 5,
+        "n": 177,
+        "mean_predicted": 0.0189912576354631,
+        "observed_rate": 0.005649717514124294
+      },
+      {
+        "bin": 6,
+        "n": 177,
+        "mean_predicted": 0.024086088646964845,
+        "observed_rate": 0.05084745762711865
+      },
+      {
+        "bin": 7,
+        "n": 177,
+        "mean_predicted": 0.030653739208064648,
+        "observed_rate": 0.03954802259887006
+      },
+      {
+        "bin": 8,
+        "n": 177,
+        "mean_predicted": 0.04042048322536797,
+        "observed_rate": 0.022598870056497175
+      },
+      {
+        "bin": 9,
+        "n": 177,
+        "mean_predicted": 0.05790962391831907,
+        "observed_rate": 0.04519774011299435
+      },
+      {
+        "bin": 10,
+        "n": 176,
+        "mean_predicted": 0.11338433567309378,
+        "observed_rate": 0.11363636363636363
+      }
+    ],
+    "by_group": {
+      "2020Q1": {
+        "n": 1769,
+        "base_rate": 0.03278688524590164,
+        "roc_auc": 0.7231302525242347
+      }
+    }
+  },
+  "coefficients": [
+    {
+      "column": "orig_interest_rate",
+      "feature": "orig_interest_rate",
+      "coef_per_sd": 0.32937
+    },
+    {
+      "column": "orig_upb",
+      "feature": "orig_upb",
+      "coef_per_sd": -0.01862
+    },
+    {
+      "column": "orig_loan_term",
+      "feature": "orig_loan_term",
+      "coef_per_sd": -0.05601
+    },
+    {
+      "column": "credit_score",
+      "feature": "credit_score",
+      "coef_per_sd": -0.76802
+    },
+    {
+      "column": "orig_ltv",
+      "feature": "orig_ltv",
+      "coef_per_sd": 0.32021
+    },
+    {
+      "column": "dti",
+      "feature": "dti",
+      "coef_per_sd": 0.44295
+    },
+    {
+      "column": "num_units",
+      "feature": "num_units",
+      "coef_per_sd": 0.03541
+    },
+    {
+      "column": "mi_pct",
+      "feature": "mi_pct",
+      "coef_per_sd": 0.05779
+    },
+    {
+      "column": "first_time_homebuyer=N",
+      "feature": "first_time_homebuyer",
+      "coef_per_sd": -0.00598
+    },
+    {
+      "column": "first_time_homebuyer=Y",
+      "feature": "first_time_homebuyer",
+      "coef_per_sd": 0.00598
+    },
+    {
+      "column": "loan_purpose=C",
+      "feature": "loan_purpose",
+      "coef_per_sd": 0.00756
+    },
+    {
+      "column": "loan_purpose=P",
+      "feature": "loan_purpose",
+      "coef_per_sd": -0.03928
+    },
+    {
+      "column": "loan_purpose=R",
+      "feature": "loan_purpose",
+      "coef_per_sd": 0.03525
+    },
+    {
+      "column": "property_type=CO",
+      "feature": "property_type",
+      "coef_per_sd": -0.05167
+    },
+    {
+      "column": "property_type=MH",
+      "feature": "property_type",
+      "coef_per_sd": 0.04278
+    },
+    {
+      "column": "property_type=PU",
+      "feature": "property_type",
+      "coef_per_sd": 0.04876
+    },
+    {
+      "column": "property_type=SF",
+      "feature": "property_type",
+      "coef_per_sd": -0.02841
+    },
+    {
+      "column": "occupancy_status=I",
+      "feature": "occupancy_status",
+      "coef_per_sd": -0.01345
+    },
+    {
+      "column": "occupancy_status=P",
+      "feature": "occupancy_status",
+      "coef_per_sd": -0.01496
+    },
+    {
+      "column": "occupancy_status=S",
+      "feature": "occupancy_status",
+      "coef_per_sd": 0.03847
+    },
+    {
+      "column": "channel=B",
+      "feature": "channel",
+      "coef_per_sd": 0.08923
+    },
+    {
+      "column": "channel=C",
+      "feature": "channel",
+      "coef_per_sd": 0.00483
+    },
+    {
+      "column": "channel=R",
+      "feature": "channel",
+      "coef_per_sd": -0.06249
+    },
+    {
+      "column": "amortization_type=FRM",
+      "feature": "amortization_type",
+      "coef_per_sd": 0.0
+    },
+    {
+      "column": "prepayment_penalty=N",
+      "feature": "prepayment_penalty",
+      "coef_per_sd": 0.0
+    },
+    {
+      "column": "special_eligibility_program=7",
+      "feature": "special_eligibility_program",
+      "coef_per_sd": 0.08486
+    },
+    {
+      "column": "special_eligibility_program=F",
+      "feature": "special_eligibility_program",
+      "coef_per_sd": 0.02828
+    },
+    {
+      "column": "special_eligibility_program=H",
+      "feature": "special_eligibility_program",
+      "coef_per_sd": -0.11088
+    }
+  ],
+  "unknown_categories_in_test": {
+    "first_time_homebuyer": 0,
+    "loan_purpose": 0,
+    "property_type": 0,
+    "occupancy_status": 0,
+    "channel": 0,
+    "amortization_type": 0,
+    "prepayment_penalty": 0,
+    "special_eligibility_program": 0
+  },
+  "promotion": {
+    "champion": null,
+    "promote": true,
+    "reason": "no existing champion"
+  }
+}
