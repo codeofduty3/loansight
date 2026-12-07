@@ -15,8 +15,11 @@ permissions:
   contents: read
   issues: read
 
-# Gemini through the GEMINI_API_KEY repository secret.
-engine: gemini
+# Gemini through the GEMINI_API_KEY repository secret. The model is pinned:
+# with the default "auto" routing, the main streaming calls timed out.
+engine:
+  id: gemini
+  model: gemini-3.5-flash
 network: defaults
 timeout-minutes: 12
 max-turns: 40
