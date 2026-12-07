@@ -1,0 +1,4 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "headers": [{"source": "/openapi.yaml", "headers": [{"key": "Content-Type", "value": "text/yaml; charset=utf-8"}]}]
+}
