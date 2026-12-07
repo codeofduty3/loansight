@@ -1,0 +1,13 @@
+list,order,loans_per_release,defaulted_pct,share_of_group_defaults_pct,times_base_rate
+top 0.5%,model L,10794,2.74,5.72,11.44
+top 0.5%,model O,10794,2.24,4.68,9.37
+top 0.5%,credit score,10794,1.22,2.54,5.08
+top 0.5%,risk points,10794,1.28,2.68,5.36
+top 1%,model L,21589,2.26,9.42,9.42
+top 1%,model O,21589,1.87,7.79,7.79
+top 1%,credit score,21589,1.13,4.72,4.72
+top 1%,risk points,21589,1.02,4.26,4.26
+top 5%,model L,107947,1.32,27.62,5.52
+top 5%,model O,107947,1.18,24.72,4.94
+top 5%,credit score,107947,0.91,18.92,3.78
+top 5%,risk points,107947,0.94,19.73,3.95

@@ -1,0 +1,12 @@
+# Reviews are requested from the owner of the files a PR touches. Any teammate can approve.
+*                       @danysigha @jcesar1989 @kahan15
+
+/common/                @danysigha @jcesar1989
+/pipeline/              @jcesar1989
+/risk/                  @danysigha
+/ai/                    @kahan15
+/api/                   @danysigha @kahan15
+/app/                   @danysigha
+/infra/                 @danysigha @jcesar1989
+/docs/api/openapi.yaml  @danysigha @kahan15
+/.github/               @danysigha

@@ -1,0 +1,4 @@
+# Streamlit Community Cloud installs from this file. Keep it in step with pyproject.toml.
+httpx>=0.27
+pandas>=2.2
+streamlit>=1.40

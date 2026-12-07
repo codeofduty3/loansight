@@ -1,0 +1,915 @@
+openapi: 3.1.0
+info:
+  title: LoanSight API
+  version: 0.1.0
+  summary: Read-only access to the two loan lists, loan details, portfolio and fairness summaries, the agents, and analyst reviews.
+  description: |
+    Design contract for the FastAPI service on the API EC2 instance (README Section 5.3).
+    FastAPI serves the live version of this spec at `/docs` (Swagger UI) and `/openapi.json`.
+
+    **Data behind the endpoints**
+    - Lists, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in `serving/current.json`.
+    - A loan on neither list is read from the full gold tables in S3 (about 1–3 seconds).
+    - Review decisions and LLM call logs are in SQLite on the API instance.
+
+    **Releases.** Every `release` parameter is a quarter-end month written `YYYY-MM`
+    (for example `2026-06`). When it is left out, the live release is used.
+    Served releases run from `2022-03` to the live release.
+
+    **Callers.** Only the Streamlit app calls this API. It sends the shared key in
+    `X-API-Key`, and the signed-in analyst's email in `X-Analyst` for reviews.
+
+    **Wording.** Flags and scores are signals for analysts to look at, never credit decisions.
+servers:
+  - url: https://api.loansight.example
+    description: API EC2 instance behind Caddy (placeholder host until the domain is chosen)
+  - url: http://localhost:8000
+    description: Local development
+security:
+  - apiKey: []
+tags:
+  - name: Loans
+  - name: Lists
+  - name: Reviews
+  - name: Agents
+  - name: Portfolio and fairness
+  - name: Releases and model
+  - name: Service
+
+paths:
+  /loans/{loan_id}:
+    get:
+      tags: [Loans]
+      operationId: getLoan
+      summary: One loan at a release, whether or not it is on a list
+      description: |
+        Works for any loan Fannie Mae acquired from 2019 Q1 onward.
+        Listed loans are read from the serving file (under 1 second).
+        Other loans are found through `loan_index` and read from the full tables in S3 (about 1–3 seconds).
+        If the loan was not active at the requested release, `status` says why and
+        `as_of_release` is the last release where it was active.
+      parameters:
+        - $ref: '#/components/parameters/LoanId'
+        - $ref: '#/components/parameters/Release'
+      responses:
+        '200':
+          description: The loan
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoanDetail'}
+        '404':
+          description: No loan with this ID was acquired from 2019 Q1 onward
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Invalid'}
+
+  /watchlist:
+    get:
+      tags: [Lists]
+      operationId: listWatchlist
+      summary: Loans on one list, filtered, 100 per page (or all as CSV)
+      description: |
+        Used after the analyst picks a tier, group or movement cell on a list page.
+        Ordered by `rank`: the trouble list by tier, then most recent late payment, then lowest credit score;
+        the hidden list by model rank (or risk points when the model lost the champion check).
+      parameters:
+        - $ref: '#/components/parameters/Release'
+        - $ref: '#/components/parameters/ListName'
+        - name: tier
+          in: query
+          description: Trouble list only
+          schema: {type: integer, minimum: 1, maximum: 4}
+        - name: state
+          in: query
+          schema: {type: string, pattern: '^[A-Z]{2}$'}
+        - name: acq_year
+          in: query
+          schema: {type: integer, minimum: 2019}
+        - name: channel
+          in: query
+          schema: {type: string}
+        - name: purpose
+          in: query
+          schema: {type: string}
+        - name: msa
+          in: query
+          schema: {type: string}
+        - name: change
+          in: query
+          schema: {$ref: '#/components/schemas/Change'}
+        - name: from_status
+          in: query
+          description: Movement cell, status at the previous release (trouble list only)
+          schema: {$ref: '#/components/schemas/FromStatus'}
+        - name: loan_id
+          in: query
+          description: '"Filter this list": returns the loan only if it is on this list'
+          schema: {type: string}
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: format
+          in: query
+          description: '`csv` returns every matching loan, not just one page'
+          schema: {type: string, enum: [json, csv], default: json}
+      responses:
+        '200':
+          description: One page of loans, or every matching loan as CSV
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WatchlistPage'}
+            text/csv:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ReleaseNotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+
+  /watchlist/summary:
+    get:
+      tags: [Lists]
+      operationId: watchlistSummary
+      summary: Counts per group for one list
+      parameters:
+        - $ref: '#/components/parameters/Release'
+        - $ref: '#/components/parameters/ListName'
+        - name: group_by
+          in: query
+          required: true
+          schema: {type: string, enum: [state, acq_year, channel, purpose, msa]}
+      responses:
+        '200':
+          description: One row per group, sorted by share on the list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WatchlistSummary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ReleaseNotFound'}
+        '422': {$ref: '#/components/responses/Invalid'}
+
+  /watchlist/movement:
+    get:
+      tags: [Lists]
+      operationId: watchlistMovement
+      summary: How payment-trouble loans moved since the previous release
+      parameters:
+        - $ref: '#/components/parameters/Release'
+      responses:
+        '200':
+          description: One cell per previous status × status now (`list_movement`)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Movement'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ReleaseNotFound'}
+
+  /review-queue:
+    get:
+      tags: [Reviews]
+      operationId: getReviewQueue
+      summary: The hidden-risk loans to review this release (50 by default)
+      parameters:
+        - $ref: '#/components/parameters/Release'
+        - name: status
+          in: query
+          schema: {type: string, enum: [not_reviewed, approved, rejected, all], default: all}
+      responses:
+        '200':
+          description: The queue, in `queue_rank` order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewQueue'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ReleaseNotFound'}
+
+  /watchlist/{loan_id}/review:
+    post:
+      tags: [Reviews]
+      operationId: reviewLoan
+      summary: Approve or reject a loan in the review queue
+      description: |
+        Only loans in that release's review queue can be reviewed. A review records the analyst's
+        judgment of the flag; it does not change the loan, its score or the list.
+        A new decision on the same loan and release replaces the previous one, and both are kept in the history.
+        The SQLite file is copied to S3 right after the decision is saved.
+      parameters:
+        - $ref: '#/components/parameters/LoanId'
+        - name: X-Analyst
+          in: header
+          required: true
+          description: Email of the signed-in analyst, set by the Streamlit app
+          schema: {type: string, format: email}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewRequest'}
+      responses:
+        '201':
+          description: Decision saved
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Review'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404':
+          description: No such loan or release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: The loan is not in that release's review queue
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422':
+          description: Invalid body, for example a rejection without a reason
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /explain:
+    post:
+      tags: [Agents]
+      operationId: explainLoan
+      summary: Risk Explainer — plain-English explanation of why a loan is on a list, with sources
+      description: |
+        One call to `llm-large` (plus one rewrite if the output fails validation or grounding), usually 5–10 seconds.
+        Every number in the narrative must appear in the loan's facts, and every citation must be one
+        of the passages retrieved. If the LLM is unavailable or both attempts fail, the response is still
+        200, with `status: fallback` and a template explanation built from the loan's facts alone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExplainRequest'}
+      responses:
+        '200':
+          description: The explanation (generated, or the template fallback)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExplainResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404':
+          description: No such loan, or the loan is on neither list at that release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Invalid'}
+
+  /ask:
+    post:
+      tags: [Agents]
+      operationId: ask
+      summary: Chat — the router sends the question to the Portfolio Analyst or the Risk Explainer
+      description: |
+        Always returns one `AskResponse`. `status` says what happened:
+        - `answered`: an answer that passed the grounding check (for a data question, with the SQL and rows behind it);
+        - `fallback`: the LLM was unavailable or the answer failed its checks twice; the rows (or the template explanation) are returned without a generated narrative;
+        - `needs_confirmation`: the query is estimated to scan too many rows; send the same question again with `confirm_token` to run it;
+        - `refused`: off-topic, prompt injection, or a question about a borrower's race, ethnicity, sex or age;
+        - `error`: the query could not be built after 3 attempts; the last SQL tried is returned for manual review.
+
+        `route` says which agent answered. For a "why was loan X flagged" question, `explanation` holds the Risk Explainer's answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AskRequest'}
+      responses:
+        '200':
+          description: The answer
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AskResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Invalid'}
+
+  /portfolio/summary:
+    get:
+      tags: [Portfolio and fairness]
+      operationId: portfolioSummary
+      summary: Active loans, list counts, default rates and score distribution by group
+      parameters:
+        - $ref: '#/components/parameters/Release'
+        - name: group_by
+          in: query
+          schema: {type: string, enum: [acq_year, state, msa], default: acq_year}
+        - name: acq_year
+          in: query
+          schema: {type: integer, minimum: 2019}
+        - name: state
+          in: query
+          schema: {type: string, pattern: '^[A-Z]{2}$'}
+      responses:
+        '200':
+          description: Totals and one row per group (`portfolio_summary`)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PortfolioSummary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ReleaseNotFound'}
+
+  /fairness:
+    get:
+      tags: [Portfolio and fairness]
+      operationId: fairnessReport
+      summary: Flag rate and precision of both lists by state and by HMDA metro group
+      description: Aggregates only. HMDA data is never joined to a single loan.
+      parameters:
+        - $ref: '#/components/parameters/Release'
+        - name: group_type
+          in: query
+          schema: {type: string, enum: [state, hmda_band], default: hmda_band}
+      responses:
+        '200':
+          description: Rows of `fairness_report`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FairnessReport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/ReleaseNotFound'}
+
+  /releases:
+    get:
+      tags: [Releases and model]
+      operationId: listReleases
+      summary: Served releases, the model used for each, and whether outcomes are known
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Release'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /model/registry:
+    get:
+      tags: [Releases and model]
+      operationId: modelRegistry
+      summary: Every retrain and its champion-check result
+      responses:
+        '200':
+          description: Newest first (`model_registry`)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ModelVersion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /health:
+    get:
+      tags: [Service]
+      operationId: health
+      summary: Service and dependency health
+      security: []
+      responses:
+        '200':
+          description: Healthy or degraded (the app can still show data)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: The serving file cannot be read
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Shared key held in Streamlit secrets and in the API instance's environment.
+
+  parameters:
+    LoanId:
+      name: loan_id
+      in: path
+      required: true
+      description: Fannie Mae loan identifier
+      schema: {type: string}
+    Release:
+      name: release
+      in: query
+      description: Quarter-end release, `YYYY-MM`. Defaults to the live release.
+      schema: {$ref: '#/components/schemas/ReleaseMonth'}
+    ListName:
+      name: list
+      in: query
+      required: true
+      schema: {$ref: '#/components/schemas/ListName'}
+
+  responses:
+    Unauthorized:
+      description: Missing or wrong `X-API-Key`
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Invalid:
+      description: Invalid parameter or body
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ReleaseNotFound:
+      description: The release is not served (before 2022-03, or later than the live release)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+
+    ReleaseMonth:
+      type: string
+      pattern: '^\d{4}-(03|06|09|12)$'
+      examples: ['2026-06']
+
+    ListName:
+      type: string
+      enum: [trouble, hidden]
+
+    Change:
+      type: string
+      enum: [new, moved_up, moved_down, same, switched_list]
+
+    FromStatus:
+      type: string
+      enum: [not_listed, tier_1, tier_2, tier_3, tier_4]
+
+    OutcomeStatus:
+      type: string
+      description: '`unknown` for the live release, `so_far` while the 12-month window is open, `complete` after'
+      enum: [unknown, so_far, complete]
+
+    Driver:
+      type: object
+      required: [feature, contribution]
+      properties:
+        feature: {type: string, examples: [dti]}
+        label: {type: string, description: Plain-words label shown in the app, examples: ['DTI 49%']}
+        contribution:
+          type: number
+          description: Coefficient × standardized value; positive raises the probability
+
+    Flag:
+      type: object
+      description: '`loan_flags` for this loan and release'
+      properties:
+        r1_30dpd: {type: boolean}
+        r2_60dpd: {type: boolean}
+        r3_late_12m: {type: boolean}
+        r4_forbearance_6m: {type: boolean}
+        payment_trouble: {type: boolean}
+        tier: {type: [integer, 'null'], minimum: 1, maximum: 4}
+        tier_reason: {type: [string, 'null']}
+
+    Score:
+      type: object
+      description: '`loan_scores`; present only for loans with a clean payment record'
+      properties:
+        model_version: {type: string}
+        scorer: {type: string, enum: [model, risk_points]}
+        pd_calibrated: {type: [number, 'null'], minimum: 0, maximum: 1}
+        risk_points: {type: integer, minimum: 0, maximum: 3}
+        rank_in_clean: {type: integer}
+        clean_loans: {type: integer, description: Loans with a clean payment record at this release}
+        percentile: {type: number}
+        hidden_list_cutoff: {type: [number, 'null'], description: Lowest probability on the hidden-risk list at this release}
+        top_drivers:
+          type: array
+          maxItems: 3
+          items: {$ref: '#/components/schemas/Driver'}
+
+    Outcome:
+      type: object
+      description: '`loan_outcomes`; empty for the live release'
+      properties:
+        default_next_12m: {type: [boolean, 'null']}
+        outcome: {type: string, enum: [defaulted, prepaid, other_exit, active]}
+        outcome_month: {type: [string, 'null'], format: date}
+        outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
+
+    HistoryMonth:
+      type: object
+      required: [month]
+      properties:
+        month: {type: string, format: date}
+        months_delinquent: {type: integer}
+        in_forbearance: {type: boolean}
+        modified: {type: boolean}
+        current_upb: {type: number}
+        current_interest_rate: {type: number}
+
+    ReleasePoint:
+      type: object
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        list: {type: string, enum: [trouble, hidden, none]}
+        tier: {type: [integer, 'null']}
+        pd_calibrated: {type: [number, 'null']}
+
+    LoanDetail:
+      type: object
+      required: [loan_id, release, status, list]
+      properties:
+        loan_id: {type: string}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        data_as_of: {$ref: '#/components/schemas/ReleaseMonth'}
+        status:
+          type: string
+          description: '`active` at the requested release, or why it is not'
+          enum: [active, defaulted, prepaid, other_exit, not_yet_acquired]
+        as_of_release:
+          $ref: '#/components/schemas/ReleaseMonth'
+          description: Release the data below describes (the last active one when `status` is not `active`)
+        list: {type: string, enum: [trouble, hidden, none]}
+        in_review_queue: {type: boolean}
+        acquisition_quarter: {type: string, examples: [2019Q1]}
+        snapshot:
+          type: object
+          description: All `loan_snapshots` columns, codes with their text labels
+          additionalProperties: true
+        flag: {$ref: '#/components/schemas/Flag'}
+        score: {$ref: '#/components/schemas/Score'}
+        outcome: {$ref: '#/components/schemas/Outcome'}
+        payment_history:
+          type: array
+          description: The 36 months before the release
+          items: {$ref: '#/components/schemas/HistoryMonth'}
+        release_history:
+          type: array
+          description: List, tier or probability at each served release
+          items: {$ref: '#/components/schemas/ReleasePoint'}
+        latest_review: {oneOf: [{$ref: '#/components/schemas/Review'}, {type: 'null'}]}
+
+    WatchlistRow:
+      type: object
+      required: [loan_id, list, rank]
+      properties:
+        loan_id: {type: string}
+        list: {$ref: '#/components/schemas/ListName'}
+        rank: {type: integer}
+        tier: {type: [integer, 'null']}
+        reason: {type: string}
+        pd_calibrated: {type: [number, 'null']}
+        top_drivers:
+          type: array
+          items: {$ref: '#/components/schemas/Driver'}
+        months_delinquent_now: {type: integer}
+        last_late_month: {type: [string, 'null'], format: date}
+        credit_score: {type: integer}
+        state: {type: string}
+        loan_age: {type: integer}
+        change_since_previous: {$ref: '#/components/schemas/Change'}
+        in_review_queue: {type: boolean}
+        outcome: {$ref: '#/components/schemas/Outcome'}
+
+    WatchlistPage:
+      type: object
+      required: [release, list, total, page, page_size, items]
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        list: {$ref: '#/components/schemas/ListName'}
+        scorer: {type: string, enum: [model, risk_points], description: Hidden list only}
+        total: {type: integer, description: Loans matching the filters}
+        page: {type: integer}
+        page_size: {type: integer, const: 100}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/WatchlistRow'}
+
+    WatchlistSummary:
+      type: object
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        list: {$ref: '#/components/schemas/ListName'}
+        group_by: {type: string}
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              group: {type: string}
+              active_loans: {type: integer}
+              on_list: {type: integer}
+              share_on_list: {type: number}
+              share_change_points: {type: [number, 'null'], description: Change in share since the previous release, in percentage points}
+              by_tier:
+                type: object
+                description: Trouble list only
+                properties:
+                  '1': {type: integer}
+                  '2': {type: integer}
+                  '3': {type: integer}
+                  '4': {type: integer}
+              new_this_release: {type: integer}
+              default_rate: {type: [number, 'null'], description: Past releases only}
+
+    Movement:
+      type: object
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        previous_release: {$ref: '#/components/schemas/ReleaseMonth'}
+        cells:
+          type: array
+          items:
+            type: object
+            properties:
+              from_status: {$ref: '#/components/schemas/FromStatus'}
+              to_status: {type: string, enum: [tier_1, tier_2, tier_3, tier_4, off_list, defaulted, exited]}
+              loans: {type: integer}
+              upb: {type: number}
+
+    ReviewQueue:
+      type: object
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        size: {type: integer, description: '`review_queue_size` (50)'}
+        reviewed: {type: integer}
+        items:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/WatchlistRow'
+              - type: object
+                properties:
+                  queue_rank: {type: integer, minimum: 1}
+                  latest_review: {oneOf: [{$ref: '#/components/schemas/Review'}, {type: 'null'}]}
+
+    ReviewRequest:
+      type: object
+      required: [release, decision]
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        decision: {type: string, enum: [approve, reject]}
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+          description: Required when `decision` is `reject`
+      if:
+        properties: {decision: {const: reject}}
+      then:
+        required: [reason]
+
+    Review:
+      type: object
+      required: [loan_id, release, decision, reviewer, decided_at]
+      properties:
+        loan_id: {type: string}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        decision: {type: string, enum: [approve, reject]}
+        reason: {type: [string, 'null']}
+        reviewer: {type: string, format: email}
+        decided_at: {type: string, format: date-time}
+
+    AgentStatus:
+      type: string
+      enum: [answered, fallback, needs_confirmation, refused, error]
+
+    Usage:
+      type: object
+      description: LLM use for this request, from `llm_calls`
+      properties:
+        llm_calls: {type: integer}
+        prompt_tokens: {type: integer}
+        completion_tokens: {type: integer}
+        cache_hits: {type: integer}
+        cost_usd: {type: number}
+        models:
+          type: array
+          items: {type: string}
+
+    AgentEnvelope:
+      type: object
+      description: Fields every agent response carries
+      required: [trace_id, status, release, answer, grounded, fallback_used, warnings, latency_ms]
+      properties:
+        trace_id: {type: string, description: Links the response to its rows in `llm_calls`}
+        status: {$ref: '#/components/schemas/AgentStatus'}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        data_version: {type: string, description: Serving file that answered (changes with each release)}
+        answer: {type: string, description: The text shown to the analyst}
+        grounded: {type: [boolean, 'null'], description: True when the answer passed the grounding check; null when no narrative was generated}
+        fallback_used: {type: boolean}
+        confidence: {type: string, enum: [high, medium, low]}
+        needs_review: {type: boolean, description: True when the grader marks the answer low-confidence; the app labels it for review}
+        warnings:
+          type: array
+          items: {type: string}
+        usage: {$ref: '#/components/schemas/Usage'}
+        latency_ms: {type: number}
+
+    ExplainRequest:
+      type: object
+      required: [loan_id]
+      properties:
+        loan_id: {type: string, maxLength: 20}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+
+    Citation:
+      type: object
+      required: [chunk_id, doc, section_id, title, url]
+      properties:
+        chunk_id: {type: string}
+        doc: {type: string, examples: ['Selling Guide', 'Servicing Guide']}
+        section_id: {type: string, examples: [B3-6-02]}
+        title: {type: string}
+        url: {type: string, format: uri}
+
+    DriverExplanation:
+      type: object
+      required: [feature, explanation]
+      properties:
+        feature: {type: string}
+        explanation: {type: string, maxLength: 600}
+        citation_ids:
+          type: array
+          items: {type: string, description: A `chunk_id` from `citations`}
+
+    FlagExplanation:
+      type: object
+      required: [loan_id, release, data_as_of, list, reason, narrative, template]
+      properties:
+        loan_id: {type: string}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        data_as_of: {$ref: '#/components/schemas/ReleaseMonth'}
+        list: {$ref: '#/components/schemas/ListName'}
+        reason: {type: string, description: '`tier_reason` for the trouble list; the top driver in plain words for the hidden list'}
+        tier: {type: [integer, 'null'], description: Trouble list only}
+        pd_calibrated: {type: [number, 'null'], description: Hidden list only}
+        top_drivers:
+          type: array
+          description: Hidden list only
+          maxItems: 3
+          items: {$ref: '#/components/schemas/Driver'}
+        narrative: {type: string, maxLength: 1200, description: 3–5 sentences}
+        driver_explanations:
+          type: array
+          maxItems: 6
+          items: {$ref: '#/components/schemas/DriverExplanation'}
+        caveats: {type: [string, 'null'], maxLength: 600}
+        template: {type: boolean, description: True when this is the template explanation built from the loan's facts alone}
+
+    ExplainResponse:
+      allOf:
+        - $ref: '#/components/schemas/AgentEnvelope'
+        - type: object
+          required: [explanation, citations]
+          properties:
+            explanation: {$ref: '#/components/schemas/FlagExplanation'}
+            citations:
+              type: array
+              items: {$ref: '#/components/schemas/Citation'}
+
+    AskRequest:
+      type: object
+      required: [question]
+      properties:
+        question: {type: string, minLength: 1, maxLength: 500}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        confirm_token:
+          type: string
+          description: From a `needs_confirmation` response, to run the expensive query
+
+    AskResponse:
+      allOf:
+        - $ref: '#/components/schemas/AgentEnvelope'
+        - type: object
+          properties:
+            route:
+              type: [string, 'null']
+              enum: [analyst, explainer, out_of_scope, guardrail, null]
+              description: Which agent answered; `guardrail` when the input check refused the question
+            sql: {type: [string, 'null'], description: The SQL that ran (or the last one tried, when `status` is `error`)}
+            columns:
+              type: array
+              items: {type: string}
+            rows:
+              type: array
+              items:
+                type: array
+                items: {}
+            row_count: {type: integer}
+            truncated: {type: boolean, description: True when the 200-row limit cut the result}
+            explanation:
+              oneOf: [{$ref: '#/components/schemas/FlagExplanation'}, {type: 'null'}]
+              description: Set when `route` is `explainer`
+            citations:
+              type: array
+              items: {$ref: '#/components/schemas/Citation'}
+            estimated_rows: {type: [integer, 'null'], description: Set when `status` is `needs_confirmation`}
+            confirm_token: {type: [string, 'null'], description: Set when `status` is `needs_confirmation`; valid for 10 minutes, for this question only}
+
+    PortfolioSummary:
+      type: object
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        totals: {$ref: '#/components/schemas/PortfolioRow'}
+        groups:
+          type: array
+          items: {$ref: '#/components/schemas/PortfolioRow'}
+
+    PortfolioRow:
+      type: object
+      properties:
+        group: {type: string}
+        active_loans: {type: integer}
+        total_upb: {type: number}
+        trouble_loans: {type: integer}
+        hidden_loans: {type: integer}
+        loans_by_tier:
+          type: object
+          properties:
+            '1': {type: integer}
+            '2': {type: integer}
+            '3': {type: integer}
+            '4': {type: integer}
+        defaults_next_12m: {type: [integer, 'null']}
+        default_rate: {type: [number, 'null']}
+        outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
+        pd_p50: {type: [number, 'null']}
+        pd_p90: {type: [number, 'null']}
+        pd_p99: {type: [number, 'null']}
+
+    FairnessReport:
+      type: object
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        hmda_year: {type: integer}
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              list: {$ref: '#/components/schemas/ListName'}
+              group_type: {type: string, enum: [state, hmda_band]}
+              group_value: {type: string}
+              active_loans: {type: integer}
+              flagged_loans: {type: integer}
+              flag_rate: {type: number}
+              precision: {type: [number, 'null'], description: Null until outcomes are complete}
+              mean_pd: {type: [number, 'null']}
+              actual_rate: {type: [number, 'null']}
+              outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
+
+    Release:
+      type: object
+      required: [release, is_live, outcome_status]
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        is_live: {type: boolean}
+        outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
+        outcome_window_end: {$ref: '#/components/schemas/ReleaseMonth'}
+        model_version: {type: string}
+        scorer: {type: string, enum: [model, risk_points]}
+        champion_decision: {type: string, enum: [promoted, kept_current, fallback_risk_points]}
+        active_loans: {type: integer}
+        trouble_loans: {type: integer}
+        hidden_loans: {type: integer}
+
+    ModelVersion:
+      type: object
+      required: [model_version, trained_at, promoted, decision]
+      properties:
+        model_version: {type: string, examples: [2026-06_r1]}
+        trained_at: {type: string, format: date-time}
+        train_releases:
+          type: array
+          items: {$ref: '#/components/schemas/ReleaseMonth'}
+        holdout_release: {$ref: '#/components/schemas/ReleaseMonth'}
+        train_rows: {type: integer}
+        train_loans: {type: integer}
+        c_value: {type: number}
+        calib_a: {type: number}
+        calib_b: {type: number}
+        holdout_top_rate_model: {type: number}
+        holdout_top_rate_current: {type: [number, 'null']}
+        holdout_top_rate_points: {type: number}
+        holdout_pr_auc: {type: number}
+        calib_mean_pred: {type: number}
+        calib_actual: {type: number}
+        promoted: {type: boolean}
+        decision: {type: string, enum: [promoted, kept_current, fallback_risk_points]}
+        decision_reason: {type: string}
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok, degraded, down]}
+        live_release: {$ref: '#/components/schemas/ReleaseMonth'}
+        serving_file: {type: string, enum: [ok, missing]}
+        s3: {type: string, enum: [ok, unreachable]}
+        sqlite: {type: string, enum: [ok, restored, error]}
+        last_backup_at: {type: [string, 'null'], format: date-time}
+        llm: {type: string, enum: [ok, fallback, unavailable]}

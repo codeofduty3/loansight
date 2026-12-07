@@ -1,0 +1,5 @@
+# Repo-level tools: lint, repo tests, pre-commit. Components have their own dependencies.
+pre-commit==4.7.0
+pytest==9.2.0
+pyyaml==6.0.4
+ruff==0.17.6

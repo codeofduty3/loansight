@@ -1,0 +1,10 @@
+rule,list_pct,rule_precision,model_precision,rule_recall,model_recall,subset
+R2,0.65,44.53,39.4,57.1,50.52,all loans
+R1,1.07,31.64,30.49,66.68,64.25,all loans
+R4,1.18,26.45,27.9,61.53,64.91,all loans
+R3,3.7,10.41,9.51,76.2,69.61,all loans
+R9,3.77,10.35,9.35,77.18,69.68,all loans
+R10,4.01,9.79,8.83,77.49,69.89,all loans
+R4,0.5,4.55,2.82,13.25,8.21,current loans
+R3,2.67,1.83,1.09,28.56,16.97,current loans
+R10,2.97,1.86,1.02,32.45,17.71,current loans

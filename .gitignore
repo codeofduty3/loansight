@@ -2,19 +2,46 @@
 .env
 .env.*
 !.env.example
+**/.streamlit/secrets.toml
+*.pem
+*.key
 
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
 .venv/
+.venv-*/
 venv/
+.pytest_cache/
+.ruff_cache/
 .ipynb_checkpoints/
+build/
+dist/
 
-# Local data (raw Fannie Mae / HMDA files stay in S3, not Git)
+# Data and models stay in S3, not Git
 *.zip
 *.parquet
 *.duckdb
+*.duckdb.wal
+*.sqlite
 data/
+logs/
+# DuckDB spill files from notebook runs
+.tmp/
+# Small, script-built test fixtures are the exception (see tests/fixtures/README.md)
+!tests/fixtures/**
 
-# OS
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+crash.log
+
+# Editors and OS
 .DS_Store
+.idea/
+.vscode/
+.claude/settings.local.json
