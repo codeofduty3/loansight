@@ -1,0 +1,13 @@
+review_top,loans_reviewed_per_release,order,default_rate_pct,share_of_list_defaults_found_pct
+5% of list,4109,model,58.4,21.03
+5% of list,4109,tiers,66.58,23.98
+5% of list,4109,no order,13.88,5.0
+10% of list,8218,model,52.5,37.82
+10% of list,8218,tiers,56.35,40.59
+10% of list,8218,no order,13.88,10.0
+25% of list,20547,model,38.21,68.81
+25% of list,20547,tiers,36.09,64.99
+25% of list,20547,no order,13.88,25.0
+50% of list,41094,model,24.77,89.22
+50% of list,41094,tiers,23.97,86.31
+50% of list,41094,no order,13.88,50.0

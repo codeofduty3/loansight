@@ -1,6 +1,7 @@
 """Builds the proof-of-concept notebooks in this folder.
 
-Run from the repo root:  .venv/bin/python notebooks/_build_notebooks.py
+Run from the repo root:  .venv/bin/python notebooks/_build_notebooks.py [07 ...]
+(with arguments, only the named notebooks are written)
 Then execute them with:  .venv/bin/jupyter nbconvert --execute --inplace notebooks/0*.ipynb
 
 The notebooks read the 20% samples and cached source files in $LOANSIGHT_DATA
@@ -441,8 +442,738 @@ a2.bar(bym.month, bym.prepaid, width=25); a2.set(title="Loans prepaid per month 
 plt.tight_layout(); plt.show()'''),
 ])
 
-for name, n in [("01_ingestion_and_sampling", nb01), ("02_schema_and_data_quality", nb02),
-                ("03_default_label", nb03), ("04_context_sources", nb04),
-                ("05_models_and_decision_rule", nb05), ("06_eda", nb06)]:
+
+# ---------------------------------------------------------------- 07
+nb07 = nb([
+("md", """# 07 · Simple rules: do they flag loans that default in the next 12 months?
+
+**Question:** at each Fannie Mae release, an analyst checks simple thresholds on every active loan. How many of the flagged loans default in the next 12 months, and how many defaults do the rules miss?
+
+**Setup**
+* **Releases:** every quarter-end from March 2019 to December 2021 (12). Each stands in for a quarterly release, with data up to that month.
+* **Loans checked:** active at the release (no zero-balance code) and **not already in default**.
+* **Outcome:** default in the **next 12 months**, with the same definition as notebook 03: 90+ days delinquent (field 40 ≥ 3) in a month not in forbearance (field 102 ≠ `F`), or a default zero-balance code (field 44 ∈ 02, 03, 09, 15). Outcomes for the December 2021 release run through December 2022. That year is used only to grade the flags.
+* **Point in time:** every rule uses only months up to the release (checked below).
+
+**Rules** (thresholds fixed before looking at results, from common underwriting limits):
+
+| # | Rule | Fields | Changes over time? |
+|---|---|---|---|
+| R1 | 30+ days late now | 40 ≥ 1 | yes |
+| R2 | 60+ days late now | 40 ≥ 2 | yes |
+| R3 | Any 30+ day late payment in the last 12 months (including now) | 40 | yes |
+| R4 | In forbearance now or in the last 6 months | 102 = F | yes |
+| R5 | Loan has been modified | 42 = Y | yes |
+| R6 | Credit score below 660 (lower of borrower and co-borrower) | 24, 25 | no |
+| R7 | DTI above 45% | 23 | no |
+| R8 | LTV above 95% | 20 | no |
+| R9 | Any payment trouble: R1 or R3 or R4 | | yes |
+| R10 | R9, or a weak borrower (R6 and R7) | | yes |
+| R11 | High-balance loan | 87 = Y | no |
+
+**Not usable as rules** (notebook 02 and the field check): credit scores at issuance and current (69–72) and delinquent accrued interest (85) are empty; foreclosure date, last paid installment date, write-offs and the zero-balance code are filled only at or after default, so they define the outcome instead. Position 111 holds a credit score only from December 2025 on. Field 102 is blank throughout 2019, so R4 cannot fire in 2019."""),
+("code", SETUP),
+("code", r'''import time
+t0 = time.time()
+# One row per loan-month with the fields the rules and the outcome need.
+con.execute(f"""CREATE OR REPLACE TABLE m AS SELECT f2 AS loan_id,
+  try_cast(substr(f3,3,4) AS INT)*12 + try_cast(substr(f3,1,2) AS INT) AS t,   -- month index
+  try_cast(f40 AS INT) AS dq, f102 AS bap, f44 AS zb, f42 AS modflag
+  FROM read_parquet('{DATA}/*_sample.parquet')""")
+# Origination fields, taken from each loan's first record (they never change).
+con.execute(f"""CREATE OR REPLACE TABLE orig AS SELECT f2 AS loan_id,
+  least(try_cast(f24 AS INT), coalesce(try_cast(f25 AS INT), 9999)) AS min_score,
+  try_cast(f23 AS DOUBLE) AS dti, try_cast(f20 AS DOUBLE) AS ltv, f87 AS high_balance
+  FROM read_parquet('{DATA}/*_sample.parquet')
+  QUALIFY row_number() OVER (PARTITION BY f2 ORDER BY substr(f3,3,4)||substr(f3,1,2)) = 1""")
+print(f"loan-months: {con.execute('SELECT count(*) FROM m').fetchone()[0]:,}  loans: {con.execute('SELECT count(*) FROM orig').fetchone()[0]:,}  ({time.time()-t0:.0f}s)")'''),
+("code", r'''SNAPS = [y*12 + mo for y in (2019, 2020, 2021) for mo in (3, 6, 9, 12)]
+label = lambda s: f"{(s-1)//12}-{(s-1)%12+1:02d}"
+
+def snapshot_sql(s, src="m"):
+    """Eligible loans at release month s, their time-varying rules, and the 12-month outcome."""
+    return f"""
+    WITH w AS (SELECT * FROM {src} WHERE t BETWEEN {s}-11 AND {s}+12),
+    now AS (SELECT loan_id, dq, modflag FROM w
+            WHERE t = {s} AND coalesce(zb,'') = ''                              -- active
+              AND NOT (coalesce(dq,0) >= 3 AND coalesce(bap,'') <> 'F')),       -- not in default
+    agg AS (SELECT loan_id,
+      bool_or(t > {s} AND ((dq >= 3 AND coalesce(bap,'') <> 'F')
+                           OR zb IN ('02','03','09','15')))      AS y,          -- outcome: next 12 months
+      bool_or(t <= {s} AND dq >= 1)                              AS late12,     -- last 12 months incl. now
+      bool_or(t BETWEEN {s}-5 AND {s} AND bap = 'F')             AS fb6         -- last 6 months incl. now
+      FROM w GROUP BY loan_id)
+    SELECT {s} AS s, now.loan_id, coalesce(agg.y, false) AS y,
+      coalesce(now.dq,0) >= 1 AS r1, coalesce(now.dq,0) >= 2 AS r2,
+      coalesce(agg.late12, false) AS r3, coalesce(agg.fb6, false) AS r4,
+      coalesce(now.modflag,'') = 'Y' AS r5, coalesce(now.dq,0) = 0 AS current_now
+    FROM now JOIN agg USING (loan_id)"""
+
+con.execute(f"CREATE OR REPLACE TABLE snap AS {snapshot_sql(SNAPS[0])}")
+for s in SNAPS[1:]:
+    con.execute(f"INSERT INTO snap {snapshot_sql(s)}")
+con.execute("""CREATE OR REPLACE TABLE flags AS SELECT snap.*,
+  coalesce(o.min_score < 660, false) AS r6, coalesce(o.dti > 45, false) AS r7,
+  coalesce(o.ltv > 95, false) AS r8, (r1 OR r3 OR r4) AS r9,
+  (r1 OR r3 OR r4 OR (coalesce(o.min_score < 660, false) AND coalesce(o.dti > 45, false))) AS r10,
+  coalesce(o.high_balance = 'Y', false) AS r11
+  FROM snap JOIN orig o USING (loan_id)""")
+print(f"loan-releases: {con.execute('SELECT count(*) FROM flags').fetchone()[0]:,}  ({time.time()-t0:.0f}s)")'''),
+("md", "## Check: rules use only data up to the release\n\nRebuild one release (June 2021) from records cut off at that month, plus the outcome months. The rule columns must match exactly."),
+("code", r'''s = 2021*12 + 6
+con.execute(f"""CREATE OR REPLACE TEMP TABLE m_cut AS
+  SELECT loan_id, t, dq, bap, zb, modflag FROM m WHERE t <= {s}
+  UNION ALL SELECT loan_id, t, NULL, NULL, NULL, NULL FROM m WHERE t > {s}""")  # future months: keep rows, blank values
+a = con.execute(f"SELECT loan_id, r1, r2, r3, r4, r5 FROM ({snapshot_sql(s, 'm_cut')}) ORDER BY loan_id").df()
+b = con.execute(f"SELECT loan_id, r1, r2, r3, r4, r5 FROM snap WHERE s = {s} ORDER BY loan_id").df()
+print("loans:", len(a), "| identical rule values:", a.equals(b))'''),
+("md", "## Loans and defaults per release"),
+("code", r'''per = con.execute("""SELECT s, count(*) AS loans, sum(y::INT)::INT AS defaults_next_12m,
+  round(100*avg(y::INT), 2) AS rate_pct,
+  round(100*sum((y AND current_now)::INT) / sum(y::INT), 1) AS defaults_from_current_pct
+  FROM flags GROUP BY s ORDER BY s""").df()
+per.insert(0, "release", per.s.map(label)); per.drop(columns="s")'''),
+("md", """## Rule results, all 12 releases together
+
+* **flagged_pct:** share of loans on the list. **precision_pct:** share of flagged loans that defaulted. **recall_pct:** share of all defaults that were flagged. **lift:** precision ÷ base rate."""),
+("code", r'''RULES = {"r1": "30+ days late now", "r2": "60+ days late now", "r3": "late in last 12 months",
+         "r4": "forbearance now or last 6 months", "r5": "modified", "r6": "credit score < 660",
+         "r7": "DTI > 45%", "r8": "LTV > 95%", "r9": "any payment trouble (R1/R3/R4)",
+         "r10": "R9 or (R6 and R7)", "r11": "high-balance loan"}
+
+def metrics(where="TRUE"):
+    rows = []
+    for r, name in RULES.items():
+        n, pos, fl, tp = con.execute(f"""SELECT count(*), sum(y::INT), sum({r}::INT), sum(({r} AND y)::INT)
+                                         FROM flags WHERE {where}""").fetchone()
+        base = pos / n
+        prec = tp / fl if fl else float("nan")
+        rows.append(dict(rule=r.upper(), description=name, flagged_pct=100*fl/n, precision_pct=100*prec,
+                         recall_pct=100*tp/pos, lift=prec/base))
+    return pd.DataFrame(rows).round({"flagged_pct": 2, "precision_pct": 2, "recall_pct": 1, "lift": 1})
+
+base = con.execute("SELECT avg(y::INT) FROM flags").fetchone()[0]
+print(f"base rate: {100*base:.3f}% of loans default in the next 12 months")
+pooled = metrics(); pooled'''),
+("md", "## By year of release\n\nPrecision and recall for the payment rules in each year. 2019 releases have outcomes in 2020, the start of the pandemic."),
+("code", r'''yr = []
+for y in (2019, 2020, 2021):
+    t = metrics(f"(s-1)//12 = {y}").set_index("rule")
+    yr.append(t[["precision_pct", "recall_pct"]].add_prefix(f"{y}_"))
+pd.concat(yr, axis=1).loc[["R1", "R2", "R3", "R4", "R6", "R7", "R8", "R9", "R10"]]'''),
+("md", "## What the rules miss\n\nDefaults that no payment rule (R9) flagged, and defaults that no rule at all flagged, by year."),
+("code", r'''any_rule = " OR ".join(RULES)
+miss = con.execute(f"""SELECT (s-1)//12 AS year, sum(y::INT)::INT AS defaults,
+  round(100*sum((y AND NOT r9)::INT) / sum(y::INT), 1) AS missed_by_payment_rules_pct,
+  round(100*sum((y AND NOT ({any_rule}))::INT) / sum(y::INT), 1) AS missed_by_all_rules_pct
+  FROM flags GROUP BY 1 ORDER BY 1""").df()
+miss'''),
+("md", "## Loans that are current at the release\n\nDelinquency rules (R1, R2) cannot flag these by definition. Only the history and origination rules can."),
+("code", r'''cur = metrics("current_now")
+print(f"current loans: base rate {100*con.execute('SELECT avg(y::INT) FROM flags WHERE current_now').fetchone()[0]:.3f}%")
+cur[cur.rule.isin(["R3", "R4", "R6", "R7", "R8", "R10", "R11"])]'''),
+("md", """## Takeaways
+
+1. **Payment rules are strong.** 60+ days late now (R2) flags 0.9% of loans; 35% of them default within a year, 57 times the 0.63% base rate, and they account for half of all defaults. Any payment trouble (R9) flags 4% of loans and catches 69% of defaults (77% in 2021 releases).
+2. **Origination thresholds alone are weak.** Credit score below 660, DTI above 45%, LTV above 95% and high balance flag loans that default only 1.5 to 4 times as often as average. Adding a weak-borrower condition to R9 (R10) adds half a point of recall for 0.3% more loans.
+3. **2019 releases are different.** Their 12-month outcomes fall in 2020, and 84% of those defaults came from loans with no payment trouble beforehand, so payment rules caught only 16%. This is the pandemic shock, not a typical year.
+4. **The gap is loans that are current.** In 2021 releases, payment rules miss 23% of defaults. For current loans (base rate 0.25%), the best rule (R10) has 2% precision and catches 23% of their defaults. A model has to do better than the rules here to be worth adding."""),
+("code", r'''pooled.to_csv(f"{OUT}/rules_baseline.csv", index=False)
+print("saved", f"{OUT}/rules_baseline.csv")'''),
+])
+
+# ---------------------------------------------------------------- 08
+nb08 = nb([
+("md", """# 08 · Model vs simple rules: default in the next 12 months
+
+**Question:** does a model that uses each loan's history beat the simple rules from notebook 07, **at the same list size**? And can it find defaults among loans that are still paying on time, where delinquency rules can't help?
+
+**Split** (built as if in March 2021, using only outcomes known by then):
+
+| Set | Releases | Outcomes known by |
+|---|---|---|
+| Train | Mar, Jun, Sep, Dec 2019 | Dec 2020 |
+| Validation (choose regularization, calibrate) | Mar 2020 | Mar 2021 |
+| Test | Mar, Jun, Sep, Dec 2021 | Dec 2022 |
+
+Same loans, outcome and default definition as notebook 07. **Caveat:** training outcomes fall in 2020; most of those defaults came from loans with a clean payment history (the pandemic shock), so the model learns from an unusual year.
+
+**Models**
+* **L (behavioral):** logistic regression on origination features plus payment history, forbearance, modification, loan age and rate change.
+* **O (origination only):** the same model without anything that changes after closing. It shows what payment history adds.
+
+**Features used** (all known at the release month): payment history from field 40 (months late now, months late in the last 6 and 12, months since last late payment, ever late); forbearance from field 102 (now, last 6 months, ever, months since it ended); modified (42); loan age (16); current rate minus original rate (9, 8); lower of borrower and co-borrower credit score (24, 25), has co-borrower, number of borrowers (22); DTI (23); LTV (20); combined LTV (21); original rate (8); loan amount (10); term (13); units (29); MI % (34, blank = no MI); high balance (87); purpose, occupancy, property type, channel, first-time buyer, special program, state (27, 30, 28, 4, 26, 79, 31).
+
+**Left out:** current balance (12) is reported as 0 for about the first 6 months of every loan, and most 2019 training loans are that young, so a paid-down share would mostly encode loan age. Amortization type and prepayment penalty have one value in these files. Economic data is a later, separate test."""),
+("code", SETUP),
+("code", r'''import time
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import roc_auc_score, average_precision_score, brier_score_loss
+t0 = time.time()
+con.execute(f"""CREATE OR REPLACE TABLE m AS SELECT f2 AS loan_id,
+  try_cast(substr(f3,3,4) AS INT)*12 + try_cast(substr(f3,1,2) AS INT) AS t,
+  try_cast(f40 AS INT) AS dq, f102 AS bap, f44 AS zb, f42 AS modflag,
+  try_cast(f16 AS INT) AS age, try_cast(f9 AS DOUBLE) AS cur_rate
+  FROM read_parquet('{DATA}/*_sample.parquet')""")
+con.execute(f"""CREATE OR REPLACE TABLE orig AS SELECT f2 AS loan_id,
+  least(try_cast(f24 AS INT), coalesce(try_cast(f25 AS INT), 9999)) AS min_score,
+  (coalesce(trim(f25),'') <> '')::INT AS has_cob, try_cast(f22 AS DOUBLE) AS n_borrowers,
+  try_cast(f23 AS DOUBLE) AS dti, try_cast(f20 AS DOUBLE) AS ltv, try_cast(f21 AS DOUBLE) AS cltv,
+  try_cast(f8 AS DOUBLE) AS orig_rate, ln(try_cast(f10 AS DOUBLE)) AS log_upb,
+  try_cast(f13 AS DOUBLE) AS term, try_cast(f29 AS DOUBLE) AS units,
+  coalesce(try_cast(f34 AS DOUBLE), 0) AS mi_pct, (f87 = 'Y')::INT AS high_balance,
+  f27 AS purpose, f30 AS occ, f28 AS ptype, f4 AS channel, f26 AS fthb, f79 AS special, f31 AS state
+  FROM read_parquet('{DATA}/*_sample.parquet')
+  QUALIFY row_number() OVER (PARTITION BY f2 ORDER BY substr(f3,3,4)||substr(f3,1,2)) = 1""")
+print(f"tables built ({time.time()-t0:.0f}s)")'''),
+("code", r'''TRAIN = [2019*12 + mo for mo in (3, 6, 9, 12)]
+VALID = [2020*12 + 3]
+TEST = [2021*12 + mo for mo in (3, 6, 9, 12)]
+label = lambda s: f"{(s-1)//12}-{(s-1)%12+1:02d}"
+
+def features_sql(s, src="m"):
+    """Eligible loans at release month s: features from months <= s, outcome from months s+1..s+12."""
+    return f"""
+    WITH h AS (SELECT * FROM {src} WHERE t <= {s} + 12),
+    now AS (SELECT loan_id, coalesce(dq,0) AS dq_now, (bap = 'F')::INT AS forb_now,
+                   (coalesce(modflag,'') = 'Y')::INT AS modified, age, cur_rate
+            FROM h WHERE t = {s} AND coalesce(zb,'') = ''
+              AND NOT (coalesce(dq,0) >= 3 AND coalesce(bap,'') <> 'F')),
+    past AS (SELECT loan_id,
+      sum((t > {s}-6  AND dq >= 1)::INT)  AS late_6m,
+      sum((t > {s}-12 AND dq >= 1)::INT)  AS late_12m,
+      max(CASE WHEN dq >= 1 THEN t END)   AS last_late_t,
+      max(CASE WHEN bap = 'F' THEN t END) AS last_forb_t
+      FROM h WHERE t <= {s} GROUP BY loan_id),
+    fut AS (SELECT loan_id, bool_or((dq >= 3 AND coalesce(bap,'') <> 'F')
+                                    OR zb IN ('02','03','09','15')) AS y
+            FROM h WHERE t > {s} GROUP BY loan_id)
+    SELECT {s} AS s, now.loan_id, coalesce(fut.y, false)::INT AS y,
+      now.dq_now, now.forb_now, now.modified, now.age, now.cur_rate,
+      past.late_6m, past.late_12m,
+      (past.last_late_t IS NOT NULL)::INT AS ever_late,
+      least(coalesce({s} - past.last_late_t, 36), 36) AS months_since_late,
+      (past.last_forb_t IS NOT NULL)::INT AS ever_forb,
+      least(coalesce({s} - past.last_forb_t, 36), 36) AS months_since_forb,
+      (past.last_forb_t > {s} - 6)::INT AS forb_6m
+    FROM now JOIN past USING (loan_id) LEFT JOIN fut USING (loan_id)"""
+
+snaps = TRAIN + VALID + TEST
+con.execute(f"CREATE OR REPLACE TABLE feat AS {features_sql(snaps[0])}")
+for s in snaps[1:]:
+    con.execute(f"INSERT INTO feat {features_sql(s)}")
+con.execute("CREATE OR REPLACE TABLE feat AS SELECT * FROM feat JOIN orig USING (loan_id)")
+counts = con.execute("SELECT s, count(*) AS loans, sum(y)::INT AS defaults FROM feat GROUP BY s ORDER BY s").df()
+counts.insert(0, "release", counts.s.map(label)); print(f"({time.time()-t0:.0f}s)"); counts.drop(columns="s")'''),
+("md", "## Check: features use only data up to the release\n\nRebuild March 2021 (a test release) with every value after that month blanked. Features must match exactly; only the outcome may change."),
+("code", r'''s = TEST[0]
+con.execute(f"""CREATE OR REPLACE TEMP TABLE m_cut AS
+  SELECT * FROM m WHERE t <= {s}
+  UNION ALL SELECT loan_id, t, NULL, NULL, NULL, NULL, NULL, NULL FROM m WHERE t > {s}""")
+cols = "loan_id, dq_now, forb_now, modified, age, cur_rate, late_6m, late_12m, ever_late, months_since_late, ever_forb, months_since_forb, forb_6m"
+a = con.execute(f"SELECT {cols} FROM ({features_sql(s, 'm_cut')}) ORDER BY loan_id").df()
+b = con.execute(f"SELECT {cols} FROM feat WHERE s = {s} ORDER BY loan_id").df()
+print("loans:", len(a), "| identical features:", a.equals(b))'''),
+("code", r'''NUM_O = ["min_score", "has_cob", "n_borrowers", "dti", "ltv", "cltv", "orig_rate", "log_upb", "term",
+         "units", "mi_pct", "high_balance"]
+NUM_B = ["dq1", "dq2", "forb_now", "forb_6m", "ever_forb", "months_since_forb", "modified", "age", "rate_change",
+         "late_6m", "late_12m", "ever_late", "months_since_late"]
+CATS = ["purpose", "occ", "ptype", "channel", "fthb", "special", "state"]
+train_df = con.execute(f"SELECT * FROM feat WHERE s IN ({','.join(map(str, TRAIN))})").df()
+LEVELS = {c: sorted(train_df[c].dropna().unique()) for c in CATS}
+
+def design(df, num):
+    df = df.assign(dq1=(df.dq_now == 1).astype(float), dq2=(df.dq_now == 2).astype(float),
+                   rate_change=df.cur_rate - df.orig_rate)
+    X = df[num].astype("float32")
+    dummies = [pd.get_dummies(pd.Categorical(df[c].where(df[c].isin(LEVELS[c])), categories=LEVELS[c]),
+                              prefix=c, dtype="float32") for c in CATS]   # codes unseen in training -> all zeros
+    return pd.concat([X.reset_index(drop=True)] + dummies, axis=1)
+
+def fetch(snaps):
+    return con.execute(f"SELECT * FROM feat WHERE s IN ({','.join(map(str, snaps))})").df()
+
+valid_df = fetch(VALID)
+models = {}
+for name, num in [("L", NUM_O + NUM_B), ("O", NUM_O)]:
+    Xtr, Xva = design(train_df, num), design(valid_df, num)
+    best = None
+    for C in (0.01, 0.1, 1.0):
+        m_ = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
+                           LogisticRegression(C=C, max_iter=3000)).fit(Xtr, train_df.y)
+        ap = average_precision_score(valid_df.y, m_.predict_proba(Xva)[:, 1])
+        print(f"{name}  C={C:<5} validation PR-AUC={ap:.4f}")
+        if best is None or ap > best[0]: best = (ap, C, m_)
+    # Calibration on the validation release (Platt scaling on the log-odds)
+    p_va = np.clip(best[2].predict_proba(Xva)[:, 1], 1e-6, 1 - 1e-6)
+    cal = LogisticRegression().fit(np.log(p_va / (1 - p_va)).reshape(-1, 1), valid_df.y)
+    models[name] = dict(model=best[2], C=best[1], num=num, cal=cal, features=list(Xtr.columns))
+    print(f"{name}: chose C={best[1]}  ({time.time()-t0:.0f}s)")'''),
+("code", r'''# Score the test releases one at a time (keeps memory small).
+parts = []
+for s in TEST:
+    d = fetch([s])
+    out = d[["s", "loan_id", "y", "dq_now", "late_12m", "forb_6m", "min_score", "dti"]].copy()
+    for name, mm in models.items():
+        p = np.clip(mm["model"].predict_proba(design(d, mm["num"]))[:, 1], 1e-6, 1 - 1e-6)
+        out[f"p_{name}"] = p
+        out[f"pcal_{name}"] = mm["cal"].predict_proba(np.log(p / (1 - p)).reshape(-1, 1))[:, 1]
+    parts.append(out)
+test = pd.concat(parts, ignore_index=True); del parts
+test["current_now"] = test.dq_now == 0
+test["R1"] = test.dq_now >= 1
+test["R2"] = test.dq_now >= 2
+test["R3"] = test.late_12m > 0
+test["R4"] = test.forb_6m == 1
+test["R9"] = test.R1 | test.R3 | test.R4
+test["R10"] = test.R9 | ((test.min_score < 660) & (test.dti > 45))
+print(f"test loan-releases: {len(test):,}  defaults: {test.y.sum():,}  ({time.time()-t0:.0f}s)")'''),
+("md", "## Overall ranking quality on the 2021 test releases"),
+("code", r'''rows = []
+for name in models:
+    for yr_label, d in [("2021 (all 4 releases)", test)] + [(label(s), test[test.s == s]) for s in TEST]:
+        rows.append(dict(model=name, releases=yr_label, AUC=roc_auc_score(d.y, d[f"p_{name}"]),
+                         PR_AUC=average_precision_score(d.y, d[f"p_{name}"]), base_rate=d.y.mean()))
+pd.DataFrame(rows).round(4)'''),
+("md", """## Model vs rules at the same list size
+
+For each rule and each test release, the model gets a list of the same length as the rule's list (its highest-scoring loans). Results are summed over the four 2021 releases. **precision:** share of the list that defaulted. **recall:** share of all defaults on the list."""),
+("code", r'''def same_size(df, rules, score):
+    rows = []
+    for r in rules:
+        tp_rule = tp_model = n_list = 0
+        for s, d in df.groupby("s"):
+            k = int(d[r].sum())
+            n_list += k
+            tp_rule += int((d[r] & (d.y == 1)).sum())
+            tp_model += int(d.nlargest(k, score).y.sum()) if k else 0
+        pos = int(df.y.sum())
+        rows.append(dict(rule=r, list_pct=100*n_list/len(df), rule_precision=100*tp_rule/n_list,
+                         model_precision=100*tp_model/n_list, rule_recall=100*tp_rule/pos,
+                         model_recall=100*tp_model/pos))
+    return pd.DataFrame(rows).round(2)
+
+print("Model L (behavioral)"); display(same_size(test, ["R2", "R1", "R4", "R3", "R9", "R10"], "p_L"))
+print("Model O (origination only)"); display(same_size(test, ["R2", "R1", "R9"], "p_O"))'''),
+("md", """## Loans that are current at the release
+
+Delinquency rules (R1, R2) can't flag these. The comparison uses the rules that can (R3, R4, R10), restricted to current loans, against the model's top-ranked current loans at the same list size."""),
+("code", r'''cur = test[test.current_now].copy()
+print(f"current loan-releases: {len(cur):,}  defaults: {cur.y.sum():,}  base rate {100*cur.y.mean():.3f}%  "
+      f"({100*cur.y.sum()/test.y.sum():.1f}% of all test defaults)")
+print(f"AUC among current loans  L: {roc_auc_score(cur.y, cur.p_L):.4f}   O: {roc_auc_score(cur.y, cur.p_O):.4f}")
+same_size(cur, ["R4", "R3", "R10"], "p_L")'''),
+("code", r'''# Fixed short lists among current loans: top 1% and top 5% by model score, per release, summed.
+rows = []
+for frac in (0.01, 0.05):
+    for name in models:
+        tp = n = 0
+        for s, d in cur.groupby("s"):
+            k = int(round(frac * len(d))); n += k; tp += int(d.nlargest(k, f"p_{name}").y.sum())
+        rows.append(dict(list=f"top {int(frac*100)}% of current loans", model=name, precision_pct=100*tp/n,
+                         recall_pct=100*tp/cur.y.sum(), lift=(tp/n)/cur.y.mean()))
+pd.DataFrame(rows).round(2)'''),
+("md", "## Calibration\n\nRaw probabilities reflect the training years. The calibrated scores are adjusted on the March 2020 validation release. Mean predicted vs actual on the 2021 test releases:"),
+("code", r'''pd.DataFrame([dict(model=n, actual_rate=test.y.mean(), mean_raw=test[f"p_{n}"].mean(), mean_calibrated=test[f"pcal_{n}"].mean(),
+                   brier_raw=brier_score_loss(test.y, test[f"p_{n}"]), brier_calibrated=brier_score_loss(test.y, test[f"pcal_{n}"]))
+              for n in models]).round(5)'''),
+("md", "## Strongest drivers in model L\n\nStandardized coefficients (effect of one standard deviation). Positive means higher default risk."),
+("code", r'''lr = models["L"]["model"][-1]
+coef = pd.Series(lr.coef_[0], index=models["L"]["features"])
+display(coef.reindex(coef.abs().sort_values(ascending=False).index).head(15).round(3).to_frame("coefficient"))
+print("Payment-history and forbearance features:")
+coef[NUM_B].round(3).to_frame("coefficient")'''),
+("md", """## Takeaways
+
+1. **Overall ranking looks good, but the rules still win.** Model L has AUC 0.85 on the 2021 releases. At the same list size, though, it does not beat the payment rules: at the size of the "any payment trouble" list (R9, 3.8% of loans), the rule catches 77% of defaults and the model 69%. It roughly ties only with the forbearance rule (R4).
+2. **On loans that are current, the model is worse than the rules.** At the size of R10's list among current loans, the rule's list has 1.9% defaults and the model's 1.0%. The behavioral model also ranks current loans worse than the origination-only model (AUC 0.64 vs 0.78).
+3. **Why: it learned from the pandemic year.** Training outcomes fall in 2020, when 84% of defaults came from loans with a clean payment history. So the model gives payment history little weight (its coefficients are small next to credit score's, see above) and leans on patterns specific to 2020, such as state and loan age. It also could not learn forbearance at all: field 102 is blank in 2019, so the forbearance features are almost always zero in training, while forbearance (R4) is a strong signal in 2021. In 2021, delinquency is again the dominant signal.
+4. **Calibration has the same problem.** Calibrating on March 2020 (1.07% default rate) pushes the average prediction to 1.23%, against an actual 0.51%.
+5. **What this does and doesn't show.** With this split, simple rules beat the model. It doesn't show that a model can't help: it shows that a model trained only on the 2020 shock doesn't carry over to 2021. The next check is the post-pandemic period (train on 2021–2022 releases, test on 2024)."""),
+("code", r'''summary = pd.concat([same_size(test, ["R2", "R1", "R4", "R3", "R9", "R10"], "p_L").assign(subset="all loans"),
+                     same_size(cur, ["R4", "R3", "R10"], "p_L").assign(subset="current loans")])
+summary.to_csv(f"{OUT}/model_vs_rules.csv", index=False)
+print("saved", f"{OUT}/model_vs_rules.csv", f"({time.time()-t0:.0f}s)")'''),
+])
+
+nb09 = nb([
+("md", """# 09 · Model vs simple rules after the pandemic: test on 2024
+
+Notebook 08 trained on the 2019 releases, so the model learned from the 2020 shock. Here the same comparison runs entirely after the pandemic.
+
+**Split** (built as if in March 2024, using only outcomes known by then):
+
+| Set | Releases | Outcomes known by |
+|---|---|---|
+| Train | Mar, Jun, Sep, Dec 2021 and 2022 (8 releases) | Dec 2023 |
+| Validation (choose regularization, calibrate) | Mar 2023 | Mar 2024 |
+| Test | Mar, Jun, Sep, Dec 2024 | Dec 2025 |
+
+**Loans:** all 24 acquisition quarters we have, 2019 Q1 – 2024 Q4 (20% samples). Loans that started before 2019 are not in our files; by 2024 they are a small, old part of the book. Results are also shown separately for older loans (started 2019–2021) and newer loans (started 2022–2024, at 4–7% rates).
+
+**Same as notebook 08:** default definition, eligibility, the two models (L behavioral, O origination only), features, rules and the same-list-size comparison. One difference: forbearance (field 102) is filled in every month from 2021, so this time the model can learn it.
+
+**Training sample:** the 8 training releases hold about 14 million loan-releases. To keep the fit fast, the model trains on a fixed 1-in-8 sample of loans (whole loans, chosen by hash, so the default rate is unchanged). Validation and test use every loan."""),
+("code", SETUP),
+("code", r'''import time
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import roc_auc_score, average_precision_score, brier_score_loss
+t0 = time.time()
+con.execute(f"""CREATE OR REPLACE TABLE m AS SELECT f2 AS loan_id,
+  try_cast(substr(f3,3,4) AS INT)*12 + try_cast(substr(f3,1,2) AS INT) AS t,
+  try_cast(f40 AS INT) AS dq, f102 AS bap, f44 AS zb, f42 AS modflag,
+  try_cast(f16 AS INT) AS age, try_cast(f9 AS DOUBLE) AS cur_rate
+  FROM read_parquet('{DATA}/*_sample.parquet')""")
+con.execute(f"""CREATE OR REPLACE TABLE orig AS SELECT f2 AS loan_id,
+  try_cast(regexp_extract(filename, '([0-9]{{4}})Q[0-9]_sample', 1) AS INT) AS start_year,
+  least(try_cast(f24 AS INT), coalesce(try_cast(f25 AS INT), 9999)) AS min_score,
+  (coalesce(trim(f25),'') <> '')::INT AS has_cob, try_cast(f22 AS DOUBLE) AS n_borrowers,
+  try_cast(f23 AS DOUBLE) AS dti, try_cast(f20 AS DOUBLE) AS ltv, try_cast(f21 AS DOUBLE) AS cltv,
+  try_cast(f8 AS DOUBLE) AS orig_rate, ln(try_cast(f10 AS DOUBLE)) AS log_upb,
+  try_cast(f13 AS DOUBLE) AS term, try_cast(f29 AS DOUBLE) AS units,
+  coalesce(try_cast(f34 AS DOUBLE), 0) AS mi_pct, (f87 = 'Y')::INT AS high_balance,
+  f27 AS purpose, f30 AS occ, f28 AS ptype, f4 AS channel, f26 AS fthb, f79 AS special, f31 AS state
+  FROM read_parquet('{DATA}/*_sample.parquet', filename=true)
+  QUALIFY row_number() OVER (PARTITION BY f2 ORDER BY substr(f3,3,4)||substr(f3,1,2)) = 1""")
+print(con.execute("SELECT start_year, count(*) AS loans FROM orig GROUP BY 1 ORDER BY 1").df().T)
+print(f"tables built ({time.time()-t0:.0f}s)")'''),
+("code", r'''TRAIN = [y*12 + mo for y in (2021, 2022) for mo in (3, 6, 9, 12)]
+VALID = [2023*12 + 3]
+TEST = [2024*12 + mo for mo in (3, 6, 9, 12)]
+label = lambda s: f"{(s-1)//12}-{(s-1)%12+1:02d}"
+assert max(TEST) + 12 <= 2026*12 + 6, "test outcomes must be inside the data (through June 2026)"
+
+def features_sql(s, src="m"):
+    """Eligible loans at release month s: features from months <= s, outcome from months s+1..s+12."""
+    return f"""
+    WITH h AS (SELECT * FROM {src} WHERE t BETWEEN {s} - 36 AND {s} + 12),
+    now AS (SELECT loan_id, coalesce(dq,0) AS dq_now, (bap = 'F')::INT AS forb_now,
+                   (coalesce(modflag,'') = 'Y')::INT AS modified, age, cur_rate
+            FROM h WHERE t = {s} AND coalesce(zb,'') = ''
+              AND NOT (coalesce(dq,0) >= 3 AND coalesce(bap,'') <> 'F')),
+    past AS (SELECT loan_id,
+      sum((t > {s}-6  AND dq >= 1)::INT)  AS late_6m,
+      sum((t > {s}-12 AND dq >= 1)::INT)  AS late_12m,
+      max(CASE WHEN dq >= 1 THEN t END)   AS last_late_t,
+      max(CASE WHEN bap = 'F' THEN t END) AS last_forb_t
+      FROM h WHERE t <= {s} GROUP BY loan_id),
+    fut AS (SELECT loan_id, bool_or((dq >= 3 AND coalesce(bap,'') <> 'F')
+                                    OR zb IN ('02','03','09','15')) AS y
+            FROM h WHERE t > {s} GROUP BY loan_id)
+    SELECT {s} AS s, now.loan_id, coalesce(fut.y, false)::INT AS y,
+      now.dq_now, now.forb_now, now.modified, now.age, now.cur_rate,
+      past.late_6m, past.late_12m,
+      (past.last_late_t IS NOT NULL)::INT AS ever_late,
+      least(coalesce({s} - past.last_late_t, 36), 36) AS months_since_late,
+      (past.last_forb_t IS NOT NULL)::INT AS ever_forb,
+      least(coalesce({s} - past.last_forb_t, 36), 36) AS months_since_forb,
+      (past.last_forb_t > {s} - 6)::INT AS forb_6m
+    FROM now JOIN past USING (loan_id) LEFT JOIN fut USING (loan_id)"""
+# Features look back at most 36 months, so every release sees the same window:
+# ever_late / ever_forb mean "in the last 3 years", and months_since_* are capped at 36.
+
+snaps = TRAIN + VALID + TEST
+con.execute(f"CREATE OR REPLACE TABLE feat AS {features_sql(snaps[0])}")
+for s in snaps[1:]:
+    con.execute(f"INSERT INTO feat {features_sql(s)}")
+con.execute("CREATE OR REPLACE TABLE feat AS SELECT * FROM feat JOIN orig USING (loan_id)")
+counts = con.execute("""SELECT s, count(*) AS loans, sum(y)::INT AS defaults,
+  round(100*avg(y), 3) AS default_pct,
+  round(100*sum(y * (dq_now = 0)::INT) / sum(y), 1) AS pct_defaults_from_current
+  FROM feat GROUP BY s ORDER BY s""").df()
+counts.insert(0, "set", counts.s.map(lambda s: "train" if s in TRAIN else "valid" if s in VALID else "test"))
+counts.insert(1, "release", counts.s.map(label)); print(f"({time.time()-t0:.0f}s)"); counts.drop(columns="s")'''),
+("md", "## Check: features use only data up to the release\n\nRebuild March 2024 (the first test release) with every value after that month blanked. Features must match exactly; only the outcome may change."),
+("code", r'''s = TEST[0]
+con.execute(f"""CREATE OR REPLACE TEMP TABLE m_cut AS
+  SELECT * FROM m WHERE t <= {s}
+  UNION ALL SELECT loan_id, t, NULL, NULL, NULL, NULL, NULL, NULL FROM m WHERE t > {s}""")
+cols = "loan_id, dq_now, forb_now, modified, age, cur_rate, late_6m, late_12m, ever_late, months_since_late, ever_forb, months_since_forb, forb_6m"
+a = con.execute(f"SELECT {cols} FROM ({features_sql(s, 'm_cut')}) ORDER BY loan_id").df()
+b = con.execute(f"SELECT {cols} FROM feat WHERE s = {s} ORDER BY loan_id").df()
+print("loans:", len(a), "| identical features:", a.equals(b))
+con.execute("DROP TABLE m_cut")'''),
+("code", r'''NUM_O = ["min_score", "has_cob", "n_borrowers", "dti", "ltv", "cltv", "orig_rate", "log_upb", "term",
+         "units", "mi_pct", "high_balance"]
+NUM_B = ["dq1", "dq2", "forb_now", "forb_6m", "ever_forb", "months_since_forb", "modified", "age", "rate_change",
+         "late_6m", "late_12m", "ever_late", "months_since_late"]
+CATS = ["purpose", "occ", "ptype", "channel", "fthb", "special", "state"]
+train_df = con.execute(f"""SELECT * FROM feat WHERE s IN ({','.join(map(str, TRAIN))})
+                           AND hash(loan_id) % 8 = 0""").df()          # 1-in-8 sample of loans
+print(f"training rows: {len(train_df):,}  defaults: {train_df.y.sum():,}  rate {100*train_df.y.mean():.3f}%")
+LEVELS = {c: sorted(train_df[c].dropna().unique()) for c in CATS}
+
+def design(df, num):
+    df = df.assign(dq1=(df.dq_now == 1).astype(float), dq2=(df.dq_now == 2).astype(float),
+                   rate_change=df.cur_rate - df.orig_rate)
+    X = df[num].astype("float32")
+    dummies = [pd.get_dummies(pd.Categorical(df[c].where(df[c].isin(LEVELS[c])), categories=LEVELS[c]),
+                              prefix=c, dtype="float32") for c in CATS]   # codes unseen in training -> all zeros
+    return pd.concat([X.reset_index(drop=True)] + dummies, axis=1)
+
+def fetch(snaps):
+    return con.execute(f"SELECT * FROM feat WHERE s IN ({','.join(map(str, snaps))})").df()
+
+valid_df = fetch(VALID)
+models = {}
+for name, num in [("L", NUM_O + NUM_B), ("O", NUM_O)]:
+    Xtr, Xva = design(train_df, num), design(valid_df, num)
+    best = None
+    for C in (0.01, 0.1, 1.0):
+        m_ = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
+                           LogisticRegression(C=C, max_iter=3000)).fit(Xtr, train_df.y)
+        ap = average_precision_score(valid_df.y, m_.predict_proba(Xva)[:, 1])
+        print(f"{name}  C={C:<5} validation PR-AUC={ap:.4f}")
+        if best is None or ap > best[0]: best = (ap, C, m_)
+    p_va = np.clip(best[2].predict_proba(Xva)[:, 1], 1e-6, 1 - 1e-6)
+    cal = LogisticRegression().fit(np.log(p_va / (1 - p_va)).reshape(-1, 1), valid_df.y)
+    models[name] = dict(model=best[2], C=best[1], num=num, cal=cal, features=list(Xtr.columns))
+    print(f"{name}: chose C={best[1]}  ({time.time()-t0:.0f}s)")
+del Xtr, Xva'''),
+("code", r'''# Score the test releases one at a time (keeps memory small).
+parts = []
+for s in TEST:
+    d = fetch([s])
+    out = d[["s", "loan_id", "y", "start_year", "dq_now", "late_12m", "forb_now", "forb_6m", "months_since_late",
+             "min_score", "dti", "ltv", "purpose"]].copy()
+    for name, mm in models.items():
+        p = np.clip(mm["model"].predict_proba(design(d, mm["num"]))[:, 1], 1e-6, 1 - 1e-6)
+        out[f"p_{name}"] = p
+        out[f"pcal_{name}"] = mm["cal"].predict_proba(np.log(p / (1 - p)).reshape(-1, 1))[:, 1]
+    parts.append(out)
+test = pd.concat(parts, ignore_index=True); del parts, d
+test["group"] = np.where(test.start_year >= 2022, "newer (started 2022-24)", "older (started 2019-21)")
+test["current_now"] = test.dq_now == 0
+test["R1"] = test.dq_now >= 1
+test["R2"] = test.dq_now >= 2
+test["R3"] = test.late_12m > 0
+test["R4"] = test.forb_6m == 1
+test["R9"] = test.R1 | test.R3 | test.R4
+test["R10"] = test.R9 | ((test.min_score < 660) & (test.dti > 45))
+# Blank fields (e.g. never in forbearance) give missing values; a missing flag means "not flagged".
+for c in ["current_now", "R1", "R2", "R3", "R4", "R9", "R10"]:
+    test[c] = test[c].fillna(False).astype(bool)
+print("rule flags (share of loan-releases):", test[["R1", "R2", "R3", "R4", "R9", "R10"]].mean().round(4).to_dict())
+print(f"test loan-releases: {len(test):,}  defaults: {test.y.sum():,}  ({time.time()-t0:.0f}s)")'''),
+("md", "## Overall ranking quality on the 2024 test releases"),
+("code", r'''rows = []
+subsets = [("all loans", test)] + [(g, d) for g, d in test.groupby("group")] + [(label(s), test[test.s == s]) for s in TEST]
+for name in models:
+    for lab, d in subsets:
+        rows.append(dict(model=name, subset=lab, loans=len(d), defaults=int(d.y.sum()), base_rate_pct=100*d.y.mean(),
+                         AUC=roc_auc_score(d.y, d[f"p_{name}"]), PR_AUC=average_precision_score(d.y, d[f"p_{name}"])))
+pd.DataFrame(rows).round(4)'''),
+("md", """## Model vs rules at the same list size
+
+For each rule and each test release, the model gets a list of the same length as the rule's list (its highest-scoring loans). Results are summed over the four 2024 releases. **precision:** share of the list that defaulted. **recall:** share of all defaults on the list."""),
+("code", r'''def same_size(df, rules, score):
+    rows = []
+    for r in rules:
+        tp_rule = tp_model = n_list = 0
+        for s, d in df.groupby("s"):
+            k = int(d[r].sum())
+            n_list += k
+            tp_rule += int((d[r] & (d.y == 1)).sum())
+            tp_model += int(d.nlargest(k, score).y.sum()) if k else 0
+        pos = int(df.y.sum())
+        rows.append(dict(rule=r, list_pct=100*n_list/len(df), rule_precision=100*tp_rule/n_list,
+                         model_precision=100*tp_model/n_list, rule_recall=100*tp_rule/pos,
+                         model_recall=100*tp_model/pos))
+    return pd.DataFrame(rows).round(2)
+
+print("Model L (behavioral)"); display(same_size(test, ["R2", "R1", "R4", "R3", "R9", "R10"], "p_L"))
+print("Model O (origination only)"); display(same_size(test, ["R2", "R1", "R9"], "p_O"))'''),
+("md", "### By loan age group\n\nThe same comparison inside each group (the model's list is drawn from the same group)."),
+("code", r'''for g, d in test.groupby("group"):
+    print(f"{g}: {len(d):,} loan-releases, {int(d.y.sum()):,} defaults, base rate {100*d.y.mean():.3f}%")
+    display(same_size(d, ["R2", "R1", "R4", "R9", "R10"], "p_L"))'''),
+("md", """## Loans that are current at the release
+
+Delinquency rules (R1, R2) can't flag these. The comparison uses the rules that can (R3, R4, R10), restricted to current loans, against the model's top-ranked current loans at the same list size."""),
+("code", r'''cur = test[test.current_now].copy()
+print(f"current loan-releases: {len(cur):,}  defaults: {cur.y.sum():,}  base rate {100*cur.y.mean():.3f}%  "
+      f"({100*cur.y.sum()/test.y.sum():.1f}% of all test defaults)")
+print(f"AUC among current loans  L: {roc_auc_score(cur.y, cur.p_L):.4f}   O: {roc_auc_score(cur.y, cur.p_O):.4f}")
+same_size(cur, ["R4", "R3", "R10"], "p_L")'''),
+("code", r'''# Fixed short lists among current loans: top 1% and top 5% by model score, per release, summed.
+rows = []
+for frac in (0.01, 0.05):
+    for name in models:
+        tp = n = 0
+        for s, d in cur.groupby("s"):
+            k = int(round(frac * len(d))); n += k; tp += int(d.nlargest(k, f"p_{name}").y.sum())
+        rows.append(dict(list=f"top {int(frac*100)}% of current loans", model=name, precision_pct=100*tp/n,
+                         recall_pct=100*tp/cur.y.sum(), lift=(tp/n)/cur.y.mean()))
+pd.DataFrame(rows).round(2)'''),
+("md", """## Rules plus model
+
+A practical setup: keep the rule list, and add the model's top-ranked **current** loans that no rule flags. Here the add-on is 1% of current loans per release."""),
+("code", r'''rows = []
+for r in ["R9", "R10"]:
+    n_rule = tp_rule = n_add = tp_add = 0
+    for s, d in test.groupby("s"):
+        flagged = d[r]
+        n_rule += int(flagged.sum()); tp_rule += int((flagged & (d.y == 1)).sum())
+        pool = d[~flagged & d.current_now]
+        k = int(round(0.01 * d.current_now.sum()))
+        top = pool.nlargest(k, "p_L"); n_add += k; tp_add += int(top.y.sum())
+    pos = int(test.y.sum())
+    rows.append(dict(rule=r, rule_list_pct=100*n_rule/len(test), rule_recall=100*tp_rule/pos,
+                     added_pct=100*n_add/len(test), added_precision=100*tp_add/max(n_add, 1),
+                     combined_recall=100*(tp_rule+tp_add)/pos))
+pd.DataFrame(rows).round(2)'''),
+("md", """## Loans with no payment trouble
+
+Loans that **no payment rule flags** (not on the R9 list): paying on time now, never late in the last 12 months, no forbearance in the last 6 months. Payment rules can't rank these at all, so this is where a model has to justify itself.
+
+The comparison: the model's top-ranked loans against simple rules built from loan details only, each at the same list size inside this group:
+
+* **S1:** credit score under 660
+* **S2:** debt-to-income over 45%
+* **S3:** loan-to-value over 95%
+* **S4:** S1 and S2 together
+* **S5:** purchase or cash-out refinance (not a rate/term refinance)
+
+Model O (origination only) is shown too: if L beats O here, payment history still adds something even for loans with a clean record."""),
+("code", r'''clean = test[~test.R9].copy()
+clean["S1"] = clean.min_score < 660
+clean["S2"] = clean.dti > 45
+clean["S3"] = clean.ltv > 95
+clean["S4"] = clean.S1 & clean.S2
+clean["S5"] = clean.purpose.isin(["P", "C"])
+for c in ["S1", "S2", "S3", "S4", "S5"]:
+    clean[c] = clean[c].fillna(False).astype(bool)
+print(f"loans with no payment trouble: {len(clean):,} loan-releases ({100*len(clean)/len(test):.1f}% of all)")
+print(f"their defaults: {int(clean.y.sum()):,} ({100*clean.y.sum()/test.y.sum():.1f}% of all test defaults), "
+      f"base rate {100*clean.y.mean():.3f}%")
+print(f"AUC inside this group   L: {roc_auc_score(clean.y, clean.p_L):.4f}   O: {roc_auc_score(clean.y, clean.p_O):.4f}")
+print("\nModel L vs loan-detail rules, same list size:")
+display(same_size(clean, ["S4", "S1", "S3", "S2", "S5"], "p_L"))
+print("Model O vs the same rules:")
+display(same_size(clean, ["S4", "S1", "S3", "S2"], "p_O"))'''),
+("code", r'''# Fixed short lists inside the group: top 0.5%, 1%, 5% by model score, per release, summed.
+rows = []
+for frac in (0.005, 0.01, 0.05):
+    for name in models:
+        tp = n = 0
+        for s, d in clean.groupby("s"):
+            k = int(round(frac * len(d))); n += k; tp += int(d.nlargest(k, f"p_{name}").y.sum())
+        rows.append(dict(list=f"top {frac*100:g}% of no-trouble loans", model=name, loans_per_release=n // len(TEST),
+                         defaulted_pct=100*tp/n, share_of_group_defaults_pct=100*tp/clean.y.sum(),
+                         times_base_rate=(tp/n)/clean.y.mean()))
+clean_tbl = pd.DataFrame(rows).round(2)
+clean_tbl'''),
+("md", """### Model vs a simple score anyone could build
+
+S1–S5 are yes/no flags, so each one is tested at a single list size. A fairer simple competitor ranks every loan, so it works at any list size. Two simple rankings, applied in each release:
+
+* **Credit score:** lowest credit score first.
+* **Risk points:** one point each for credit score under 660, DTI over 45% and LTV over 95% (S1 + S2 + S3); most points first, then lowest credit score.
+
+At the same short lists as above (top 0.5%, 1%, 5% of loans with no payment trouble), against models L and O. If the model's lists don't default clearly more often than these, a model isn't needed here."""),
+("code", r'''def simple_rank(d, how):
+    score = d.min_score.fillna(9999)                      # missing credit score: ranked last
+    if how == "credit score":
+        return d.assign(_k=score).sort_values("_k", kind="stable")
+    pts = d.S1.astype(int) + d.S2.astype(int) + d.S3.astype(int)
+    return d.assign(_p=-pts, _k=score).sort_values(["_p", "_k"], kind="stable")
+
+rows = []
+for frac in (0.005, 0.01, 0.05):
+    for order in ["model L", "model O", "credit score", "risk points"]:
+        tp = n = 0
+        for s, d in clean.groupby("s"):
+            k = int(round(frac * len(d))); n += k
+            if order.startswith("model"):
+                tp += int(d.nlargest(k, f"p_{order[-1]}").y.sum())
+            else:
+                tp += int(simple_rank(d, order).head(k).y.sum())
+        rows.append(dict(list=f"top {frac*100:g}%", order=order, loans_per_release=n // len(TEST),
+                         defaulted_pct=100*tp/n, share_of_group_defaults_pct=100*tp/clean.y.sum(),
+                         times_base_rate=(tp/n)/clean.y.mean()))
+simple_tbl = pd.DataFrame(rows).round(2)
+simple_tbl.to_csv(f"{OUT}/no_trouble_simple_scores_2024.csv", index=False)
+simple_tbl'''),
+("md", """## Which flagged loans to review first
+
+R9 flags about 3.7% of loans each release (about 82,000 in our 20% sample, so roughly 400,000 in the full book). An analyst team can't review that many, so the order matters. Three ways to order the R9 list, each applied separately in every release:
+
+* **Model:** highest model L score first.
+* **Tiers (a simple rule):** 60+ days late first, then 30 days late, then in forbearance now or in the last 6 months, then current but late in the last 12 months. Inside a tier: most recent late payment first, then lowest credit score.
+* **No order:** what you'd get reviewing the list in any order (the R9 default rate).
+
+For each review capacity (top 5%, 10%, 25% and 50% of the list): share of reviewed loans that default, and share of the list's defaults found."""),
+("code", r'''def tier_order(d):
+    dq = d.dq_now.fillna(0).astype(int).to_numpy()
+    forb = (d.forb_now.fillna(0).astype(int).to_numpy() == 1) | (d.forb_6m.fillna(0).astype(int).to_numpy() == 1)
+    tier = np.select([dq >= 2, dq == 1, forb], [1, 2, 3], 4)
+    return d.assign(tier=tier).sort_values(["tier", "months_since_late", "min_score"], kind="stable")
+
+rows = []
+for frac in (0.05, 0.10, 0.25, 0.50):
+    agg = {"model": [0, 0], "tiers": [0, 0]}; n_rev = 0; tp_list = 0; n_list = 0
+    for s, d in test[test.R9].groupby("s"):
+        k = int(round(frac * len(d))); n_rev += k; tp_list += int(d.y.sum()); n_list += len(d)
+        agg["model"][0] += int(d.nlargest(k, "p_L").y.sum())
+        agg["tiers"][0] += int(tier_order(d).head(k).y.sum())
+    for name, (tp, _) in agg.items():
+        rows.append(dict(review_top=f"{int(frac*100)}% of list", loans_reviewed_per_release=n_rev // len(TEST),
+                         order=name, default_rate_pct=100*tp/n_rev, share_of_list_defaults_found_pct=100*tp/tp_list))
+    rows.append(dict(review_top=f"{int(frac*100)}% of list", loans_reviewed_per_release=n_rev // len(TEST),
+                     order="no order", default_rate_pct=100*tp_list/n_list, share_of_list_defaults_found_pct=100*frac))
+order_tbl = pd.DataFrame(rows).round(2)
+order_tbl'''),
+("code", r'''# How big is each tier, and how often does it default? (all four releases)
+t = tier_order(test[test.R9])
+t.groupby("tier").agg(loans=("y", "size"), defaults=("y", "sum"), default_rate=("y", "mean"),
+                      mean_model_score=("pcal_L", "mean")).assign(
+    share_of_list=lambda x: x.loans / x.loans.sum()).round(4)'''),
+("md", "## Calibration\n\nRaw probabilities reflect the training years. The calibrated scores are adjusted on the March 2023 validation release. Mean predicted vs actual on the 2024 test releases:"),
+("code", r'''pd.DataFrame([dict(model=n, actual_rate=test.y.mean(), mean_raw=test[f"p_{n}"].mean(), mean_calibrated=test[f"pcal_{n}"].mean(),
+                   brier_raw=brier_score_loss(test.y, test[f"p_{n}"]), brier_calibrated=brier_score_loss(test.y, test[f"pcal_{n}"]))
+              for n in models]).round(5)'''),
+("md", "## Strongest drivers in model L\n\nStandardized coefficients (effect of one standard deviation). Positive means higher default risk."),
+("code", r'''lr = models["L"]["model"][-1]
+coef = pd.Series(lr.coef_[0], index=models["L"]["features"])
+display(coef.reindex(coef.abs().sort_values(ascending=False).index).head(15).round(3).to_frame("coefficient"))
+print("Payment-history and forbearance features:")
+coef[NUM_B].round(3).to_frame("coefficient")'''),
+("md", """## Takeaways
+
+1. **After the pandemic, the model roughly ties the rules on the full list.** At the same list size it catches slightly more defaults than R1 (51% vs 48%), R4 (18% vs 15%) and R9 "any payment trouble" (70% vs 69% at 3.7% of loans). The 60+ days late rule (R2) still beats it (25% vs 21%). The pattern is the same for older and newer loans.
+2. **The model's clear edge is ranking current loans.** About half of 2024 defaults (52%) come from loans that are current at the release. Among those, model L ranks better than origination data alone (AUC 0.86 vs 0.79). Its top 1% of current loans has 11% defaults and catches 29% of the current-loan defaults (29 times the base rate). At the size of the forbearance rule's list among current loans, the model's list has 25% defaults against the rule's 14%.
+3. **Much of that edge is still payment history.** The strongest behavioral feature is months since the last late payment. A loan that was late recently and caught up is the main risk the model ranks well. For loans with no payment trouble at all (no rule flag), adding the model's top-ranked 1% of current loans to the R9 list adds 3.0 points of recall (69% → 72%), at about 2.2% precision.
+4. **Calibration works this time.** The calibrated scores average 0.67% against an actual 0.74%, close enough to show as a probability. In notebook 08 they were off by more than double.
+5. **Compared with notebook 08:** training on a normal period with forbearance data turns "the rules win" into "the model matches the rules and ranks current loans better." The margins on the full list are small (1–3 points of recall), so the simple rules remain a strong, transparent baseline. The model's practical value is ordering loans within and beyond the rule lists, and giving each one a probability.
+6. **Limits:** loans that started before 2019 aren't in our files (a small, old part of the 2024 book). The model trains on a 1-in-8 sample of loans. No economic data is used. The `RuntimeWarning` printed while fitting model O comes from the macOS math library; the scores have no missing values (the AUC calculation would fail otherwise).
+7. **Ordering the flagged list matters more than choosing between rules and model.** R9 flags about 82,000 loans per release in our sample (roughly 400,000 in the full book). Reviewing them in a sensible order finds most defaults early: the top quarter of the list holds 65–69% of the list's defaults, against 25% with no order. The simple tier order (60+ days late, then 30 days, then forbearance, then recently late) is best for the first 5–10% of the list (67% vs 58% of reviewed loans default at the top 5%). The model is better from about the top quarter down (69% vs 65% of the list's defaults found at 25%; 89% vs 86% at 50%). At the top quarter the tier order is still working through the 30-days-late loans, with only credit score to sort them; the model picks the riskier ones first and pulls a few very risky caught-up loans ahead of them. The gap (about 425 more defaults found per release, out of 11,400 on the list) is far larger than sampling noise, but it is one test year. A combination (tiers 1–2 first, then the model's order) is untested.
+8. **Loans with no payment trouble: the model beats every simple loan-detail rule.** These are 96% of loans and hold 31% of defaults, at a base rate of 0.24%. At the same list size, the model's list has 1.6 to 2.5 times the default rate of each rule: credit score under 660 (1.0% vs 1.6%), LTV over 95% (0.55% vs 1.35%), DTI over 45% (0.41% vs 0.87%), low score and high DTI together (1.25% vs 2.9%). Its top 0.5% of these loans defaults at 2.7%, 11 times the group's rate. Two caveats: most of this comes from combining loan details (the origination-only model is nearly as good here: AUC 0.78 vs 0.79), and even the top of this list has far fewer defaults than the payment-rule lists (about 1 in 37 vs 1 in 7 for R9), so it suits lighter-touch monitoring rather than full review."""),
+("code", r'''summary = pd.concat([same_size(test, ["R2", "R1", "R4", "R3", "R9", "R10"], "p_L").assign(subset="all loans"),
+                     same_size(cur, ["R4", "R3", "R10"], "p_L").assign(subset="current loans")]
+                    + [same_size(d, ["R2", "R1", "R4", "R9", "R10"], "p_L").assign(subset=g) for g, d in test.groupby("group")])
+summary.to_csv(f"{OUT}/model_vs_rules_2024.csv", index=False)
+order_tbl.to_csv(f"{OUT}/review_order_2024.csv", index=False)
+pd.concat([same_size(clean, ["S4", "S1", "S3", "S2", "S5"], "p_L").assign(model="L"),
+           same_size(clean, ["S4", "S1", "S3", "S2"], "p_O").assign(model="O")]).to_csv(
+    f"{OUT}/no_trouble_loans_2024.csv", index=False)
+print("saved", f"{OUT}/model_vs_rules_2024.csv", f"({time.time()-t0:.0f}s)")'''),
+])
+
+import sys
+ALL = [("01_ingestion_and_sampling", nb01), ("02_schema_and_data_quality", nb02),
+       ("03_default_label", nb03), ("04_context_sources", nb04),
+       ("05_models_and_decision_rule", nb05), ("06_eda", nb06), ("07_rules_baseline", nb07),
+       ("08_model_vs_rules", nb08), ("09_model_vs_rules_2024", nb09)]
+# Optional arguments pick which notebooks to write (e.g. "07"), so executed ones are not overwritten.
+wanted = sys.argv[1:]
+for name, n in ALL:
+    if wanted and not any(name.startswith(w) for w in wanted):
+        continue
     nbf.write(n, HERE / f"{name}.ipynb")
     print("wrote", name)
