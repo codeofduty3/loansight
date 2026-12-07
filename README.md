@@ -11,7 +11,7 @@
 | **Codelab** | **[loansight-codelab.vercel.app](https://loansight-codelab.vercel.app)** · [Codelab source](docs/codelab.md) · claat build in [`docs/codelab/loansight-proposal/`](docs/codelab/loansight-proposal/index.html) (rebuild with `claat export -o docs/codelab docs/codelab.md`; view it over http, e.g. `claat serve`, not as a local file) |
 | **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
 | **Proof of concept (5.8)** | **Live demo: [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app)** · code on branch [`kahan/ai-service`](https://github.com/codeofduty3/loansight/tree/kahan/ai-service) · [Section 5.8](#58-proof-of-concept-data-prototyping) · [notebooks 01–09](notebooks/README.md) · [scripts and outputs](data-prototyping/README.md) |
-| **Ask the repo** | Mention `@claude` in an issue or a pull request comment to ask a question about this repository; Claude replies in the thread and can only read files ([workflow](.github/workflows/ask-repo.yml)) |
+| **Ask the repo** | Open an issue and comment `/ask <your question>` (or add the `agent:ask` label) to ask about this repository. A read-only [GitHub Agentic Workflow](.github/workflows/ask-repo.md) answers in one comment, citing the files it used. |
 | **Video (≤ 10 min)** | **[youtu.be/y3k826GQ7TU](https://youtu.be/y3k826GQ7TU)** |
 
 ---
