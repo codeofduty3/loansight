@@ -46,13 +46,13 @@ Every release has a manifest (`manifests/{release}.json`) recording, for each qu
 |---|---|---|---|
 | `loan_snapshots` | active loan not in default × release | `build_snapshot` | Julio |
 | `loan_outcomes` | `loan_snapshots` row | `update_outcomes` | Julio |
-| `loan_flags` | `loan_snapshots` row | `rules_and_tiers` | Julio |
-| `loan_scores` | loan with a clean payment record × release | `score_clean_loans` | Kahan |
-| `watchlist` | loan on either list × release | `build_watchlist` | Kahan |
-| `list_movement` | release × tier at previous release × status now | `build_watchlist` | Kahan |
-| `model_registry` | retrain | `retrain_model`, `champion_check` | Kahan |
+| `loan_flags` | `loan_snapshots` row | `rules_and_tiers` | Dany |
+| `loan_scores` | loan with a clean payment record × release | `score_clean_loans` | Dany |
+| `watchlist` | loan on either list × release | `build_watchlist` | Dany |
+| `list_movement` | release × tier at previous release × status now | `build_watchlist` | Dany |
+| `model_registry` | retrain | `retrain_model`, `champion_check` | Dany |
 | `hmda_context` | metro × HMDA year | `hmda_annual` | Julio |
-| `fairness_report` | release × list × group | `fairness_report` | Kahan |
+| `fairness_report` | release × list × group | `fairness_report` | Dany |
 
 **`loan_snapshots`**: every loan that is active (no zero-balance code) and not in default at month *t*, described as of *t*. Field numbers and model input names are in the [behavioral model spec](../behavioral_model_spec.md), Section 4.
 
