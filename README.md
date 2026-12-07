@@ -9,7 +9,7 @@
 
 Analysts work the lists in a Streamlit app. They can see why each loan was flagged and ask questions in plain English; agents answer with read-only SQL and cite Fannie Mae's guides.
 
-> **Status:** in development. Final delivery is December 18, 2026. Work is tracked in [issues](https://github.com/codeofduty3/loansight/issues).
+> **Status:** in development; everything is planned to be done by Friday, December 11, 2026 (the deadline is December 18). Work is tracked on the [LoanSight build board](https://github.com/orgs/codeofduty3/projects/1), with one [task issue](https://github.com/codeofduty3/loansight/issues?q=is%3Aissue+type%3ATask) per piece of work and the overview in [`docs/project-plan.md`](docs/project-plan.md).
 
 | | |
 |---|---|
@@ -17,6 +17,7 @@ Analysts work the lists in a Streamlit app. They can see why each loan was flagg
 | **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
 | **Proof of concept** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [`research/`](research/README.md) |
+| **Ask the repo** | Open an issue and comment `/ask <question>` (or add the `agent:ask` label); a read-only [agentic workflow](.github/workflows/ask-repo.md) on Gemini answers in one comment, citing the files it used |
 | **Proposal** | Frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag · [Codelab](https://loansight-codelab.vercel.app) · [video](https://youtu.be/y3k826GQ7TU) |
 
 ## How it works
@@ -48,7 +49,7 @@ make setup
 make test
 ```
 
-Branches, PRs, CI and the repo rules are in [CONTRIBUTING.md](CONTRIBUTING.md). In short: branch from `staging`, open a PR back into `staging`, and get one approval and a green **CI passed** check. `staging` is promoted to `main` for releases.
+Branches, PRs, CI and the repo rules are in [CONTRIBUTING.md](CONTRIBUTING.md). In short: branch from `staging`, open a PR back into `staging`, and merge it yourself once **CI passed** is green (no approval needed). `staging` is promoted to `main` for releases.
 
 ## Team
 
