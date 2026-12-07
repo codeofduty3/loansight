@@ -1,0 +1,238 @@
+# Model and the two lists
+
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** the design spec as submitted with the proposal (Dec 6, 2026); update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+
+This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
+
+## 1. What this spec covers
+
+LoanSight takes in each new Fannie Mae release and flags active loans that are likely to default in the next 12 months. Each release produces **two lists**:
+
+| List | Which loans | How they are picked | Why |
+|---|---|---|---|
+| **Payment-trouble list** | Loans with any payment trouble (rule R9, Section 6.1) | A yes/no rule, ordered by severity tier | Payment history dominates once a loan has trouble. The tiers beat the model at the top of this list (README Finding 3). |
+| **Hidden-risk list** | Loans with clean payment records (everything R9 does not flag) | Top 0.5% by a logistic regression's probability of default | No payment rule can rank these loans. The model beat every simple ranking we tried (README Finding 4). |
+
+The split is **provisional**. It is kept only if it passes the design check on 14 releases (Section 8, rule 0).
+
+## 2. The prediction (dependent variable)
+
+> At each release, for each eligible loan: does it **default in the next 12 months**?
+
+| Term | Definition |
+|---|---|
+| **Release and data-as-of month _t_** | Fannie Mae publishes quarterly. Each release has monthly records up to some month _t_ (the 2026 Q3 release runs through June 2026). In training and replay, the quarter-end month (March, June, September, December) stands in for a past release. |
+| **Eligible loan** | Has a record in month _t_, has not exited (field 44 blank in _t_), and is **not in default** in _t_. |
+| **Default** | 90+ days delinquent (field 40 ≥ 3) in a month **not** in forbearance (field 102 ≠ `F`), **or** a default zero-balance code (field 44 ∈ 02, 03, 09, 15). Same definition as notebook 03. |
+| **Target `y`** (`default_next_12m`) | 1 if a default occurs in months _t_+1 to _t_+12, else 0. A loan that prepays inside the window without defaulting is 0. |
+| **Horizon** | 12 months. A release's outcome is fully known only 12 months after _t_, which decides which releases can be used for training (Section 7). |
+
+**Loans that defaulted earlier and cured** are eligible again once they are out of default.
+
+**Why prepayment is not a problem here.** Over a 12-month window that starts from a known active state, "prepaid without defaulting" is a clean 0, so only one population is needed.
+
+## 3. Data timing rules
+
+1. **Point-in-time inputs.** Every input for month _t_ uses only months ≤ _t_. Notebook 09 checks this: it rebuilds the March 2024 features with every later month blanked and confirms they are identical.
+2. **Outcome fields are never inputs.** Fields filled only at or after default or exit are used for the target only (Section 4.4).
+3. **External data by publication date.** HMDA is used only for the fairness check, never as a model input. It uses the latest year **published** by month _t_: two years back for January–June, one year back for July–December.
+4. **Release delay.** Data is always some months old by the time analysts see it, so every flag shows its data-as-of month.
+
+## 4. Inputs (independent variables)
+
+The model is the notebook 08–09 model **L**: 12 origination numerics, 13 behavioral numerics and 7 categoricals. Field numbers refer to the Fannie Mae file layout; the gold column names are in README Section 5.4.
+
+### 4.1 Origination (fixed per loan)
+
+| Model input | Gold column | Source and transform |
+|---|---|---|
+| `min_score` | `credit_score` | Lower of borrower (24) and co-borrower (25) credit score |
+| `has_cob` | `has_co_borrower` | 1 if field 25 is filled |
+| `n_borrowers` | `num_borrowers` | 22 |
+| `dti` | `dti` | 23 |
+| `ltv` | `orig_ltv` | 20 |
+| `cltv` | `orig_cltv` | 21 |
+| `orig_rate` | `orig_interest_rate` | 8 |
+| `log_upb` | `orig_upb` | ln(field 10) |
+| `term` | `orig_loan_term` | 13 |
+| `units` | `num_units` | 29 |
+| `mi_pct` | `mi_pct` | 34, blank → 0 |
+| `high_balance` | `high_balance` | 1 if field 87 = `Y` |
+
+**Categoricals** (one-hot, using only the levels seen in training; an unseen code becomes all zeros): `purpose` (27), `occ` (30), `ptype` (28), `channel` (4), `fthb` (26), `special` (79, special eligibility program), `state` (31). Gold columns: `loan_purpose`, `occupancy_status`, `property_type`, `channel`, `first_time_homebuyer`, `special_eligibility`, `property_state`.
+
+### 4.2 Behavior as of month _t_ (from months _t_ − 36 to _t_)
+
+| Model input | Gold column | Definition |
+|---|---|---|
+| `dq1`, `dq2` | `months_delinquent_now` | 1 if field 40 = 1 (30 days late) / = 2 (60 days late) in _t_ |
+| `late_6m`, `late_12m` | `late_months_6m`, `late_months_12m` | Number of months with field 40 ≥ 1 in the last 6 / 12 months |
+| `ever_late` | `ever_late_3y` | Any month with field 40 ≥ 1 in the last 36 months |
+| `months_since_late` | `months_since_last_late` | Months since the last late month, capped at 36 |
+| `forb_now` | `in_forbearance_now` | Field 102 = `F` in _t_ |
+| `forb_6m` | `forbearance_6m` | Forbearance in the last 6 months |
+| `ever_forb` | `ever_forbearance_3y` | Forbearance in the last 36 months |
+| `months_since_forb` | `months_since_forbearance` | Months since the last forbearance month, capped at 36 |
+| `modified` | `modified` | Field 42 = `Y` in _t_ |
+| `age` | `loan_age` | 16 |
+| `rate_change` | `rate_change` | Current rate (9) − original rate (8) |
+
+Payment history comes from the monthly field 40 values, not field 41 (the coded 24-month string), which is used only as a cross-check.
+
+**Preprocessing (scikit-learn pipeline):** median imputation → standardization → logistic regression.
+
+### 4.3 Not used: not available in our files
+
+Checked against the 2020 Q1 sample: credit score at issuance and current (fields 69–72: 0% filled); delinquent accrued interest (85: 0%); classic FICO, Vantage and Fannie scores (glossary positions above 114; the files stop at 114); income (not published); high-LTV refinance indicator (103: every row `N`).
+
+### 4.4 Not used: outcome fields (target only)
+
+Zero-balance code (44) and its dates; foreclosure date (52); disposition date (53); last paid installment date (51); foreclosure costs and proceeds (54–62); principal write-off (80); loss amounts (75–78).
+
+### 4.5 Not used: protected characteristics and proxies
+
+Race, ethnicity, sex and age, and area-level proxies for them (HMDA minority share, HMDA race and age distributions). Fair lending law (ECOA and the Fair Housing Act) applies to servicing, modifications and collections, not just approval. These are used **only in the fairness check** (Section 8).
+
+### 4.6 Not used now: economic features (stretch goal)
+
+Estimated current LTV and change in local unemployment failed their decision rule at origination (notebook 05). They are retested only as a stretch goal, under rule 3 in Section 8.
+
+## 5. Snapshot table
+
+**One row per eligible loan per release** (`gold.loan_snapshots`), with its target in `gold.loan_outcomes`.
+
+**Data loaded:** every loan Fannie Mae acquired from 2019 Q1 onward, with each new acquisition quarter added as it is published, and their monthly history through the latest release (June 2026 today). The prototype figures below were measured on a 20% sample of the 2019 Q1 – 2024 Q4 quarters (2,930,847 loans); the 14-release check and the final evaluation are rerun on all loans.
+
+**2024 test (notebook 09):** 8,964,520 loan-releases, 66,327 defaults, a 0.74% base rate. Loans with clean payment records are 96.3% of loan-releases and hold 31.2% of defaults, at a 0.24% base rate.
+
+**2019–2021 releases (2019–2021 vintages only)** show how much the mix of defaults shifts between periods:
+
+| Release | Eligible loans | Defaults in next 12 months | Rate | Defaults from loans current at the release |
+|---|---|---|---|---|
+| 2019-03 | 68,071 | 253 | 0.37% | 84% |
+| 2019-06 | 147,754 | 579 | 0.39% | 79% |
+| 2019-09 | 274,694 | 1,841 | 0.67% | 86% |
+| 2019-12 | 401,285 | 3,580 | 0.89% | 89% |
+| 2020-03 | 519,266 | 5,549 | 1.07% | 91% |
+| 2020-06 | 729,340 | 7,198 | 0.99% | 24% |
+| 2020-09 | 952,457 | 7,237 | 0.76% | 24% |
+| 2020-12 | 1,185,821 | 8,300 | 0.70% | 22% |
+| 2021-03 | 1,385,446 | 8,497 | 0.61% | 25% |
+| 2021-06 | 1,583,812 | 8,610 | 0.54% | 29% |
+| 2021-09 | 1,712,899 | 8,385 | 0.49% | 35% |
+| 2021-12 | 1,842,431 | 7,519 | 0.41% | 45% |
+
+"Current" means zero payments behind (field 40 = 0) at the release. Releases from 2019 to March 2020 have defaults driven by the pandemic shock, from loans that were current. That is why a model trained on them failed on 2021 (README Finding 2), and why training uses a rolling window of recent releases (Section 7).
+
+## 6. The two lists
+
+### 6.1 Payment-trouble list
+
+A loan has payment trouble (**rule R9**) if it is 30+ days late now, was late in any of the last 12 months, or is in forbearance now or was in the last 6 months. The list is ordered by tier, then by most recent late payment, then by lowest credit score:
+
+| Tier | Condition | Share of the list | Default in next 12 months (2024 test) |
+|---|---|---|---|
+| 1 | 60+ days late now | 8% | 66% |
+| 2 | 30 days late now | 22% | 21% |
+| 3 | In forbearance now or in the last 6 months | 2% | 14% |
+| 4 | Current now, late in the last 12 months | 68% | 6% |
+
+### 6.2 Hidden-risk list
+
+Among loans that R9 does not flag, the **top 0.5% by calibrated model probability** in that release. In the 2024 test, 2.74% of those loans defaulted (1 in 37), against 1.28% for the risk-points ranking and a 0.24% base rate. With every loan that is about 55,000 loans per release, so it is a watch list; analysts review only a queue of the 50 highest-ranked loans new to the list each release.
+
+**Risk points** (the simple ranking the model must beat): one point each for credit score under 660, DTI over 45% and LTV over 95%; most points first, then lowest credit score. If the model stops beating it, the list uses risk points instead (Section 8, rule 2).
+
+## 7. How the model is trained
+
+### 7.1 One fit
+
+1. **Training rows:** every eligible loan (with or without payment trouble) in the 8 training releases, with its `y`. To keep the fit fast, a fixed 1-in-8 sample of **loans** is used (chosen by an MD5 hash of the loan ID, so a loan's rows stay together and the default rate is unchanged).
+2. **Fit:** `SimpleImputer(median)` → `StandardScaler` → `LogisticRegression(max_iter=3000)` for each `C` in {0.01, 0.1, 1.0}.
+3. **Choose `C`:** the one with the best PR-AUC on the held-out release (every loan, not sampled).
+4. **Calibrate:** Platt scaling on the model's log-odds, fit on the held-out release.
+5. **Score:** apply to loans with clean payment records in the release being scored; rank by calibrated probability.
+
+The model is fit on all eligible loans, but only its ranking of loans with clean payment records is used.
+
+### 7.2 Retraining each release (walk-forward)
+
+A release's outcome is complete 12 months after its data-as-of month, so the model for release _R_ can learn only from releases at or before _R_ − 12 months.
+
+At each release _R_:
+
+1. **Held-out release:** the most recent release with a complete outcome (_R_ − 12 months).
+2. **Training releases:** the 8 releases (2 years) before the held-out one. Partial outcomes are never used, because defaults appear early while "no default" is confirmed only at the end.
+3. **Fit and calibrate** as in 7.1.
+4. **Champion and challenger:** the refit replaces the current model only if its top 0.5% of loans with clean payment records defaults at least as often as the current model's on the held-out release (Section 8, rule 1).
+5. **Risk-points check:** if the chosen model does not beat the risk-points ranking on the held-out release, the hidden-risk list uses risk points (Section 8, rule 2).
+6. **Record:** each score with its model version in `loan_scores`; each retrain in `model_registry` (training releases, held-out release, `C`, held-out results, promoted or not).
+
+| Release _R_ | Held out | Training releases | Outcome status in the app |
+|---|---|---|---|
+| Mar 2022 (first replay) | Mar 2021 | Mar 2019 – Dec 2020 | Complete |
+| Mar 2024 (as in notebook 09) | Mar 2023 | Mar 2021 – Dec 2022 | Complete |
+| Jun 2025 (last complete) | Jun 2024 | Jun 2022 – Mar 2024 | Complete (window ends June 2026) |
+| Sep 2025, Dec 2025, Mar 2026 | _R_ − 12 months | the 8 releases before that | So far |
+| Jun 2026 (live) | Jun 2025 | Jun 2023 – Mar 2025 | Unknown |
+
+**Why replay starts in March 2022.** Our loans start in 2019, so March 2022 is the first release with eight earlier releases of complete outcomes plus a held-out one. Training windows for releases up to early 2023 include the pandemic years; per-release results (Section 8) show whether that hurts.
+
+## 8. Evaluation and decision rules
+
+All comparisons give the model a list of the **same length** as the rule or ranking it is compared with, and report precision (share of the list that defaults), recall (share of all defaults caught) and the base rate.
+
+| Check | Where |
+|---|---|
+| Out of time, normal period: train 2021–2022, calibrate March 2023, test 2024 | Done (notebook 09) |
+| Out of time, unusual training period: train 2019, test 2021 | Done (notebook 08) |
+| **14-release check:** each release March 2022 – June 2025, scored by the model the retraining rule would have produced then, reported per release | First task in M3 |
+| Payment-trouble list: R9 and tier order against the model at the same list size | Each release |
+| Hidden-risk list: model against loan-detail rules and the credit-score and risk-points rankings | Each release |
+| Calibration: mean predicted against actual, Brier score, before and after calibration | Each release |
+| Fairness: flag rates and precision of both lists by state and by HMDA metro minority-share group; reported, not used as inputs | Each release |
+
+**Decision rules (fixed before the 14-release check):**
+
+0. **Design check:** the two-list design is kept if, across the 14 releases, the model's top 0.5% of loans with clean payment records defaults more often than the risk-points ranking's in at least 10 of 14, **and** the tier order's first 5% of the payment-trouble list defaults at least as often as the model's in at least 10 of 14. Otherwise the design changes (for example, rules only, or a model for both lists) and the final report says so.
+1. A refit replaces the current model only if it does at least as well on the held-out release.
+2. If the model fails to beat the risk-points ranking on the held-out release, the hidden-risk list uses risk points, and the app says so.
+3. **Stretch goals:** XGBoost replaces logistic regression only if better by ≥ 0.005 AUC on every one of three seeds. Economic features are kept only if they improve AUC by ≥ 0.005 on every seed with a bootstrap 95% interval above zero, resampling loans, not rows.
+
+## 9. Pipeline and notebooks
+
+**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"): `build_snapshot` → `update_outcomes` → `dq_gold` → `rules_and_tiers` and `retrain_model` → `champion_check` → `score_clean_loans` → `build_watchlist` → `fairness_report` → `export_serving`.
+
+**Shared code.** The target, eligibility, features, R9 and tiers, risk points and the model pipeline go into one module under `code/`, used by both the pipeline and the notebooks. The pipeline never re-implements them.
+
+| Notebook | Covers |
+|---|---|
+| 01–03 | Ingestion and sampling, schema and data quality, the default label |
+| 04–06 | Context sources, the earlier origination-only model and economic-feature test, EDA |
+| 07 | Simple payment rules and loan-detail rules, 2019–2021 |
+| 08 | Model vs rules, train 2019 → test 2021 (the unusual-period failure) |
+| 09 | Model vs rules, train 2021–2022 → test 2024; loans with clean payment records; risk points; calibration |
+| 10 (planned) | The 14-release check and replay, March 2022 – June 2025, and the live June 2026 lists |
+
+## 10. Decisions taken (formerly open questions)
+
+| Question | Decision | Basis |
+|---|---|---|
+| Horizon: 12 or 6 months? | 12 months | Used in every prototype test (notebooks 07–09); 6 months was not tested |
+| List size (K)? | Payment-trouble list: every R9 loan, in tier order. Hidden-risk list: top 0.5% of loans with clean payment records | Finding 4: the list is thin (1 in 37 default), so it stays short. Only 50 loans per release (the highest-ranked new ones) go to analyst review |
+| Cured loans? | Eligible again; their history shows in `ever_late` and `months_since_late` | Section 2 |
+| Forbearance as its own flag? | Yes: part of R9, and tier 3 | Finding 1 (R4) and Section 6.1 |
+| Newer vintages? Sample? | Every loan from 2019 Q1 onward, with new acquisition quarters added as published; no sampling | Team decision, December 2026; the 20% sample was a prototype budget choice |
+| One model or rules? | Rules for loans with payment trouble; model for loans with clean records | Findings 3 and 4; kept only if the design check passes |
+| Training window? | Rolling 8 releases, not growing | Finding 2: an unusual period carried into later years |
+| Retrain cadence? | Every release | Logistic regression is cheap to refit; the champion check guards against a worse refit |
+| Logistic or XGBoost? | Logistic; XGBoost is a stretch goal under rule 3 | Notebook 05; coefficients explain the flags |
+
+**Still open**
+
+1. **Training-sample hash.** The pipeline keeps every loan, so only the 1-in-8 training sample uses a hash. It uses MD5 of the loan ID, which gives the same loans in Spark, DuckDB and Python and does not change between library versions (DuckDB's `hash()`, used in the prototype, can).
+2. **Held-out release used three times.** The same held-out release chooses `C`, calibrates, and decides the champion check. Results on it are slightly optimistic; the 14-release check, scored on later releases, is the honest measure.
+
+## 11. Minimum version (if time is short)
+
+The rules engine and tiers for every release, the 14-release check with its per-release results, and the live June 2026 release. XGBoost and economic features come after.

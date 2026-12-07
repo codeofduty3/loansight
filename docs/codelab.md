@@ -90,7 +90,7 @@ Everything runs on AWS (us-east-1) and is created with Terraform.
 
 Review decisions, LLM call logs and the response cache live in SQLite on the API instance, which is copied to S3 after every review and nightly.
 
-![LoanSight cloud architecture](architecture/loansight_architecture.png)
+![LoanSight cloud architecture](images/architecture/loansight_architecture.png)
 
 The data flow, the Airflow DAGs and the Terraform resources are in Section 5.3 of the README.
 
@@ -249,11 +249,11 @@ Duration: 3:00
 3. **Loan detail:** why it was flagged (or where it stands if on neither list), details, 36 months of payments, history across releases and the Risk Explainer.
 4. **Portfolio dashboard**, 5. **Fairness view**, 6. **Ask LoanSight** (chat that shows the SQL behind each answer), 7. **Releases and model**.
 
-![Payment-trouble list wireframe](wireframes/payment-trouble.png)
+![Payment-trouble list wireframe](images/wireframes/payment-trouble.png)
 
-![Hidden-risk list wireframe](wireframes/hidden-risk.png)
+![Hidden-risk list wireframe](images/wireframes/hidden-risk.png)
 
-![Loan detail wireframe](wireframes/loan-detail.png)
+![Loan detail wireframe](images/wireframes/loan-detail.png)
 
 Wireframes for every page are in the README (Section 5.3, Components).
 

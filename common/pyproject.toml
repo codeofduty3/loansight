@@ -1,0 +1,21 @@
+[project]
+name = "loansight-common"
+version = "0.1.0"
+description = "LoanSight shared code: table schemas, the serving-file contract, label and point-in-time feature logic"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "pydantic>=2.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["loansight_common*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

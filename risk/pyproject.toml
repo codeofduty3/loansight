@@ -1,0 +1,26 @@
+[project]
+name = "loansight-risk"
+version = "0.1.0"
+description = "LoanSight rules and tiers, hidden-risk model, retraining and champion check, 14-release check, watchlist and fairness"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "loansight-common",
+  "duckdb==2.0.1",
+  "numpy==2.3.5",
+  "pandas==3.1.2",
+  "pyarrow==26.0.1",
+  "scikit-learn==1.9.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["loansight_risk*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
