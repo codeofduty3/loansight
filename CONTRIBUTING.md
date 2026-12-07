@@ -21,7 +21,7 @@ Each component installs into its own `<component>/.venv` the first time you run 
 | `staging` | Integration. Deploys to the staging API and app. Every feature PR targets it. | PR from a feature branch, **squash merge** |
 | `<name>/<issue>-<slug>` | One branch per issue, for example `julio/12-backfill` | none |
 
-Both `main` and `staging` are protected: open a PR, get one approval, and wait for the **CI passed** check. Nobody pushes to them directly, and force-pushes are blocked.
+`main` is protected: changes arrive only through a PR from `staging` (or `hotfix/*`), with one approval and the **CI passed** check, and force-pushes are blocked. `staging` is not protected, so you can merge your own PR into it without waiting for a review. Still open a PR and wait for **CI passed** before merging. A teammate's review is welcome but not required, and CI won't stop a merge, so it's on you not to merge red. Never force-push `staging`.
 
 ```bash
 git switch staging && git pull
