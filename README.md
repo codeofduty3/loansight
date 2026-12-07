@@ -17,6 +17,7 @@ Analysts work the lists in a Streamlit app. They can see why each loan was flagg
 | **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
 | **Proof of concept** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [`research/`](research/README.md) |
+| **Ask the repo** | Open an issue and comment `/ask <question>` (or add the `agent:ask` label); a read-only [agentic workflow](.github/workflows/ask-repo.md) on Gemini answers in one comment, citing the files it used |
 | **Proposal** | Frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag · [Codelab](https://loansight-codelab.vercel.app) · [video](https://youtu.be/y3k826GQ7TU) |
 
 ## How it works
