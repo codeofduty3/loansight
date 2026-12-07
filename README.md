@@ -10,8 +10,9 @@
 | **Full proposal** | This page summarizes each section. The full detail is in **[`docs/proposal/`](docs/proposal/README.md)**, one page per section. |
 | **Codelab** | **[loansight-codelab.vercel.app](https://loansight-codelab.vercel.app)** · [Codelab source](docs/codelab.md) · claat build in [`docs/codelab/loansight-proposal/`](docs/codelab/loansight-proposal/index.html) (rebuild with `claat export -o docs/codelab docs/codelab.md`; view it over http, e.g. `claat serve`, not as a local file) |
 | **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
+| **Proof of concept (5.8)** | **Live demo: [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app)** · code on branch [`kahan/ai-service`](https://github.com/codeofduty3/loansight/tree/kahan/ai-service) · [Section 5.8](#58-proof-of-concept-data-prototyping) · [notebooks 01–09](notebooks/README.md) · [scripts and outputs](data-prototyping/README.md) |
 | **Ask the repo** | Mention `@claude` in an issue or a pull request comment to ask a question about this repository; Claude replies in the thread and can only read files ([workflow](.github/workflows/ask-repo.yml)) |
-| **Video (≤ 10 min)** | _[link to video]_ |
+| **Video (≤ 10 min)** | **[youtu.be/y3k826GQ7TU](https://youtu.be/y3k826GQ7TU)** |
 
 ---
 
@@ -32,7 +33,7 @@
 
 | Section | Summary below | Full detail |
 |---|---|---|
-| 1. Title | [1](#1-title) | — |
+| 1. Title | [1](#1-title) | This page only |
 | 2. Introduction | [2](#2-introduction) | [02-introduction](docs/proposal/02-introduction.md) |
 | 3. Project overview | [3](#3-project-overview) | [03-project-overview](docs/proposal/03-project-overview.md) |
 | 4. Problem statement | [4](#4-problem-statement) | [04-problem-statement](docs/proposal/04-problem-statement.md) |
@@ -45,14 +46,14 @@
 | 5.7 Evaluation and testing | [5.7](#57-evaluation-and-testing) | [05-7-evaluation](docs/proposal/05-7-evaluation.md) |
 | 5.8 Proof of concept | [5.8](#58-proof-of-concept-data-prototyping) | [05-8-proof-of-concept](docs/proposal/05-8-proof-of-concept.md) |
 | 6. Project plan and timeline | [6](#6-project-plan-and-timeline) | [06-plan-and-timeline](docs/proposal/06-plan-and-timeline.md) |
-| 7. Team roles | [7](#7-team-roles-and-responsibilities) | — |
+| 7. Team roles | [7](#7-team-roles-and-responsibilities) | This page only |
 | 8. Risks and mitigation | [8](#8-risks-and-mitigation) | [08-risks](docs/proposal/08-risks.md) |
 | 9. Expected outcomes and metrics | [9](#9-expected-outcomes-and-metrics) | [09-outcomes-and-metrics](docs/proposal/09-outcomes-and-metrics.md) |
 | 10. Token and cost report | [10](#10-token-and-cost-report) | [10-token-and-cost](docs/proposal/10-token-and-cost.md) |
-| 11. Conclusion | [11](#11-conclusion) | — |
+| 11. Conclusion | [11](#11-conclusion) | This page only |
 | 12. References | [12](#12-references) | [12-references](docs/proposal/12-references.md) |
 
-**Repository map:** [`notebooks/`](notebooks/README.md) (proof-of-concept notebooks 01–09) · [`data-prototyping/`](data-prototyping/README.md) (original scripts and result tables) · [`docs/architecture/`](docs/architecture/) (architecture diagram) · [`docs/wireframes/`](docs/wireframes/) (app screens) · [`docs/api/`](docs/api/) (API spec) · [`docs/behavioral_model_spec.md`](docs/behavioral_model_spec.md) (spec for the model and the two lists)
+**Repository map:** [`notebooks/`](notebooks/README.md) (proof-of-concept notebooks 01–09) · [`data-prototyping/`](data-prototyping/README.md) (original scripts and result tables) · branch [`kahan/ai-service`](https://github.com/codeofduty3/loansight/tree/kahan/ai-service) (AI service and Streamlit app prototype) · [`docs/architecture/`](docs/architecture/) (architecture diagram) · [`docs/wireframes/`](docs/wireframes/) (app screens) · [`docs/api/`](docs/api/) (API spec) · [`docs/behavioral_model_spec.md`](docs/behavioral_model_spec.md) (spec for the model and the two lists)
 
 ---
 
@@ -185,6 +186,8 @@ The lists are compared with simple rules and rankings at the same list size, out
 ### 5.8 Proof of concept (data prototyping)
 
 We registered for the Fannie Mae API, mapped the file layout, drew a 20% sample of 2.9 million loans (2019–2024), audited the full 2020 Q1 file (28.3 million rows, no duplicates, 114 fields in every row), and built a working prototype of the agent layer. Notebooks 07–09 settled the design: payment rules matched or beat the model on loans with payment trouble, and on loans with clean payment records the model's top 0.5% defaulted at 2.74%, about twice the best simple ranking (1.28%).
+
+**Live proof-of-concept app: [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app)**: a working end-to-end slice of the agent layer on real Fannie Mae data (Streamlit app, LangGraph agents, MCP data server, RAG over Fannie Mae's guides, guardrails, FastAPI). The code is on branch [`kahan/ai-service`](https://github.com/codeofduty3/loansight/tree/kahan/ai-service).
 
 **[Full detail: audit checks, Findings 1–5, AI service prototype, lessons and limits →](docs/proposal/05-8-proof-of-concept.md)** · [Notebooks](notebooks/README.md) · [Scripts and outputs](data-prototyping/README.md)
 
