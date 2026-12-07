@@ -17,14 +17,14 @@ Each component installs into its own `<component>/.venv` the first time you run 
 
 | Branch | Purpose | Merges in by |
 |---|---|---|
-| `main` | Released work. Deploys to production. | PR from `staging` (or `hotfix/*`), **merge commit** |
+| `main` | Released work. Deploys to production. | PR from `staging` (or `hotfix/*`), **merge commit**, no approval needed |
 | `staging` | Integration. Deploys to the staging API and app. Every feature PR targets it. | PR from a feature branch, **squash merge** |
 | `<name>/<issue>-<slug>` | One branch per issue, for example `julio/12-backfill` | none |
 
 Both branches are protected, and nobody can push to them directly or force-push them.
 
 - **`staging`:** open a PR and merge it yourself once **CI passed** is green. No approval is needed, but a teammate's review is welcome.
-- **`main`:** a PR from `staging` (or `hotfix/*`) with one approval and the **CI passed** check.
+- **`main`:** a PR from `staging` (or `hotfix/*`) that passes **CI passed**, merged with a merge commit. No approval is needed, but post it in the team chat before you merge, so nobody is surprised by a release.
 
 ```bash
 git switch staging && git pull
