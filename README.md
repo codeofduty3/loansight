@@ -9,7 +9,7 @@
 
 Analysts work the lists in a Streamlit app. They can see why each loan was flagged and ask questions in plain English; agents answer with read-only SQL and cite Fannie Mae's guides.
 
-> **Status:** in development. Final delivery is December 18, 2026. Work is tracked in [issues](https://github.com/codeofduty3/loansight/issues).
+> **Status:** in development; everything is planned to be done by Friday, December 11, 2026 (the deadline is December 18). Work is tracked on the [LoanSight build board](https://github.com/orgs/codeofduty3/projects/1), with one [task issue](https://github.com/codeofduty3/loansight/issues?q=is%3Aissue+type%3ATask) per piece of work and the overview in [`docs/project-plan.md`](docs/project-plan.md).
 
 | | |
 |---|---|

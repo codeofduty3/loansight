@@ -115,7 +115,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [x] Proposal merged and frozen at the `proposal-submission` tag; proposal pages removed from `main` (PR #6)
 - [x] Delete the merged remote branches `add-codelab` and `update-readme`
 - [x] Create `staging`; protect `main` and `staging` (PR, 1 approval, **CI passed**, no force-push or deletion, admins included); delete branches after merge; rebase merging off
-- [ ] GitHub Project board with the columns Backlog / Today / In progress / In review / Done, a Due date field, every issue added, and the link in the README
+- [x] GitHub Project board ([LoanSight build](https://github.com/orgs/codeofduty3/projects/1)) with the columns Backlog / Today / In progress / In review / Done, a Due date field, every issue added, and the link in the README
 - [ ] Close the test issue #5; close #4 (merged through #6)
 - [ ] Delete old local branches once their work is on a remote
 
