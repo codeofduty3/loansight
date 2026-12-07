@@ -16,7 +16,7 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
 | `staging` | Integration; every feature PR targets it | PR from a feature branch, squash merge | staging API and Streamlit app `loansight-staging` |
 | `<name>/<issue#>-<slug>` | One branch per issue, e.g. `julio/14-backfill` | none | none |
 
-- **`main` is protected; `staging` isn't.** Into `main`: a PR from `staging` (or `hotfix/*`), one approval and the **CI passed** check; a new push dismisses earlier approvals, review conversations must be resolved, force-pushes and deletion are blocked, and the rules apply to admins too. Into `staging`: open a PR, wait for **CI passed**, and merge it yourself, with no approval needed. Branches are deleted after merge.
+- **Both branches are protected; only `main` needs a review.** Into `staging`: a PR that passes **CI passed**, merged by its author, with no approval needed. Into `main`: a PR from `staging` (or `hotfix/*`), one approval and **CI passed**; a new push dismisses earlier approvals, and review conversations must be resolved. On both: no direct pushes, no force-pushes or deletion, and the rules apply to admins too. Branches are deleted after merge.
 - **CI** (`.github/workflows/ci.yml`) runs on every PR:
   - ruff lint and format, the Markdown link check, repo tests and the gitleaks secret scan
   - pytest for each component whose files changed
@@ -105,7 +105,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 ### S1 Repo cleanup, branch protection and Project board ([#8](https://github.com/codeofduty3/loansight/issues/8))
 **Owner:** Dany · **Due:** Dec 8 · **Milestone:** M0 Setup · **Labels:** P0, area:ci
 
-**Goal:** a clean `main`, a protected `main` with an open `staging`, and a board the team works from.
+**Goal:** a clean `main`, protected `main` and `staging`, and a board the team works from.
 
 **Read first**
 - [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CONTRIBUTING.md)
@@ -114,7 +114,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [x] Proposal merged and frozen at the `proposal-submission` tag; proposal pages removed from `main` (PR #6)
 - [x] Delete the merged remote branches `add-codelab` and `update-readme`
-- [x] Create `staging`; protect `main` (PR, 1 approval, **CI passed**, no force-push or deletion, admins included); leave `staging` unprotected so PRs into it can be merged without review; delete branches after merge; rebase merging off
+- [x] Create `staging`; protect `main` (PR, 1 approval, **CI passed**, no force-push or deletion, admins included); protect `staging` with a PR and **CI passed** but no required approval; delete branches after merge; rebase merging off
 - [x] GitHub Project board ([LoanSight build](https://github.com/orgs/codeofduty3/projects/1)) with the columns Backlog / Today / In progress / In review / Done, a Due date field, every issue added, and the link in the README
 - [ ] Close the test issue #5; close #4 (merged through #6)
 - [ ] Delete old local branches once their work is on a remote
