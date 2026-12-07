@@ -10,6 +10,7 @@
 | **Full proposal** | This page summarizes each section. The full detail is in **[`docs/proposal/`](docs/proposal/README.md)**, one page per section. |
 | **Codelab** | **[loansight-codelab.vercel.app](https://loansight-codelab.vercel.app)** · [Codelab source](docs/codelab.md) · claat build in [`docs/codelab/loansight-proposal/`](docs/codelab/loansight-proposal/index.html) (rebuild with `claat export -o docs/codelab docs/codelab.md`; view it over http, e.g. `claat serve`, not as a local file) |
 | **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
+| **Ask the repo** | Mention `@claude` in an issue or a pull request comment to ask a question about this repository; Claude replies in the thread and can only read files ([workflow](.github/workflows/ask-repo.yml)) |
 | **Video (≤ 10 min)** | _[link to video]_ |
 
 ---

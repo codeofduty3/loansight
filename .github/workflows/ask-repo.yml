@@ -1,0 +1,44 @@
+# Ask the repo: mention @claude in an issue, a comment or a PR review comment,
+# and Claude answers questions about this repository in a reply.
+# It can only read files; it does not edit code or push.
+#
+# Setup (repository admin, once):
+#   1. Install the Claude GitHub App: https://github.com/apps/claude
+#   2. Add the ANTHROPIC_API_KEY secret (Settings → Secrets and variables → Actions)
+#   3. Merge this file to main; comment-triggered workflows run from the default branch.
+name: Ask the repo
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened]
+
+jobs:
+  answer:
+    # Only start a runner when someone actually asks @claude something
+    if: |
+      (github.event_name == 'issues' && contains(github.event.issue.body, '@claude')) ||
+      (github.event_name != 'issues' && contains(github.event.comment.body, '@claude'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: |
+            --model claude-sonnet-5-5
+            --max-turns 15
+            --permission-mode default
+            --allowedTools "Read,Glob,Grep"
+            --append-system-prompt "You answer questions about the LoanSight repository (a DAMG 7245 project proposal). Start from README.md and docs/proposal/, then the notebooks and code. Cite files as paths with line numbers. Do not edit files, create branches or push; if asked to change something, explain what you would change instead."
