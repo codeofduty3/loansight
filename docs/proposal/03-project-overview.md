@@ -1,0 +1,28 @@
+[LoanSight proposal](../../README.md) › [Contents](README.md) › 3. Project overview
+
+# 3. Project overview
+
+## 3.1 Scope
+
+| Area | In scope | Out of scope |
+|---|---|---|
+| **Data sources** | Fannie Mae Single-Family Loan Performance Data for every loan Fannie Mae acquired from 2019 Q1 onward (all loans, no sampling; each new acquisition quarter is added as Fannie Mae publishes it; monthly performance through the latest release, June 2026 today); HMDA metro-level aggregates for the fairness check; Fannie Mae Selling Guide, Servicing Guide and data glossary (RAG corpus) | Freddie Mac data; loans acquired before 2019 (documented as a limitation); FHA/VA, jumbo and adjustable-rate loans; loan-level matching between HMDA and Fannie Mae (no shared ID). Economic indicators (FHFA, BLS, FRED) are a stretch goal |
+| **ETL pipelines** | Airflow DAGs that check weekly for a new Fannie Mae release and run only when one appears; batch ingestion via API; Spark parsing and typing; origination/performance split; silver that grows by appending only each release's new months, with a row-count check that rebuilds a quarter when Fannie Mae corrects it; a snapshot of every active loan at each quarterly release, built only from data up to that release; and, in a separate table, whether each of those loans defaulted in the following 12 months (filled in as time passes); rule flags and tiers; quarterly re-scoring of active loans; HMDA aggregation; Parquet storage; data-quality checks that stop the run; export of each release to a read-only DuckDB file for the API (Section 5.3) | Real-time streaming (source data is released quarterly); keeping a history of raw downloads (bronze keeps only the latest release) |
+| **LLM components** | Flag explanations (Risk Explainer), natural-language-to-SQL analyst agent (Portfolio Analyst), routing, retrieval over the Selling and Servicing Guides, structured Pydantic outputs; an MCP server that is the agents' only access to data (`get_loan`, `search_guidance`, `list_tables`, `describe_table`, `schema_overview`, `run_sql`); provider-agnostic LLM access through LiteLLM, with the provider chosen by a comparison on the evaluation sets (Section 5.5) | Fine-tuning LLMs; LLM-made credit or servicing decisions; agents writing to any table or reading raw files |
+| **Data science** | Rules engine with severity tiers (payment-trouble list); logistic regression ranking loans with clean payment records (hidden-risk list), retrained quarterly and calibrated; comparison against simple rules and rankings at the same list size, out of time | Production underwriting or servicing decisions. XGBoost and economic features are stretch goals (Section 5.7) |
+| **Cloud infrastructure** | AWS (us-east-1), provisioned with Terraform: one S3 bucket; a processing EC2 instance (r6i.2xlarge, Airflow + Spark in Docker) that EventBridge Scheduler starts only for runs; an always-on API EC2 instance (t3.medium, FastAPI behind Caddy for HTTPS, in Docker); Amazon ECR for the API image; IAM roles for S3 access (no keys). Streamlit Community Cloud for the front end; GitHub Actions for CI/CD | Multi-region deployment, autoscaling beyond a demo load |
+| **Guardrails and logging** | **Question screening:** chat questions that are too long, off-topic, try to trick the agents into ignoring their rules, or ask about a borrower's race, ethnicity, sex or age are refused before any agent sees them.<br>**Read-only queries:** the chat agent can only run read-only `SELECT` queries on approved tables, with a row limit.<br>**Answer checks:** every agent answer must match a fixed format (Pydantic), and every number in it must come from the data the agent retrieved.<br>**No demographics in the lists:** race, ethnicity, sex, age, and area data that stands in for them are never used to decide which loans are flagged.<br>**Fairness check:** each release, we measure whether either list flags some states or areas more often, or less accurately, than others, and show it on the Fairness page.<br>**Logging:** every request and every LLM call is logged, with tokens used and cost. | Formal model risk management certification |
+| **Evaluation** | Rules vs model metrics, LLM golden sets and rubric grading, unit and integration tests, CI | Third-party audits |
+
+## 3.2 Stakeholders and end users
+
+| Stakeholder | How they use LoanSight | Benefit |
+|---|---|---|
+| **Credit risk analysts** (lenders, servicers, investors) | Each release, check where payment trouble is growing and review the hidden-risk queue; investigate why loans were flagged, explore portfolio risk, ask ad-hoc questions | A view of where payment trouble is growing, plus a short review queue of loans that look fine on payments but carry hidden risk; faster analysis without writing SQL |
+| **Loss mitigation and servicing teams** | See which groups of loans are moving to worse tiers; download a group's loans to feed their own work queues; use the hidden-risk list for early, light-touch outreach | Earlier warning of where workout capacity will be needed |
+| **Housing finance agencies** | Explore how loans like those in their programs (for example, high-LTV or first-time buyer loans) perform, through the dashboard and the Portfolio Analyst agent | Understand the risk of affordability products from real loan outcomes |
+| **Regulators and researchers** | Explore default trends by acquisition year, state and metro; check whether the lists fall more heavily on some communities | Transparent, reproducible analysis on public data |
+
+---
+
+← [2. Introduction](02-introduction.md) · [Contents](README.md) · [4. Problem statement](04-problem-statement.md) →
