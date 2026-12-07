@@ -11,4 +11,3 @@ pyarrow==26.0.1
 scikit-learn==1.9.1
 shap==0.51.0
 xgboost==3.2.0
-markdown==3.11.4
