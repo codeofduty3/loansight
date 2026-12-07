@@ -17,14 +17,14 @@ Each component installs into its own `<component>/.venv` the first time you run 
 
 | Branch | Purpose | Merges in by |
 |---|---|---|
-| `main` | Released work. Deploys to production. | PR from `staging` (or `hotfix/*`), **merge commit**, no approval needed |
+| `main` | Released work. Deploys to production. | PR from `staging` (or `hotfix/*`), **merge commit**, Dany's approval (or Dany merges) |
 | `staging` | Integration. Deploys to the staging API and app. Every feature PR targets it. | PR from a feature branch, **squash merge** |
 | `<name>/<issue>-<slug>` | One branch per issue, for example `julio/12-backfill` | none |
 
 Both branches are protected, and nobody can push to them directly or force-push them.
 
 - **`staging`:** open a PR and merge it yourself once **CI passed** is green. No approval is needed, but a teammate's review is welcome.
-- **`main`:** a PR from `staging` (or `hotfix/*`) that passes **CI passed**, merged with a merge commit. No approval is needed, but post it in the team chat before you merge, so nobody is surprised by a release.
+- **`main`:** a PR from `staging` (or `hotfix/*`) that passes **CI passed**, merged with a merge commit. It needs one approval from Dany. Dany, the repo admin, can merge without a review by ticking "Merge without waiting for requirements to be met" on the PR, or with `gh pr merge <n> --merge --admin`; CI is still required either way.
 
 ```bash
 git switch staging && git pull
