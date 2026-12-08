@@ -5,16 +5,15 @@ data as soon as it is published, and write the bronze layer to S3:
 
 | DAG | Source | Watches for | Default check |
 |---|---|---|---|
-| `fannie_mae_bronze` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new release of any target quarter (2019Q1–2021Q4) | every 15 min |
+| `fannie_release` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new quarterly release; then downloads every acquisition quarter, 2019Q1 → the newest | daily |
 | `hmda_bronze` | CFPB HMDA Data Browser API | a revised dataset for 2019–2021, or a newly published year | every 60 min |
 
 ```
-Fannie Mae API ──signed link──► land zip ──► S3 bronze/fannie_mae/zip/...
-                                   │
-                                   └─unzip─► Spark: 114-field gate, row count ──► S3 bronze/fannie_mae/raw_parquet/...
+Fannie Mae API ──fresh signed link per try──► zips, 2 at a time ──► S3 bronze/fannie_mae/zip/{release}/{yyyyQq}.zip
+                                                  └──► S3 manifests/{release}.json  (size, sha256, row count per quarter)
 HMDA API ──per state CSV──► S3 bronze/hmda/csv/...
                                    └────────► Spark: CSV + column + year checks ──► S3 bronze/hmda/raw_parquet/...
-both ──► S3 bronze/_manifests/<source>/<item>.json  (size, sha256, row counts, version)
+HMDA ──► S3 bronze/_manifests/hmda/<year>.json  (size, sha256, row counts, version)
 ```
 
 ## Running in AWS (required for the project)
@@ -117,7 +116,7 @@ email there).
 ```
 docker-compose.yaml      Postgres, Airflow (api-server, scheduler, dag-processor), Spark master + worker
 docker/Dockerfile        one image for Airflow and Spark (same Python and PySpark everywhere)
-dags/                    fannie_mae_bronze.py, hmda_bronze.py
+dags/                    fannie_release.py, hmda_bronze.py
 src/loansight/           config, API clients, S3 + manifest helpers
 spark_jobs/              bronze_fannie_mae.py, bronze_hmda.py, common.py (S3 settings)
 tests/                   unit tests + end-to-end test with mocked S3/APIs
@@ -132,7 +131,7 @@ is where files are unzipped before Spark reads them.
 ```bash
 pip install "apache-airflow==3.1.7" apache-airflow-providers-apache-spark pyspark boto3 moto responses pytest \
   --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.1.7/constraints-3.11.txt
-PYTHONPATH=src:spark_jobs pytest -q tests/test_units.py
+PYTHONPATH=src:spark_jobs pytest -q tests/test_units.py tests/test_fannie_release.py
 PYTHONPATH=src python tests/e2e_local.py     # runs both DAGs against mocked S3 + APIs, Spark in local mode
 ```
 

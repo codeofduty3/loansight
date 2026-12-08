@@ -1,5 +1,7 @@
 # What `make test-pipeline` (scripts/ci/test_component.sh) needs to run the unit
 # tests without Docker. The Spark tests skip themselves when pyspark is absent.
-# The full runtime (Airflow, Spark, boto3, duckdb) is in requirements.txt + the image.
+# The full runtime (Airflow, Spark, duckdb) is in requirements.txt + the image.
+# boto3 only so loansight.storage imports; the tests replace its functions.
 pytest
 requests
+boto3
