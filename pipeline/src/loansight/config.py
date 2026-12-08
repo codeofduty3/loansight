@@ -26,6 +26,11 @@ def _bool(name: str, default: bool) -> bool:
     return _env(name, str(default)).lower() in {"1", "true", "yes", "y"}
 
 
+def current_quarter(today: date | None = None) -> str:
+    d = today or date.today()
+    return f"{d.year}Q{(d.month - 1) // 3 + 1}"
+
+
 def expand_quarters(spec: str) -> list[str]:
     """'2019Q1-2021Q4' or '2019Q1,2019Q2' -> ['2019Q1', ..., '2021Q4']."""
     out: list[str] = []
@@ -65,9 +70,11 @@ class Settings:
     shared_dir: str = field(default_factory=lambda: _env("SHARED_DIR", "/opt/shared"))
     keep_local_files: bool = field(default_factory=lambda: _bool("KEEP_LOCAL_FILES", False))
 
-    # Fannie Mae Single-Family Loan Performance data.
+    # Fannie Mae Single-Family Loan Performance data. The scope is open-ended:
+    # 2019 Q1 through today's quarter; quarters the API does not offer yet are
+    # simply not listed. Set FANNIE_QUARTERS only to shrink a local test run.
     fannie_quarters: list[str] = field(
-        default_factory=lambda: expand_quarters(_env("FANNIE_QUARTERS", "2019Q1-2021Q4"))
+        default_factory=lambda: expand_quarters(_env("FANNIE_QUARTERS", f"2019Q1-{current_quarter()}"))
     )
     fannie_expected_fields: int = field(default_factory=lambda: int(_env("FANNIE_EXPECTED_FIELDS", "114")))
     fannie_poll_seconds: int = field(default_factory=lambda: int(_env("FANNIE_POLL_MINUTES", "15")) * 60)

@@ -60,6 +60,27 @@ def stream_download(
     return {"size_bytes": size, "sha256": h.hexdigest()}
 
 
+def zip_row_count(zip_path: str | os.PathLike) -> int:
+    """Count data rows across every member of a zip, read streaming.
+
+    A quarter's zip holds gigabytes of pipe-delimited text, so nothing is
+    unzipped to disk. A final line without a trailing newline still counts.
+    """
+    total = 0
+    with zipfile.ZipFile(zip_path) as zf:
+        for member in zf.infolist():
+            if member.is_dir():
+                continue
+            last = b""
+            with zf.open(member) as fh:
+                while chunk := fh.read(CHUNK):
+                    total += chunk.count(b"\n")
+                    last = chunk[-1:]
+            if last and last != b"\n":
+                total += 1
+    return total
+
+
 def unzip(zip_path: str | os.PathLike, out_dir: str | os.PathLike) -> list[str]:
     """Extract a zip (guarding against path traversal) and return extracted file paths."""
     out_dir = Path(out_dir)

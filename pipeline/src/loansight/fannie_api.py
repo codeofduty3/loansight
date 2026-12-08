@@ -263,7 +263,7 @@ class FannieMaeApiSource:
     def fetch(self, remote: RemoteFile, dest: Path) -> dict:
         # Ask for the signed link only now: it expires in about an hour.
         url = self.signed_url(remote.name)
-        return files.stream_download(url, dest)  # signed URL needs no auth header
+        return files.stream_download(url, dest, session=self.http)  # signed URL needs no auth header
 
 
 class DropFolderSource:

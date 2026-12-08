@@ -146,45 +146,36 @@ def main() -> int:
         with responses.RequestsMock(assert_all_requests_are_fired=False) as rsps:
             rsps.add_passthru("http://127.0.0.1")
             zips = mock_apis(rsps)
-            dr = run("fannie_mae_bronze")
+            dr = run("fannie_release")
         keys = sorted(storage.list_keys(cfg, "bronze/"))
         print("\nFannie run state:", dr.state)
         print("\n".join(keys))
+        m = storage.get_json(cfg, "manifests/2026-10-29.json")
+        by_quarter = {r["quarter"]: r for r in (m or {}).get("quarters", [])}
         for q, body in zips.items():
-            m = storage.get_json(cfg, f"bronze/_manifests/fannie_mae/{q}.json")
-            ok = m and m["status"] == "ok" and m["row_count"] == 150 and m["zip_size_bytes"] == len(body)
-            print(q, "manifest ok" if ok else f"MANIFEST PROBLEM: {m}")
+            rec = by_quarter.get(q)
+            ok = rec and rec["row_count"] == 150 and rec["size_bytes"] == len(body)
+            print(q, "manifest ok" if ok else f"MANIFEST PROBLEM: {rec}")
             if not ok:
                 failures.append(f"fannie {q}")
         stored = (
             storage.client(cfg)
-            .get_object(Bucket=cfg.s3_bucket, Key="bronze/fannie_mae/zip/release=2026-10-29/2019Q1.zip")[
-                "Body"
-            ]
+            .get_object(Bucket=cfg.s3_bucket, Key="bronze/fannie_mae/zip/2026-10-29/2019Q1.zip")["Body"]
             .read()
         )
         if stored != zips["2019Q1"]:
             failures.append("zip in S3 differs from download")
 
-        # 2) Same release again: sensor must find nothing new (soft-fail -> skipped)
-        from airflow.sdk import PokeReturnValue  # noqa: F401
-
+        # 2) Same release again: detect_release must short-circuit
         import loansight.fannie_api as fa
+        from loansight import release
 
         with responses.RequestsMock(assert_all_requests_are_fired=False) as rsps:
             mock_apis(rsps)
-            todo = [f for f in fa.get_source(cfg).list_files() if f.quarter in cfg.fannie_quarters]
-            from loansight import manifest
-
-            pending = [
-                f.quarter
-                for f in todo
-                if (manifest.read_latest(cfg, "fannie_mae", f.quarter) or {}).get("source_version")
-                != f.version
-            ]
-        print("Pending after load (expect []):", pending)
-        if pending:
-            failures.append("re-detects loaded files")
+            again = release.detect(cfg, fa.get_source(cfg))
+        print("Detect after load (expect None):", again)
+        if again is not None:
+            failures.append("re-detects the loaded release")
 
         # 3) HMDA
         with responses.RequestsMock(assert_all_requests_are_fired=False) as rsps:

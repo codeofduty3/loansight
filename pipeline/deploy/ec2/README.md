@@ -86,7 +86,7 @@ Open http://localhost:8080. Both DAGs start and check the sources right away.
 2. Update `HostName` in your SSH config with the new public IP, then connect.
 3. `cd loansight-ingestion && docker compose up -d`. The containers also restart
    by themselves on boot, so this just makes sure.
-4. In Airflow, trigger `hmda_bronze` / `fannie_mae_bronze` (or wait for the sensor).
+4. In Airflow, trigger `hmda_bronze` / `fannie_release` (or wait for the schedule).
    Watch Spark jobs at http://localhost:8081.
 5. When done: `docker compose down`, then **Instance state → Stop** in the console.
 
