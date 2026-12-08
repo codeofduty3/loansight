@@ -15,11 +15,8 @@ permissions:
   contents: read
   issues: read
 
-# Gemini through the GEMINI_API_KEY repository secret. The model is pinned:
-# with the default "auto" routing, the main streaming calls timed out.
-engine:
-  id: gemini
-  model: gemini-3.5-flash
+# OpenAI (Codex CLI) through the OPENAI_API_KEY repository secret.
+engine: codex
 network: defaults
 timeout-minutes: 12
 max-turns: 40
@@ -30,25 +27,12 @@ tools:
   github:
     mode: gh-proxy
     toolsets: [issues]
-  bash:
-    - "cat:*"
-    - "find:*"
-    - "git log:*"
-    - "git rev-parse:*"
-    - "git show:*"
-    - "head:*"
-    - "ls:*"
-    - "grep:*"
-    - "rg:*"
-    - "tail:*"
-    - "wc:*"
+  # Codex cannot allow-list commands. The run is still read-only: contents/issues
+  # read permissions, the network firewall, and at most one comment via safe-outputs.
+  bash: ["*"]
 
 safe-outputs:
   report-failure-as-issue: false
-  # The AI threat check only runs on the Copilot engine, which this org can't use.
-  # The output is still limited to one issue comment by the safe-outputs below.
-  threat-detection:
-    engine: false
   add-comment:
     max: 1
     hide-older-comments: true
