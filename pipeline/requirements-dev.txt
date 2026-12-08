@@ -1,0 +1,5 @@
+# What `make test-pipeline` (scripts/ci/test_component.sh) needs to run the unit
+# tests without Docker. The Spark tests skip themselves when pyspark is absent.
+# The full runtime (Airflow, Spark, boto3, duckdb) is in requirements.txt + the image.
+pytest
+requests
