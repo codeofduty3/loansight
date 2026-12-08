@@ -1,0 +1,63 @@
+# Known Fannie Mae Single-Family Loan Performance file layouts.
+#
+# The files have no header row, so each file's field count picks its layout
+# here, and a count with no match stops the run until a person maps the new
+# layout (proposal 5.4, "Handle layout changes"). No code hard-codes 114.
+#
+# Positions are 1-based. They were verified against the 2019Q1 file of
+# release r-2026Q2 and the team's own mapping (research/notebooks/02,
+# docs/model.md section 4). The November 2026 glossary has 118 positions for
+# 114 fields; positions 111-114 are empty or sparse in every file checked,
+# so silver does not keep them.
+#
+# Types (parsed by spark_jobs/silver_fannie_mae.py):
+#   string   kept as-is; category fields keep Fannie Mae's codes
+#   int      whole number; blank or non-numeric (e.g. "XX") -> null
+#   money    decimal(12,2) dollars
+#   rate     decimal(6,3) percent
+#   month    MMYYYY -> DATE (first day of that month)
+#   msa      metro code, left-padded to 5 digits; "00000" = non-metro
+
+layouts:
+  - version: "114-glossary-2026-11"
+    field_count: 114
+    glossary: "November 2026 Glossary and File Layout"
+    keys:
+      loan_id: {pos: 2, type: string}
+      period: {pos: 3, type: month}      # reporting month
+    origination:                         # one row per loan, from its earliest reporting month
+      channel: {pos: 4, type: string}
+      orig_interest_rate: {pos: 8, type: rate}
+      orig_upb: {pos: 10, type: money}
+      orig_loan_term: {pos: 13, type: int}
+      orig_date: {pos: 14, type: month}
+      first_payment_date: {pos: 15, type: month}
+      orig_ltv: {pos: 20, type: int}
+      orig_cltv: {pos: 21, type: int}
+      num_borrowers: {pos: 22, type: int}
+      dti: {pos: 23, type: int}
+      credit_score_borrower: {pos: 24, type: int}
+      credit_score_coborrower: {pos: 25, type: int}
+      first_time_homebuyer: {pos: 26, type: string}
+      loan_purpose: {pos: 27, type: string}
+      property_type: {pos: 28, type: string}
+      num_units: {pos: 29, type: int}
+      occupancy_status: {pos: 30, type: string}
+      property_state: {pos: 31, type: string}
+      msa: {pos: 32, type: msa}
+      mi_pct: {pos: 34, type: rate}      # blank = no MI; gold treats blank as 0
+      amortization_type: {pos: 35, type: string}
+      special_eligibility: {pos: 79, type: string}   # e.g. HomeReady
+      high_balance: {pos: 87, type: string}          # Y/N
+    performance:                         # one row per loan-month
+      loan_age: {pos: 16, type: int}
+      remaining_months: {pos: 17, type: int}
+      current_interest_rate: {pos: 9, type: rate}
+      current_upb: {pos: 12, type: money}
+      months_delinquent: {pos: 40, type: int}        # "XX" in the exit month -> null
+      payment_history: {pos: 41, type: string}       # coded 24-month string, cross-check only
+      modified: {pos: 42, type: string}              # Y/N
+      zero_balance_code: {pos: 44, type: string}     # 01 prepaid; 02,03,09,15 default
+      zero_balance_date: {pos: 45, type: month}
+      last_upb: {pos: 46, type: money}               # UPB at removal
+      borrower_assistance: {pos: 102, type: string}  # F = forbearance

@@ -63,6 +63,7 @@ class Settings:
     # S3 (bronze layer). Leave S3_ENDPOINT_URL empty for real AWS S3.
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "loansight-data"))
     s3_prefix: str = field(default_factory=lambda: _env("S3_PREFIX", "bronze").strip("/"))
+    silver_prefix: str = field(default_factory=lambda: _env("SILVER_PREFIX", "silver").strip("/"))
     s3_endpoint_url: str = field(default_factory=lambda: _env("S3_ENDPOINT_URL"))
     aws_region: str = field(default_factory=lambda: _env("AWS_DEFAULT_REGION", "us-east-1"))
 
@@ -126,6 +127,10 @@ class Settings:
 
     def s3a_uri(self, *parts: str) -> str:
         return f"s3a://{self.s3_bucket}/{self.key(*parts)}"
+
+    def silver_s3a(self) -> str:
+        """Root of the silver layer, e.g. s3a://bucket/silver (tables live under it)."""
+        return f"s3a://{self.s3_bucket}/{self.silver_prefix}"
 
 
 def get_settings() -> Settings:

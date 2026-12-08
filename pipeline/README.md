@@ -86,28 +86,39 @@ from Data Dynamics) into `./data/shared/drop/fannie_mae/`. The watcher picks eac
 file up a minute after it stops changing. This also works for testing the
 whole pipeline without API credentials.
 
-## S3 layout (bronze)
+## S3 layout (bronze and silver)
 
 ```
-s3://<bucket>/bronze/
-  fannie_mae/zip/release=<release>/2019Q1.zip                       exactly as downloaded
-  fannie_mae/raw_parquet/release=<release>/quarter=2019Q1/*.parquet  field_001..field_114 as strings
-  hmda/csv/year=2019/version=<v>/state=MA.csv                       exactly as downloaded
-  hmda/raw_parquet/year=2019/version=<v>/state_code=MA/*.parquet    all columns as strings
-  _manifests/fannie_mae/2019Q1.json  (+ history/2019Q1/<release>.json)
-  _manifests/hmda/2019.json          (+ history/2019/<version>.json)
+s3://<bucket>/
+  bronze/
+    fannie_mae/zip/<release>/2019Q1.zip                  exactly as downloaded
+    hmda/csv/year=2019/version=<v>/state=MA.csv          exactly as downloaded
+    hmda/raw_parquet/year=2019/version=<v>/state_code=MA/*.parquet
+    _manifests/hmda/2019.json  (+ history/2019/<version>.json)
+  silver/
+    fannie_origination/acq_quarter=2019Q1/*.parquet      typed, one row per loan
+    fannie_performance/acq_quarter=2019Q1/*.parquet      typed, one row per loan-month
+    _state/fannie_mae/2019Q1.json                        per-month row counts + fingerprints
+  manifests/<release>.json                               per quarter: file, size, SHA-256,
+  manifests/latest.json                                  row count, silver check results
 ```
 
-Bronze keeps raw values only. Naming the 114 fields, typing, NULL handling, the
-origination/performance split, and the 20% sample all belong to the silver step,
-which can read `raw_parquet` and use the Airflow Assets
-`s3://<bucket>/bronze/fannie_mae` and `s3://<bucket>/bronze/hmda` as triggers.
+Bronze keeps raw values only; silver is typed and sorted by loan ID, and
+category fields keep Fannie Mae's codes. The field positions and types come
+from `spark_jobs/layouts.yaml` — no code hard-codes 114 fields. Downstream DAGs
+can use the Airflow Assets `s3://<bucket>/bronze/*` and
+`s3://<bucket>/silver/fannie_performance` as triggers.
 
-**Checks in this layer:** a layout gate that fails a quarter if any row has a
-field count other than 114 (nothing is written); a row-count match between the
-rows read and the Parquet written; checksum and size of every raw file; HMDA
-CSV parsing in FAILFAST mode, required columns, and `activity_year` matching the
-requested year. Tasks retry 3 times with exponential backoff, and failures are
+**Checks (proposal 5.3):** `gate_layout` fails a quarter whose field count
+matches no known layout, before anything is loaded; inside the Spark job,
+`reconcile_months` compares every past month against silver (row counts and
+order-independent fingerprints) and appends only the new months — a correction
+under 1% of past rows rewrites the quarter, anything bigger, a missing past
+month, or an active loan vanishing without a zero-balance code stops the run —
+and `dq_silver` checks the written output (row count matches the file, one row
+per loan-month, nulls under their limits, values in range). Silver is written
+to a temporary path and moved into place only after the checks pass. Tasks
+retry 3 times with exponential backoff (the Spark job once), and failures are
 logged by `on_failure_alert` in `src/loansight/airflow_common.py` (add Slack or
 email there).
 
@@ -118,7 +129,7 @@ docker-compose.yaml      Postgres, Airflow (api-server, scheduler, dag-processor
 docker/Dockerfile        one image for Airflow and Spark (same Python and PySpark everywhere)
 dags/                    fannie_release.py, hmda_bronze.py
 src/loansight/           config, API clients, S3 + manifest helpers
-spark_jobs/              bronze_fannie_mae.py, bronze_hmda.py, common.py (S3 settings)
+spark_jobs/              silver_fannie_mae.py, bronze_hmda.py, layouts.yaml, common.py (S3 settings)
 tests/                   unit tests + end-to-end test with mocked S3/APIs
 ```
 
@@ -131,13 +142,15 @@ is where files are unzipped before Spark reads them.
 ```bash
 pip install "apache-airflow==3.1.7" apache-airflow-providers-apache-spark pyspark boto3 moto responses pytest \
   --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.1.7/constraints-3.11.txt
-PYTHONPATH=src:spark_jobs pytest -q tests/test_units.py tests/test_fannie_release.py
+PYTHONPATH=src:spark_jobs pytest -q tests/test_units.py tests/test_fannie_release.py tests/test_silver_fannie.py
 PYTHONPATH=src python tests/e2e_local.py     # runs both DAGs against mocked S3 + APIs, Spark in local mode
 ```
 
 ## Sizing notes
 
-A full quarterly Fannie Mae file is about 28M rows and several GB once unzipped,
-so at most 2 quarters are processed at a time (`max_active_tis_per_dag=2`), and
-local files are deleted once the manifest is written. Keep about 25 GB free
-for `./data/shared`. HMDA downloads run 4 at a time to be polite to the CFPB API.
+A full quarterly Fannie Mae file can be up to ~87M rows and ~26 GB once
+unzipped (see `docs/operations.md`), so at most 2 quarters are downloaded or
+processed at a time (`max_active_tis_per_dag=2`), the Spark job deletes its
+extracted files when it finishes, and `cleanup_local` removes the zips at the
+end of the run. Keep about 60 GB free for `./data/shared`. HMDA downloads run
+4 at a time to be polite to the CFPB API.
