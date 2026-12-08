@@ -1,0 +1,29 @@
+# Local-only override: adds LocalStack as an S3 stand-in so the stack runs with no AWS.
+# docker compose merges this with docker-compose.yaml automatically.
+# Delete this file (and S3_ENDPOINT_URL / the test keys in .env) for real AWS runs.
+services:
+  # In this image, the `airflow` console script fails under the root init user
+  # (module lookup misses /home/airflow/.local); `python -m airflow` works.
+  airflow-init:
+    command:
+      - -c
+      - |
+        mkdir -p /opt/shared/landing /opt/shared/staging /opt/shared/drop/fannie_mae /opt/airflow/logs
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/shared /opt/airflow/logs
+        python -m airflow db migrate
+
+  localstack:
+    # v4 = last license-free community line; newer tags demand an auth token.
+    image: localstack/localstack:4
+    environment:
+      SERVICES: s3
+    ports:
+      - "4566:4566"
+    volumes:
+      # Runs once LocalStack is ready: creates the bronze bucket.
+      - ./local-s3-init:/etc/localstack/init/ready.d:ro
+      - localstack-data:/var/lib/localstack
+    restart: unless-stopped
+
+volumes:
+  localstack-data:
