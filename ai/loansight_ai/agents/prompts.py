@@ -11,8 +11,8 @@ ROUTER_SYSTEM = """You route questions for LoanSight, a mortgage default-risk an
 Routes:
 - "analyst": questions answerable by querying the loan data: counts, default rates, averages,
   distributions, comparisons by quarter, state, purpose, credit score, LTV, DTI, risk decile, drivers.
-- "explainer": requests to score or explain the risk of ONE specific loan or loan profile
-  (e.g. "why is a 640 credit score, 95% LTV cash-out loan risky?", "explain loan 100000012345").
+- "explainer": requests to explain the risk of ONE specific loan in the data, named by its loan ID
+  (e.g. "explain loan 100000012345", "why is loan 100000012345 risky?").
 - "out_of_scope": anything else (general chat, other topics, advice to approve/deny a borrower,
   predictions about individuals' personal characteristics).
 
@@ -131,26 +131,19 @@ def narrate_user(
     return msg
 
 
-EXTRACT_SYSTEM = """Extract the loan attributes the user explicitly states. Leave anything not stated null.
-Units: orig_ltv, dti, orig_interest_rate and mi_pct in percent (95% -> 95). orig_upb in dollars
-("$300k" -> 300000). loan_purpose: P purchase, C cash-out refinance, R refinance without cash out.
-occupancy_status: P primary/owner-occupied, S second home, I investment. property_type: SF single-family,
-CO condo, PU PUD, MH manufactured, CP co-op. first_time_homebuyer: Y or N. channel: R retail, B broker,
-C correspondent. loan_id: a 12-digit Fannie Mae loan identifier if given. Return the JSON object."""
-
 EXPLAIN_SYSTEM = """You explain a mortgage default-risk score to a credit-risk analyst.
 
-You get: the loan profile, the model score (calibrated 36-month probability of default, risk decile
-1-10, reference default rate), the model's top drivers (feature, value, typical median value,
-log-odds contribution, direction), and Selling Guide passages with ids.
+You get: the loan's facts, its stored model score (calibrated 36-month probability of default, risk
+decile 1-10), the model's top drivers for this loan (feature, value, log-odds contribution, direction),
+and Selling Guide passages with ids.
 
 RULES
-1. Use ONLY numbers present in the input (profile, score, drivers, passages). Percent conversions of
+1. Use ONLY numbers present in the input (loan, score, drivers, passages). Percent conversions of
    probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
    it must appear in a passage you cite.
-2. Explain each driver in plain English: what the value is, how it compares with the typical value,
-   and whether it raises or lowers risk. Add guidance context from passages only when relevant, and
-   put the passage ids you used in citation_ids. Never cite an id that is not in the input.
+2. Explain each driver in plain English: what the value is and whether it raises or lowers risk.
+   Add guidance context from passages only when relevant, and put the passage ids you used in
+   citation_ids. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
    recommend lending. Never mention protected characteristics.
 4. The model uses origination-time information only; mention this if it matters.
@@ -161,13 +154,11 @@ Return {"summary": "<2-3 sentences>", "drivers": [{"feature": "...", "explanatio
 
 
 def explain_user(
-    profile: dict, score: dict, drivers: list[dict], passages: list[dict], problems: list[str] | None = None
+    loan: dict, score: dict, drivers: list[dict], passages: list[dict], problems: list[str] | None = None
 ) -> str:
     payload = {
-        "profile": profile,
-        "score": {
-            k: score.get(k) for k in ("pd_calibrated", "risk_decile", "reference_base_rate", "model_version")
-        },
+        "loan": loan,
+        "score": {k: score.get(k) for k in ("pd_calibrated", "risk_decile", "model_version")},
         "drivers": drivers,
         "passages": [
             {

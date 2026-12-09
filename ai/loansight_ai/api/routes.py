@@ -1,4 +1,4 @@
-"""AI endpoints (contract C4): POST /score, POST /explain, POST /ask, GET /health, GET /ai/graph.
+"""AI endpoints (contract C4): POST /explain, POST /ask, GET /health, GET /ai/graph.
 
 Integration for the main app (Dany):
     from loansight_ai.api.routes import router, ai_lifespan
@@ -16,21 +16,19 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from loansight_ai.api.service import AIService
 from loansight_ai.config import get_settings
-from loansight_ai.models.scoring import ProfileError, score_profile
 from loansight_ai.schemas import (
     AskRequest,
     AskResponse,
     Citation,
     ExplainRequest,
     ExplainResponse,
-    LoanProfile,
+    LoanScore,
     RiskExplanation,
-    ScoreResult,
 )
 
 log = logging.getLogger("loansight.api")
@@ -67,20 +65,6 @@ def _log(endpoint: str, trace_id: str, t0: float, **fields: Any) -> float:
 async def _run_agent(svc: AIService, coro):
     async with svc.agent_slots:
         return await asyncio.wait_for(coro, svc.s.agent_timeout_s)
-
-
-# ------------------------------------------------------------------------------ /score
-@router.post("/score", response_model=ScoreResult, tags=["ai"])
-async def score(profile: LoanProfile, request: Request, response: Response) -> ScoreResult:
-    """Score an origination profile with the champion model. No LLM involved."""
-    svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
-    response.headers["X-Trace-Id"] = tid
-    try:
-        result = score_profile(svc.models.get(), profile)
-    except ProfileError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    _log("/score", tid, t0, pd=result.pd_calibrated, decile=result.risk_decile)
-    return result
 
 
 # ------------------------------------------------------------------------------ /ask
@@ -129,28 +113,17 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
 # ------------------------------------------------------------------------------ /explain
 @router.post("/explain", response_model=ExplainResponse, tags=["ai"])
 async def explain(body: ExplainRequest, request: Request, response: Response) -> ExplainResponse:
-    """Risk Explainer: score + drivers + plain-English explanation with Selling Guide citations."""
+    """Risk Explainer: the loan's stored score and drivers, explained with Selling Guide citations."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
-    profile = body.profile.model_dump(exclude_none=True) if body.profile else None
     try:
-        s = await _run_agent(svc, svc.agents.explain(tid, profile=profile, loan_id=body.loan_id))
+        s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id))
     except TimeoutError:
         ms = _log("/explain", tid, t0, status="error", error="timeout")
         return ExplainResponse(trace_id=tid, status="error", answer="The request timed out.", latency_ms=ms)
 
     sc = s.get("score")
-    score_model = None
-    if sc:
-        score_model = ScoreResult(
-            model_version=sc["model_version"],
-            pd_calibrated=sc["pd_calibrated"],
-            pd_raw=sc.get("pd_raw", sc["pd_calibrated"]),
-            risk_decile=sc["risk_decile"],
-            reference_base_rate=sc["reference_base_rate"],
-            drivers=sc["drivers"],
-            defaults_applied=sc.get("defaults_applied", {}),
-        )
+    score_model = LoanScore.model_validate(sc) if sc else None
     ex = RiskExplanation.model_validate(s["explanation"]) if s.get("explanation") else None
     cited = {c for d in (ex.drivers if ex else []) for c in d.citation_ids}
     citations = [
@@ -183,7 +156,7 @@ async def health(request: Request) -> dict[str, Any]:
     svc = _svc(request)
     out: dict[str, Any] = {"status": "ok"}
     try:
-        ptr = svc.models.pointer()
+        ptr = svc.snapshot_pointer()
         out |= {
             "data_version": ptr["data_version"],
             "model_version": ptr["model_version"],
@@ -195,7 +168,7 @@ async def health(request: Request) -> dict[str, Any]:
     out["mcp"] = "ok" if tables.get("ok") else f"error: {tables.get('error_code')}"
     rag = svc.s.rag_dir / "current.json"
     out["guidance_corpus"] = json.loads(rag.read_text())["corpus_version"] if rag.exists() else None
-    out["llm_providers"] = [p.name for p in getattr(svc.gateway, "providers", [])]
+    out["llm_providers"] = list(getattr(svc.gateway, "providers", []))
     if out["mcp"] != "ok" or not out["llm_providers"]:
         out["status"] = "degraded"
     return out
@@ -219,7 +192,7 @@ def create_app(service: AIService | None = None) -> FastAPI:
         title="LoanSight AI service",
         version="0.1.0",
         lifespan=lifespan,
-        description="Default-risk scoring, Portfolio Analyst and Risk Explainer agents.",
+        description="Portfolio Analyst and Risk Explainer agents.",
     )
     app.include_router(router)
     return app

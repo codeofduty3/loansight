@@ -28,7 +28,7 @@ import yaml
 from bs4 import BeautifulSoup
 
 from loansight_ai.config import PACKAGE_ROOT, get_settings
-from loansight_ai.models.registry import atomic_write_json
+from loansight_ai.fileio import atomic_write_json
 from loansight_ai.rag.index import Embedder, FastEmbedder
 
 log = logging.getLogger(__name__)

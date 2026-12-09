@@ -1,46 +1,17 @@
-"""AI service container: wires settings, LLM gateway, MCP data client, agents and the scoring model."""
+"""AI service container: wires settings, LLM gateway, MCP data client and agents."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from pathlib import Path
 
 from loansight_ai.agents.data_client import DataClient, MCPDataClient
 from loansight_ai.agents.graph import LoanSightAgents
 from loansight_ai.config import Settings
 from loansight_ai.llm.gateway import LLMClient, LLMGateway
-from loansight_ai.models.model import LoanDefaultModel
 
 log = logging.getLogger(__name__)
-
-
-class ModelHolder:
-    """Serves /score in-process (no MCP hop, <1 s p95). Tracks the serving snapshot's model version so
-    /score, the agents and loan_scores always agree on which model is live."""
-
-    def __init__(self, settings: Settings):
-        self.s = settings
-        self._model: LoanDefaultModel | None = None
-        self._mtime = 0.0
-
-    def _pointer(self) -> Path:
-        return self.s.serving_dir / "current.json"
-
-    def get(self) -> LoanDefaultModel:
-        p = self._pointer()
-        mtime = p.stat().st_mtime
-        if self._model is None or mtime != self._mtime:
-            mv = json.loads(p.read_text())["model_version"]
-            if self._model is None or self._model.model_version != mv:
-                self._model = LoanDefaultModel.load(self.s.models_dir / mv)
-                log.info("scoring model %s loaded", mv)
-            self._mtime = mtime
-        return self._model
-
-    def pointer(self) -> dict:
-        return json.loads(self._pointer().read_text())
 
 
 class AIService:
@@ -55,17 +26,20 @@ class AIService:
             )
         )
         self.agents = LoanSightAgents(settings, self.gateway, self.data)
-        self.models = ModelHolder(settings)
         self.agent_slots = asyncio.Semaphore(settings.max_concurrent_agent_requests)
 
     async def start(self) -> None:
-        self.models.get()  # fail fast if no snapshot/model
+        self.snapshot_pointer()  # fail fast if there is no serving snapshot
         if isinstance(self.data, MCPDataClient):
             await self.data.start()
 
     async def close(self) -> None:
         if isinstance(self.data, MCPDataClient):
             await self.data.close()
+
+    def snapshot_pointer(self) -> dict:
+        """``serving/current.json``: the live data version and the model that produced its scores."""
+        return json.loads((self.s.serving_dir / "current.json").read_text())
 
     def usage(self, trace_id: str) -> dict:
         store = getattr(self.gateway, "store", None)

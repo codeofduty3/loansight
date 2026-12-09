@@ -15,16 +15,36 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
 from loansight_ai.config import Settings
+from loansight_ai.contracts import FEATURE_LABELS
 from loansight_ai.mcp_server.engine import QueryEngine
-from loansight_ai.models.model import LoanDefaultModel
-from loansight_ai.models.scoring import ProfileError, score_profile
 from loansight_ai.rag.index import Embedder, FastEmbedder, GuidanceIndex
-from loansight_ai.schemas import LoanProfile
 
 log = logging.getLogger(__name__)
+TOP_DRIVERS = 3  # loan_scores stores driver_{k}_feature and driver_{k}_logodds for k = 1..3
+
+
+def stored_drivers(loan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pop the stored driver columns off a loan row and return them as driver records.
+
+    Scores and drivers come from the pipeline's scoring run; nothing is recomputed here.
+    """
+    drivers = []
+    for k in range(1, TOP_DRIVERS + 1):
+        feature = loan.pop(f"driver_{k}_feature", None)
+        logodds = loan.pop(f"driver_{k}_logodds", None)
+        if feature is None or logodds is None:
+            continue
+        drivers.append(
+            {
+                "feature": feature,
+                "label": FEATURE_LABELS.get(feature, feature),
+                "value": loan.get(feature),
+                "contribution_logodds": logodds,
+                "direction": "increases_risk" if logodds > 0 else "decreases_risk",
+            }
+        )
+    return drivers
 
 
 class Auditor:
@@ -51,7 +71,6 @@ class DataService:
             settings.sql_max_rows,
         )
         self.audit = Auditor(settings.logs_dir)
-        self._model: LoanDefaultModel | None = None
         self._embedder = embedder
         self._index: GuidanceIndex | None = None
         self._index_error: str | None = None
@@ -59,15 +78,6 @@ class DataService:
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ dependencies
-    @property
-    def model(self) -> LoanDefaultModel:
-        """The model that produced the snapshot's scores (kept in lockstep with the data)."""
-        self.engine.maybe_reload()
-        mv = self.engine.snapshot.model_version
-        if self._model is None or self._model.model_version != mv:
-            self._model = LoanDefaultModel.load(self.s.models_dir / mv)
-        return self._model
-
     def index(self) -> GuidanceIndex | None:
         with self._lock:
             retry_due = time.monotonic() - self._index_failed_at > 60
@@ -150,9 +160,12 @@ class DataService:
 
     def get_loan(self, loan_id: str, trace_id: str | None = None) -> dict[str, Any]:
         def fn():
+            drivers_sql = ", ".join(
+                f"s.driver_{k}_feature, s.driver_{k}_logodds" for k in range(1, TOP_DRIVERS + 1)
+            )
             rows = self.engine.query_internal(
-                "SELECT f.*, s.pd_calibrated, s.risk_decile, s.model_version FROM loan_features f "
-                "JOIN loan_scores s USING (loan_id) WHERE f.loan_id = ?",
+                f"SELECT f.*, s.pd_calibrated, s.risk_decile, s.model_version, {drivers_sql} "  # noqa: S608 - fixed column names
+                "FROM loan_features f JOIN loan_scores s USING (loan_id) WHERE f.loan_id = ?",
                 [loan_id.strip()],
             )
             if not rows:
@@ -162,27 +175,9 @@ class DataService:
                     "error": f"loan {loan_id!r} not in the sample",
                 }
             loan = rows[0]
-            import pandas as pd
-
-            drivers = self.model.explain(pd.DataFrame([loan]), top_k=5)[0]
-            return {
-                "ok": True,
-                "loan": loan,
-                "drivers": drivers,
-                "reference_base_rate": self.model.reference_base_rate,
-            }
+            return {"ok": True, "loan": loan, "drivers": stored_drivers(loan)}
 
         return self._call("get_loan", trace_id, {"loan_id": loan_id}, fn)
-
-    def score_loan(self, profile: dict[str, Any], trace_id: str | None = None) -> dict[str, Any]:
-        def fn():
-            try:
-                p = LoanProfile.model_validate(profile)
-                return {"ok": True, **score_profile(self.model, p).model_dump()}
-            except (ValidationError, ProfileError) as e:
-                return {"ok": False, "error_code": "invalid_profile", "error": str(e)[:1000]}
-
-        return self._call("score_loan", trace_id, {"profile": profile}, fn)
 
     def search_guidance(
         self, query: str, k: int = 4, topics: list[str] | None = None, trace_id: str | None = None

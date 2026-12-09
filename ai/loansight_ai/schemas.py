@@ -4,55 +4,26 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-from loansight_ai.contracts import NUMERIC_RANGES
-
-R = NUMERIC_RANGES
-
-
-class LoanProfile(BaseModel):
-    """An origination profile to score (what-if). Origination-time information only."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    credit_score: int = Field(ge=R["credit_score"].lo, le=R["credit_score"].hi)
-    orig_ltv: float = Field(ge=R["orig_ltv"].lo, le=R["orig_ltv"].hi, description="Percent")
-    dti: float = Field(ge=R["dti"].lo, le=R["dti"].hi, description="Percent")
-    orig_interest_rate: float = Field(ge=R["orig_interest_rate"].lo, le=R["orig_interest_rate"].hi)
-    orig_upb: float = Field(ge=R["orig_upb"].lo, le=R["orig_upb"].hi, description="USD")
-    loan_purpose: str = Field(description="P, C, R or U")
-    orig_loan_term: int | None = Field(None, ge=R["orig_loan_term"].lo, le=R["orig_loan_term"].hi)
-    num_units: int | None = Field(None, ge=R["num_units"].lo, le=R["num_units"].hi)
-    mi_pct: float | None = Field(None, ge=R["mi_pct"].lo, le=R["mi_pct"].hi)
-    first_time_homebuyer: str | None = None
-    property_type: str | None = None
-    occupancy_status: str | None = None
-    channel: str | None = None
-    amortization_type: str | None = None
-    prepayment_penalty: str | None = None
-    special_eligibility_program: str | None = None
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Driver(BaseModel):
+    """One of a loan's top drivers, as stored with its score by the pipeline."""
+
     feature: str
     label: str
     value: Any
-    reference: float | None = Field(None, description="Median training value (numeric features)")
     contribution_logodds: float
     direction: Literal["increases_risk", "decreases_risk"]
 
 
-class ScoreResult(BaseModel):
+class LoanScore(BaseModel):
+    """A loan's stored score. Every score comes from the pipeline run; the AI layer never scores."""
+
     model_version: str
-    pd_calibrated: float = Field(description="Calibrated probability of default within 36 months")
-    pd_raw: float
-    risk_decile: int = Field(description="1 = lowest risk, 10 = highest, vs. the reference vintage")
-    reference_base_rate: float
+    pd_calibrated: float
+    risk_decile: int = Field(description="1 = lowest risk, 10 = highest")
     drivers: list[Driver]
-    defaults_applied: dict[str, Any] = Field(
-        default_factory=dict, description="Optional fields filled with training defaults"
-    )
     disclaimer: str = "Analytics only; not a credit decision."
 
 
@@ -96,25 +67,6 @@ class SQLPlan(BaseModel):
 class Narrative(BaseModel):
     answer: str = Field(min_length=1, max_length=2500)
     caveats: str | None = Field(default=None, max_length=600)
-
-
-class ProfileDraft(BaseModel):
-    """Loan attributes the user mentioned; anything not stated stays null."""
-
-    loan_id: str | None = None
-    credit_score: int | None = None
-    orig_ltv: float | None = None
-    dti: float | None = None
-    orig_interest_rate: float | None = None
-    orig_upb: float | None = None
-    loan_purpose: str | None = None
-    occupancy_status: str | None = None
-    property_type: str | None = None
-    first_time_homebuyer: str | None = None
-    channel: str | None = None
-    orig_loan_term: int | None = None
-    num_units: int | None = None
-    mi_pct: float | None = None
 
 
 class DriverExplanation(BaseModel):
@@ -161,14 +113,7 @@ class AskResponse(BaseModel):
 
 class ExplainRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    profile: LoanProfile | None = None
-    loan_id: str | None = Field(default=None, max_length=20)
-
-    @model_validator(mode="after")
-    def _exactly_one(self) -> ExplainRequest:
-        if (self.profile is None) == (self.loan_id is None):
-            raise ValueError("provide exactly one of 'profile' or 'loan_id'")
-        return self
+    loan_id: str = Field(min_length=1, max_length=20)
 
 
 class Citation(BaseModel):
@@ -182,7 +127,7 @@ class ExplainResponse(BaseModel):
     trace_id: str
     status: Status
     answer: str
-    score: ScoreResult | None = None
+    score: LoanScore | None = None
     loan: dict[str, Any] | None = None
     explanation: RiskExplanation | None = None
     citations: list[Citation] = Field(default_factory=list)

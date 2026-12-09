@@ -1,15 +1,18 @@
-"""LLM gateway: OpenAI-compatible providers (Groq, OpenRouter) behind one schema-validated call.
+"""LLM gateway: every model call goes through one LiteLLM Router (proposal 5.5, "API usage pattern").
 
-Design choices for free-tier models:
-* No native tool calling. Agents are explicit LangGraph state machines; the LLM is asked for JSON
-  matching a Pydantic schema at specific nodes, and code validates it ("the LLM proposes, code decides").
-* Validation repair: an output that fails the schema is sent back once with the validation error.
-* Resilience: per-provider retries with exponential backoff and jitter (honoring Retry-After) on
-  429/5xx/timeouts; non-retryable errors (auth, bad model) skip to the next provider. When every
-  provider fails, ``LLMUnavailable`` is raised and the agent returns its deterministic fallback.
-* Cost control: SQLite response cache keyed by (role, prompts, schema, data_version); every call,
-  cached or not, is logged to ``llm_calls`` (tokens, latency, provider, model, status) for the
-  token/cost report.
+* Aliases, not models: agents ask for ``llm-small`` or ``llm-large``; ``llm_config.yaml`` maps each alias
+  to a provider and model, with a fallback alias on another provider. The Router applies the timeout
+  (30 s), retries (2, with backoff) and the fallback.
+* Structured output: the Pydantic class is passed to LiteLLM as ``response_format`` and the reply is
+  checked with ``model_validate_json``. A reply that fails is sent back once with the validation error.
+* Logging: a LiteLLM success and failure callback writes every call (each retry and fallback attempt
+  too) to ``llm_calls`` in SQLite: agent, alias, provider and model, input, cached and output tokens,
+  latency, cost from LiteLLM's price table (``completion_cost``), request id. Cache hits are logged
+  too, with no tokens. The token and cost report (proposal 10) and each response's ``usage`` read it.
+* Response cache: SQLite, keyed by alias, prompts, output schema and ``cache_scope`` (the data version).
+
+No code calls a provider SDK directly; when every deployment fails, ``LLMUnavailable`` is raised and the
+agent returns its deterministic fallback.
 """
 
 from __future__ import annotations
@@ -19,66 +22,48 @@ import contextlib
 import hashlib
 import json
 import logging
-import random
+import os
 import re
 import sqlite3
 import threading
-import time
-from dataclasses import dataclass
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar
 
-import openai
-from openai import AsyncOpenAI
+import litellm
+import yaml
+from litellm import Router
+from litellm.integrations.custom_logger import CustomLogger
 from pydantic import BaseModel, ValidationError
 
 from loansight_ai.config import Settings
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
-Role = Literal["small", "large"]
-
-PROVIDER_URLS = {
-    "groq": "https://api.groq.com/openai/v1",
-    "openrouter": "https://openrouter.ai/api/v1",
-}
+Alias = Literal["llm-small", "llm-large"]
+CALL_LOG_FLUSH_TIMEOUT_S = 2.0
 
 
 class LLMUnavailable(RuntimeError):
-    """All providers failed or returned unusable output."""
+    """Every deployment failed or returned unusable output."""
 
 
 class LLMClient(Protocol):
     async def complete_json(
         self,
-        role: Role,
+        alias: Alias,
         system: str,
         user: str,
         schema: type[T],
         *,
+        agent: str,
         node: str,
         trace_id: str | None = None,
         cache_scope: str = "",
         temperature: float = 0.0,
         max_tokens: int = 2000,
     ) -> T: ...
-
-
-@dataclass
-class Provider:
-    name: str
-    client: AsyncOpenAI
-    models: dict[str, str]  # role -> model id
-    json_mode: bool = True  # flipped off if the provider rejects response_format
-    reasoning: bool = True  # send reasoning_effort to reasoning models; flipped off if rejected
-
-
-REASONING_MODEL_PREFIXES = ("openai/gpt-oss", "gpt-oss", "qwen/qwen3", "deepseek-r1")
-
-
-def _is_reasoning_model(model: str) -> bool:
-    return model.lower().startswith(REASONING_MODEL_PREFIXES)
 
 
 def extract_json(text: str) -> str:
@@ -109,20 +94,45 @@ def extract_json(text: str) -> str:
     raise ValueError("unterminated JSON object in output")
 
 
+# ============================================================================== llm_calls and cache
+LLM_CALLS_COLUMNS = (
+    "ts",
+    "trace_id",
+    "request_id",
+    "agent",
+    "node",
+    "alias",
+    "provider",
+    "model",
+    "input_tokens",
+    "cached_tokens",
+    "output_tokens",
+    "latency_ms",
+    "cost_usd",
+    "status",
+    "cache_hit",
+    "error",
+)
+
+
 class CallStore:
-    """SQLite response cache + call log (thread-safe; tiny writes)."""
+    """SQLite response cache and ``llm_calls`` log (thread-safe; tiny writes)."""
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.Lock()
         with self._lock:
+            cols = {r[1] for r in self._con.execute("PRAGMA table_info(llm_calls)")}
+            if cols and "agent" not in cols:  # table from the prototype: keep it, start a new one
+                self._con.execute("ALTER TABLE llm_calls RENAME TO llm_calls_prototype")
             self._con.executescript("""
                 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, response TEXT, created TEXT);
                 CREATE TABLE IF NOT EXISTS llm_calls (
-                    ts TEXT, trace_id TEXT, node TEXT, role TEXT, provider TEXT, model TEXT,
-                    prompt_tokens INTEGER, completion_tokens INTEGER, latency_ms REAL,
-                    status TEXT, cache_hit INTEGER, error TEXT);
+                    ts TEXT, trace_id TEXT, request_id TEXT, agent TEXT, node TEXT, alias TEXT,
+                    provider TEXT, model TEXT, input_tokens INTEGER, cached_tokens INTEGER,
+                    output_tokens INTEGER, latency_ms REAL, cost_usd REAL, status TEXT,
+                    cache_hit INTEGER, error TEXT);
             """)
 
     def get(self, key: str) -> str | None:
@@ -138,240 +148,301 @@ class CallStore:
             )
             self._con.commit()
 
-    def log(self, **r) -> None:
+    def log(self, **r: Any) -> None:
+        r.setdefault("ts", datetime.now(UTC).isoformat(timespec="milliseconds"))
+        r["cache_hit"] = int(bool(r.get("cache_hit")))
         with self._lock:
             self._con.execute(
-                "INSERT INTO llm_calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                [
-                    datetime.now(UTC).isoformat(timespec="milliseconds"),
-                    r.get("trace_id"),
-                    r.get("node"),
-                    r.get("role"),
-                    r.get("provider"),
-                    r.get("model"),
-                    r.get("prompt_tokens"),
-                    r.get("completion_tokens"),
-                    r.get("latency_ms"),
-                    r.get("status"),
-                    int(r.get("cache_hit", False)),
-                    r.get("error"),
-                ],
+                f"INSERT INTO llm_calls ({', '.join(LLM_CALLS_COLUMNS)}) "  # noqa: S608 - fixed column names
+                f"VALUES ({', '.join('?' * len(LLM_CALLS_COLUMNS))})",
+                [r.get(c) for c in LLM_CALLS_COLUMNS],
             )
             self._con.commit()
 
-    def usage_by_trace(self, trace_id: str) -> dict:
+    def calls(self, trace_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            cur = self._con.execute(
+                f"SELECT {', '.join(LLM_CALLS_COLUMNS)} FROM llm_calls WHERE trace_id = ? ORDER BY rowid",  # noqa: S608 - fixed column names
+                [trace_id],
+            )
+            return [dict(zip(LLM_CALLS_COLUMNS, row, strict=True)) for row in cur.fetchall()]
+
+    def usage_by_trace(self, trace_id: str) -> dict[str, Any]:
+        """The ``usage`` block of the API response (``Usage`` in openapi.yaml)."""
         with self._lock:
             row = self._con.execute(
-                "SELECT count(*), coalesce(sum(prompt_tokens),0), coalesce(sum(completion_tokens),0), "
-                "sum(cache_hit), group_concat(DISTINCT model) FROM llm_calls WHERE trace_id = ?",
+                "SELECT count(*), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), "
+                "coalesce(sum(cache_hit), 0), coalesce(sum(cost_usd), 0), "
+                "group_concat(DISTINCT model) FROM llm_calls WHERE trace_id = ?",
                 [trace_id],
             ).fetchone()
         return {
             "llm_calls": row[0],
             "prompt_tokens": row[1],
             "completion_tokens": row[2],
-            "cache_hits": row[3] or 0,
-            "models": [m for m in (row[4] or "").split(",") if m],
+            "cache_hits": row[3],
+            "cost_usd": round(row[4], 6),
+            "models": [m for m in (row[5] or "").split(",") if m],
         }
 
 
+# ============================================================================== LiteLLM callback
+# litellm.callbacks is process-wide, so one logger serves every gateway; each request names its
+# gateway in its metadata and the row goes to that gateway's store.
+_STORES: dict[str, CallStore] = {}
+
+
+def _usage_numbers(usage: Any) -> tuple[int | None, int | None, int | None]:
+    if usage is None:
+        return None, None, None
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = getattr(details, "cached_tokens", None) if details is not None else None
+    return getattr(usage, "prompt_tokens", None), cached, getattr(usage, "completion_tokens", None)
+
+
+class LLMCallLogger(CustomLogger):
+    """Writes every LiteLLM call, success or failure, to ``llm_calls``."""
+
+    async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
+        self._write(kwargs, response_obj, start_time, end_time, error=None)
+
+    async def async_log_failure_event(self, kwargs, response_obj, start_time, end_time):
+        exc = kwargs.get("exception")
+        err = (
+            f"{type(exc).__name__}: {exc}"
+            if exc
+            else (kwargs.get("standard_logging_object") or {}).get("error_str")
+        )
+        self._write(kwargs, None, start_time, end_time, error=str(err or "unknown error")[:300])
+
+    def _write(self, kwargs: dict, response_obj: Any, start_time, end_time, error: str | None) -> None:
+        meta = (kwargs.get("litellm_params") or {}).get("metadata") or {}
+        store = _STORES.get(meta.get("loansight_gateway", ""))
+        if store is None:  # a call made outside a LoanSight gateway
+            return
+        slo = kwargs.get("standard_logging_object") or {}
+        input_tokens, cached_tokens, output_tokens = _usage_numbers(getattr(response_obj, "usage", None))
+        try:
+            latency_ms = round((end_time - start_time).total_seconds() * 1000, 1)
+        except (AttributeError, TypeError):
+            latency_ms = None
+        store.log(
+            trace_id=meta.get("trace_id"),
+            request_id=slo.get("id") or kwargs.get("litellm_call_id"),
+            agent=meta.get("agent"),
+            node=meta.get("node"),
+            alias=slo.get("model_group") or meta.get("model_group"),
+            provider=slo.get("custom_llm_provider") or kwargs.get("custom_llm_provider"),
+            model=slo.get("model") or kwargs.get("model"),
+            input_tokens=input_tokens,
+            cached_tokens=cached_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            cost_usd=slo.get("response_cost") if error is None else 0.0,
+            status="error" if error else "ok",
+            cache_hit=False,
+            error=error,
+        )
+
+
+_CALL_LOGGER = LLMCallLogger()
+
+
+async def _flush_call_log() -> None:
+    """Wait until LiteLLM's background logging worker has written this request's rows."""
+    try:
+        from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
+    except ImportError:  # pragma: no cover - pinned version has it
+        return
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(GLOBAL_LOGGING_WORKER.flush(), CALL_LOG_FLUSH_TIMEOUT_S)
+
+
+# ============================================================================== Router config
+def load_llm_config(path: Path) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text())
+
+
+def _provider(model: str) -> str:
+    return model.split("/", 1)[0]
+
+
+def build_router_spec(
+    config: dict[str, Any], provider_key: Any
+) -> tuple[list[dict], list[dict], dict[str, str | None]]:
+    """Keep the deployments whose provider has a key; return (model_list, fallbacks, alias -> target).
+
+    ``provider_key(provider) -> key or None``. An alias with no usable deployment of its own is sent to
+    its first usable fallback; with none, it maps to None (calls raise ``LLMUnavailable``).
+    """
+    model_list = []
+    for d in config.get("model_list", []):
+        params = dict(d["litellm_params"])
+        if not params.get("api_key"):
+            key = provider_key(_provider(params["model"]))
+            if not key:
+                log.info("LLM deployment %s skipped: no key for %s", d["model_name"], params["model"])
+                continue
+            params["api_key"] = key
+        model_list.append({"model_name": d["model_name"], "litellm_params": params})
+    names = {d["model_name"] for d in model_list}
+    settings = config.get("router_settings", {})
+    fallbacks, targets = [], {}
+    for entry in settings.get("fallbacks", []):
+        for alias, chain in entry.items():
+            usable = [c for c in chain if c in names]
+            if alias in names and usable:
+                fallbacks.append({alias: usable})
+            targets[alias] = alias if alias in names else (usable[0] if usable else None)
+    for name in names:
+        targets.setdefault(name, name)
+    return model_list, fallbacks, targets
+
+
+# ============================================================================== gateway
 class LLMGateway:
-    def __init__(self, settings: Settings, store: CallStore | None = None):
+    def __init__(
+        self, settings: Settings, store: CallStore | None = None, config: dict[str, Any] | None = None
+    ):
         self.s = settings
         self.store = store or CallStore(settings.logs_dir / "llm.sqlite")
-        self.providers: list[Provider] = []
-        keys = {"groq": settings.groq_api_key, "openrouter": settings.openrouter_api_key}
-        models = {
-            "groq": {"small": settings.groq_model_small, "large": settings.groq_model_large},
-            "openrouter": {
-                "small": settings.openrouter_model_small,
-                "large": settings.openrouter_model_large,
-            },
-        }
-        for name in settings.llm_providers:
-            if keys.get(name):
-                self.providers.append(
-                    Provider(
-                        name,
-                        AsyncOpenAI(
-                            api_key=keys[name],
-                            base_url=PROVIDER_URLS[name],
-                            timeout=settings.llm_timeout_s,
-                            max_retries=0,
-                        ),
-                        models[name],
-                    )
-                )
-        if not self.providers:
-            log.warning("no LLM provider configured (set GROQ_API_KEY and/or OPENROUTER_API_KEY)")
+        self.id = uuid.uuid4().hex
+        _STORES[self.id] = self.store
+        if _CALL_LOGGER not in litellm.callbacks:
+            litellm.callbacks.append(_CALL_LOGGER)
+
+        config = config if config is not None else load_llm_config(settings.llm_config_path)
+        model_list, fallbacks, self.targets = build_router_spec(config, self._provider_key)
+        self.providers = sorted({_provider(d["litellm_params"]["model"]) for d in model_list})
+        rs = config.get("router_settings", {})
+        self.router = (
+            Router(
+                model_list=model_list,
+                fallbacks=fallbacks,
+                timeout=rs.get("timeout"),
+                num_retries=rs.get("num_retries", 0),
+            )
+            if model_list
+            else None
+        )
+        if self.router is None:
+            log.warning("no LLM deployment has a key (set GROQ_API_KEY and/or OPENROUTER_API_KEY)")
+
+    def _provider_key(self, provider: str) -> str | None:
+        known = {"groq": self.s.groq_api_key, "openrouter": self.s.openrouter_api_key}
+        return known.get(provider) or os.environ.get(f"{provider.upper()}_API_KEY")
 
     @property
     def available(self) -> bool:
-        return bool(self.providers)
+        return self.router is not None
 
     @staticmethod
-    def _cache_key(role: str, system: str, user: str, schema: type[BaseModel], scope: str) -> str:
+    def _cache_key(alias: str, system: str, user: str, schema: type[BaseModel], scope: str) -> str:
         blob = json.dumps(
-            [role, system, user, schema.__name__, schema.model_json_schema(), scope], sort_keys=True
+            [alias, system, user, schema.__name__, schema.model_json_schema(), scope], sort_keys=True
         )
         return hashlib.sha256(blob.encode()).hexdigest()
 
     async def complete_json(
         self,
-        role: Role,
+        alias: Alias,
         system: str,
         user: str,
         schema: type[T],
         *,
+        agent: str,
         node: str,
         trace_id: str | None = None,
         cache_scope: str = "",
         temperature: float = 0.0,
         max_tokens: int = 2000,
     ) -> T:
-        key = self._cache_key(role, system, user, schema, cache_scope)
+        key = self._cache_key(alias, system, user, schema, cache_scope)
         if self.s.llm_cache_enabled and (hit := self.store.get(key)) is not None:
             try:
                 out = schema.model_validate_json(hit)
-                self.store.log(trace_id=trace_id, node=node, role=role, status="ok", cache_hit=True)
+                self.store.log(
+                    trace_id=trace_id,
+                    agent=agent,
+                    node=node,
+                    alias=alias,
+                    status="ok",
+                    cache_hit=True,
+                    cost_usd=0.0,
+                )
                 return out
             except ValidationError:
                 pass  # schema changed since caching: fall through to a live call
 
-        if not self.providers:
-            raise LLMUnavailable("no LLM provider configured")
+        target = self.targets.get(alias)
+        if self.router is None or target is None:
+            raise LLMUnavailable(f"no LLM deployment available for {alias}")
         sys_prompt = system + "\n\nRespond with a single JSON object only, no prose, no code fences."
         messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user}]
-        last_error = "unknown"
-        for provider in self.providers:
+        call = {"target": target, "agent": agent, "trace_id": trace_id, "schema": schema}
+        try:
+            text = await self._call(messages, node, temperature, max_tokens, **call)
             try:
-                out = await self._call_with_repair(
-                    provider, role, messages, schema, node, trace_id, temperature, max_tokens
-                )
-                if self.s.llm_cache_enabled:
-                    self.store.put(key, out.model_dump_json())
-                return out
-            except LLMUnavailable as e:
-                last_error = f"{provider.name}: {e}"
-                log.warning("provider %s failed for node %s: %s", provider.name, node, e)
-        raise LLMUnavailable(last_error)
-
-    async def _call_with_repair(
-        self,
-        p: Provider,
-        role: Role,
-        messages: list[dict],
-        schema: type[T],
-        node: str,
-        trace_id: str | None,
-        temperature: float,
-        max_tokens: int,
-    ) -> T:
-        text = await self._call(p, role, messages, node, trace_id, temperature, max_tokens)
-        try:
-            return schema.model_validate_json(extract_json(text))
-        except (ValueError, ValidationError) as e:
-            err = str(e)[:800]
-        repair = [
-            *messages,
-            {"role": "assistant", "content": text[:4000]},
-            {
-                "role": "user",
-                "content": f"Your output failed validation:\n{err}\nReturn only the corrected JSON object.",
-            },
-        ]
-        text = await self._call(p, role, repair, node + ":repair", trace_id, temperature, max_tokens)
-        try:
-            return schema.model_validate_json(extract_json(text))
-        except (ValueError, ValidationError) as e:
-            raise LLMUnavailable(f"invalid output after repair: {str(e)[:300]}") from e
+                out = schema.model_validate_json(extract_json(text))
+            except (ValueError, ValidationError) as e:
+                repair = [
+                    *messages,
+                    {"role": "assistant", "content": text[:4000]},
+                    {
+                        "role": "user",
+                        "content": f"Your output failed validation:\n{str(e)[:800]}\n"
+                        "Return only the corrected JSON object.",
+                    },
+                ]
+                text = await self._call(repair, node + ":repair", temperature, max_tokens, **call)
+                try:
+                    out = schema.model_validate_json(extract_json(text))
+                except (ValueError, ValidationError) as e2:
+                    raise LLMUnavailable(f"invalid output after repair: {str(e2)[:300]}") from e2
+        finally:
+            await _flush_call_log()
+        if self.s.llm_cache_enabled:
+            self.store.put(key, out.model_dump_json())
+        return out
 
     async def _call(
         self,
-        p: Provider,
-        role: Role,
         messages: list[dict],
         node: str,
-        trace_id: str | None,
         temperature: float,
         max_tokens: int,
+        *,
+        target: str,
+        agent: str,
+        trace_id: str | None,
+        schema: type[BaseModel],
     ) -> str:
-        model = p.models[role]
-        for attempt in range(self.s.llm_max_retries + 1):
-            t0 = time.perf_counter()
-            kwargs = {
-                "model": model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-            }
-            if p.json_mode:
-                kwargs["response_format"] = {"type": "json_object"}
-            if p.reasoning and _is_reasoning_model(model):
-                kwargs["reasoning_effort"] = self.s.llm_reasoning_effort
+        if self.router is None:
+            raise LLMUnavailable("no LLM deployment available")
+        metadata = {"loansight_gateway": self.id, "agent": agent, "node": node, "trace_id": trace_id}
+        response_format: Any = schema
+        for _ in range(2):
             try:
-                resp = await p.client.chat.completions.create(**kwargs)
-                usage = resp.usage
-                self.store.log(
-                    trace_id=trace_id,
-                    node=node,
-                    role=role,
-                    provider=p.name,
-                    model=model,
-                    prompt_tokens=getattr(usage, "prompt_tokens", None),
-                    completion_tokens=getattr(usage, "completion_tokens", None),
-                    latency_ms=round(1000 * (time.perf_counter() - t0), 1),
-                    status="ok",
+                resp = await self.router.acompletion(
+                    model=target,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format=response_format,
+                    metadata=metadata,
                 )
-                content = resp.choices[0].message.content if resp.choices else None
-                if not content:
-                    raise LLMUnavailable("empty completion")
-                return content
-            except openai.BadRequestError as e:
-                self._log_error(p, model, role, node, trace_id, t0, e)
-                if p.json_mode and "response_format" in str(e).lower():
-                    p.json_mode = False  # provider/model lacks JSON mode: retry in plain mode
+                break
+            except litellm.BadRequestError as e:
+                # A model without JSON-schema output (some free models): ask for plain JSON mode instead;
+                # the reply is still validated against the schema.
+                schema_rejected = any(w in str(e).lower() for w in ("response_format", "json_schema"))
+                if response_format is schema and schema_rejected:
+                    response_format = {"type": "json_object"}
                     continue
-                if p.reasoning and "reasoning" in str(e).lower():
-                    p.reasoning = False  # model rejects reasoning_effort: retry without it
-                    continue
-                raise LLMUnavailable(f"bad request: {str(e)[:200]}") from e
-            except (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError) as e:
-                self._log_error(p, model, role, node, trace_id, t0, e)
-                raise LLMUnavailable(f"{type(e).__name__}: {str(e)[:200]}") from e
-            except (
-                openai.RateLimitError,
-                openai.APITimeoutError,
-                openai.APIConnectionError,
-                openai.InternalServerError,
-                openai.APIStatusError,
-            ) as e:
-                self._log_error(p, model, role, node, trace_id, t0, e)
-                if attempt == self.s.llm_max_retries:
-                    raise LLMUnavailable(f"{type(e).__name__} after {attempt + 1} attempts") from e
-                await asyncio.sleep(self._backoff(e, attempt))
-        raise LLMUnavailable("retries exhausted")
-
-    @staticmethod
-    def _backoff(e: Exception, attempt: int) -> float:
-        retry_after = None
-        resp = getattr(e, "response", None)
-        if resp is not None:
-            with contextlib.suppress(TypeError, ValueError):
-                retry_after = float(resp.headers.get("retry-after"))
-        base = retry_after if retry_after is not None else 1.5 * 2**attempt
-        return min(20.0, base) + random.uniform(0, 0.5)  # noqa: S311 - backoff jitter, not crypto
-
-    def _log_error(
-        self, p: Provider, model: str, role: str, node: str, trace_id: str | None, t0: float, e: Exception
-    ) -> None:
-        self.store.log(
-            trace_id=trace_id,
-            node=node,
-            role=role,
-            provider=p.name,
-            model=model,
-            latency_ms=round(1000 * (time.perf_counter() - t0), 1),
-            status="error",
-            error=f"{type(e).__name__}: {str(e)[:300]}",
-        )
+                raise LLMUnavailable(f"BadRequestError: {str(e)[:300]}") from e
+            except Exception as e:  # LiteLLM maps provider errors to its own types; all mean "unavailable"
+                raise LLMUnavailable(f"{type(e).__name__}: {str(e)[:300]}") from e
+        content = resp.choices[0].message.content if resp.choices else None
+        if not content:
+            raise LLMUnavailable("empty completion")
+        return content

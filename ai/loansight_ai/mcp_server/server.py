@@ -26,7 +26,7 @@ def build_server(service: DataService) -> MCPServer:
         name="loansight-data",
         instructions=(
             "Read-only access to the LoanSight serving snapshot (20% sample of Fannie Mae single-family "
-            "loans, 2019-2021 vintages), the default-risk model and Fannie Mae Selling Guide excerpts. "
+            "loans, 2019-2021 vintages) with stored scores, and Fannie Mae Selling Guide excerpts. "
             "Only SELECT queries on the listed tables are accepted; results are capped at 1000 rows."
         ),
     )
@@ -53,13 +53,8 @@ def build_server(service: DataService) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     def get_loan(loan_id: str, trace_id: str | None = None) -> dict[str, Any]:
-        """One loan's origination attributes, outcome, score and top 5 drivers."""
+        """One loan's origination attributes, outcome, stored score and its top 3 drivers."""
         return service.get_loan(loan_id, trace_id)
-
-    @mcp.tool(annotations=READ_ONLY)
-    def score_loan(profile: dict[str, Any], trace_id: str | None = None) -> dict[str, Any]:
-        """Score a what-if origination profile with the champion model; returns PD, decile, drivers."""
-        return service.score_loan(profile, trace_id)
 
     @mcp.tool(annotations=READ_ONLY)
     def search_guidance(

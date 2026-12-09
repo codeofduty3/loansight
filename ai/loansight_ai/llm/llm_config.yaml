@@ -1,0 +1,23 @@
+# LiteLLM Router configuration (proposal 5.5, "API usage pattern").
+# Agents ask for an alias (llm-small, llm-large); this file maps each alias to a provider and model.
+# No keys here: they come from GROQ_API_KEY and OPENROUTER_API_KEY (environment or ai/.env).
+# A deployment whose provider has no key is skipped; an alias with no deployment uses its fallback.
+# To use a direct model, change one line, e.g. `model: anthropic/<model-id>` (needs ANTHROPIC_API_KEY).
+# Override the whole file with LOANSIGHT_LLM_CONFIG_PATH=/path/to/llm_config.yaml.
+#
+# Free models only (checked 2026-12-09). Groq serves gpt-oss on its free tier. OpenRouter no longer
+# has a free gpt-oss, so the fallbacks are its free Gemma 4 models.
+# reasoning_effort: gpt-oss reasons before answering; "low" keeps latency and tokens down.
+model_list:
+  - model_name: llm-small
+    litellm_params: {model: groq/openai/gpt-oss-20b, reasoning_effort: low}
+  - model_name: llm-large
+    litellm_params: {model: groq/openai/gpt-oss-120b, reasoning_effort: low}
+  - model_name: llm-small-fallback
+    litellm_params: {model: "openrouter/google/gemma-4-26b-a4b-it:free"}
+  - model_name: llm-large-fallback
+    litellm_params: {model: "openrouter/google/gemma-4-31b-it:free"}
+router_settings:
+  timeout: 30
+  num_retries: 2
+  fallbacks: [{llm-small: [llm-small-fallback]}, {llm-large: [llm-large-fallback]}]
