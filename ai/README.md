@@ -10,7 +10,7 @@ As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections o
 
 | Issue | What changes |
 |---|---|
-| A1 | Every LLM call through a LiteLLM Router (`llm_config.yaml`), logged to `llm_calls`; `score_loan`, `/score` and `models/` removed (scores come from the pipeline) |
+| A1 ✅ | Every LLM call through a LiteLLM Router ([`llm_config.yaml`](loansight_ai/llm/llm_config.yaml)), logged to `llm_calls`; `score_loan`, `/score` and `models/` removed (scores come from the pipeline) |
 | A2 | MCP tools read the serving-file tables defined in `common/` (S2 fixture); `get_loan` returns the loan's flag or score |
 | A3 | `/ask` and `/explain` response models match `docs/api/openapi.yaml`; template explanation from the loan's facts |
 | A4 | Guidance corpus adds the Servicing Guide and glossary; `rag_refresh` callable from Airflow |
@@ -19,18 +19,18 @@ As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections o
 | A7, A8 | Risk Explainer rubric with an LLM judge; provider comparison |
 | P3 | The agents behind `/ask` and `/explain` in `api/` |
 
-## Layout (prototype)
+## Layout
 
 | Module | What it does |
 |---|---|
-| `mcp_server/` | MCP server `loansight-data` (stdio): `list_tables`, `describe_table`, `schema_overview`, `run_sql`, `get_loan`, `score_loan`, `search_guidance`, on a read-only DuckDB file; every call audited |
+| `mcp_server/` | MCP server `loansight-data` (stdio): `list_tables`, `describe_table`, `schema_overview`, `run_sql`, `get_loan`, `search_guidance`, on a read-only DuckDB file; every call audited. `get_loan` returns the loan's stored score and top 3 drivers |
 | `guardrails/` | `sql_validator.py` (sqlglot: one `SELECT`, allowlisted tables, `LIMIT`), input screen (injection, protected characteristics), grounding and output checks |
-| `agents/` | LangGraph graph: router, Portfolio Analyst (question → SQL → grounded answer), Risk Explainer (facts + guidance → explanation); MCP data client |
+| `agents/` | LangGraph graph: router, Portfolio Analyst (question → SQL → grounded answer), Risk Explainer (a loan ID → its stored score and drivers + guidance → explanation); MCP data client |
 | `rag/` | Guidance corpus (`corpus.yaml`), chunking, fastembed `bge-small-en-v1.5` embeddings with a content-hash cache, exact cosine search |
-| `llm/` | Provider gateway with retries, fallback, JSON-schema validation, response cache and call log (replaced by LiteLLM in A1) |
+| `llm/` | LiteLLM Router gateway: aliases `llm-small` and `llm-large` from `llm_config.yaml` (timeout, retries, fallback), Pydantic output with one repair, response cache, and the callback that writes every call to `llm_calls` |
 | `eval/` | Golden and red-team sets and their runner |
 | `api/` | Standalone FastAPI routes used by the prototype (moved into `api/` in P3) |
-| `models/`, `data/` | Prototype default model and data builders (removed in A1 and A2) |
+| `data/` | Prototype data builders and the synthetic test data (replaced by the S2 serving contract in A2) |
 
 SQL reaches data only after two checks: the sqlglot validator, then a DuckDB connection opened read-only with
 external access, extension autoloading and configuration changes turned off, memory and thread caps, and a
@@ -41,7 +41,7 @@ per-query timeout.
 ```bash
 make test-ai                         # installs ai/.venv on first run, then pytest (no network, no LLM key)
 
-cp ai/.env.example ai/.env           # add GROQ_API_KEY for live agent runs
+cp ai/.env.example ai/.env           # add GROQ_API_KEY (and optionally OPENROUTER_API_KEY) for live runs
 cd ai && .venv/bin/python -m loansight_ai.eval.run_eval --set redteam
 ```
 

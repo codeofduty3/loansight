@@ -23,12 +23,13 @@ class Settings(BaseSettings):
         env_file=str(PROJECT_ROOT / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,  # Settings(groq_api_key=...) works in tests, not only the env name
     )
 
     # ---- storage layout (local paths for the PoC; S3 prefixes in deployment) ----
     var_dir: Path = PROJECT_ROOT / "var"
     raw_dir: Path = Path.home() / "fannie_raw"  # *_sample.parquet written by sample_quarters.sh
-    # Shared across data sets (real vs synthetic): guidance index and model-weights cache.
+    # Shared across data sets (real vs synthetic): guidance index and embedding-model cache.
     rag_dir: Path = PROJECT_ROOT / "var" / "rag"
     hf_cache_dir: Path = PROJECT_ROOT / "var" / "hf_cache"
 
@@ -39,20 +40,13 @@ class Settings(BaseSettings):
     sql_max_rows: int = 1000
     sql_rows_to_llm: int = 50
 
-    # ---- LLM providers (OpenAI-compatible endpoints) ----
-    llm_providers: list[str] = ["groq", "openrouter"]  # order = fallback order
+    # ---- LLM (LiteLLM Router) ----
+    # Aliases, models, fallbacks, timeout and retries live in llm_config.yaml (proposal 5.5).
+    llm_config_path: Path = PACKAGE_ROOT / "llm" / "llm_config.yaml"  # LOANSIGHT_LLM_CONFIG_PATH
+    # Keys keep their conventional names. They are read here because ai/.env is not exported to the
+    # environment, where LiteLLM would look; the gateway hands each deployment its provider's key.
     groq_api_key: str | None = Field(default=None, validation_alias=AliasChoices("GROQ_API_KEY"))
     openrouter_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
-    # Checked Dec 2026: Groq shut down the Llama 3.x models on 2026-08-16 and recommends gpt-oss.
-    # Free lineups change often: confirm with GET {provider}/models before a demo.
-    groq_model_large: str = "openai/gpt-oss-120b"
-    groq_model_small: str = "openai/gpt-oss-20b"
-    openrouter_model_large: str = "google/gemma-4-31b-it:free"
-    openrouter_model_small: str = "google/gemma-4-26b-a4b-it:free"
-    # Reasoning models spend hidden tokens before answering; keep effort low for latency and budget.
-    llm_reasoning_effort: str = "low"
-    llm_timeout_s: float = 30.0
-    llm_max_retries: int = 2
     llm_cache_enabled: bool = True
 
     # ---- RAG ----
@@ -70,10 +64,6 @@ class Settings(BaseSettings):
     @property
     def gold_dir(self) -> Path:
         return self.var_dir / "gold"
-
-    @property
-    def models_dir(self) -> Path:
-        return self.var_dir / "models"
 
     @property
     def serving_dir(self) -> Path:

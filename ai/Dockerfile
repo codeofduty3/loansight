@@ -1,5 +1,5 @@
 # LoanSight AI service: FastAPI + LangGraph agents + MCP data server (stdio subprocess).
-# Data artifacts (serving snapshot, model, guidance index) are mounted at /app/var or synced from S3
+# Data artifacts (serving snapshot, guidance index) are mounted at /app/var or synced from S3
 # at startup; they are not baked into the image so a data refresh never requires a rebuild.
 FROM python:3.11-slim AS base
 

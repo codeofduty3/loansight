@@ -26,7 +26,7 @@ import duckdb
 from loansight_ai.config import get_settings
 from loansight_ai.contracts import GOLD_LOAN_FEATURES
 from loansight_ai.data.build_gold import sql_literal
-from loansight_ai.models.registry import atomic_write_json, champion_version
+from loansight_ai.fileio import atomic_write_json
 
 log = logging.getLogger(__name__)
 KEEP_SNAPSHOTS = 3
@@ -95,7 +95,7 @@ def build_snapshot(gold_dir: Path, serving_dir: Path, model_version: str) -> dic
     if not any(lf.glob("*/*/part-0.parquet")):
         raise FileNotFoundError(f"no gold loan_features in {lf}")
     if not any(ls.glob("*/*/part-0.parquet")):
-        raise FileNotFoundError(f"no loan_scores in {ls}; run loansight_ai.models.score_batch")
+        raise FileNotFoundError(f"no loan_scores in {ls}; scores come from the pipeline (risk/)")
 
     data_version = compute_data_version(gold_dir, model_version)
     serving_dir.mkdir(parents=True, exist_ok=True)
@@ -121,14 +121,14 @@ def build_snapshot(gold_dir: Path, serving_dir: Path, model_version: str) -> dic
         "SELECT count(*) FROM loan_scores WHERE model_version <> ?", [model_version]
     ).fetchone()[0]
     if stale:
-        raise RuntimeError(f"{stale} scores from a non-champion model; re-run score_batch")
+        raise RuntimeError(f"{stale} scores are not from model {model_version}")
     con.execute("CREATE UNIQUE INDEX loan_features_pk ON loan_features (loan_id)")
     con.execute("CREATE UNIQUE INDEX loan_scores_pk ON loan_scores (loan_id)")
     orphans = con.execute(
         "SELECT count(*) FROM loan_features f ANTI JOIN loan_scores s USING (loan_id)"
     ).fetchone()[0]
     if orphans:
-        raise RuntimeError(f"{orphans} loans have no score; re-run score_batch")
+        raise RuntimeError(f"{orphans} loans have no score")
 
     con.execute("""
         CREATE TABLE vintage_summary AS
@@ -205,12 +205,9 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = get_settings()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model-version", default=None, help="default: champion")
+    p.add_argument("--model-version", required=True, help="model that produced gold loan_scores")
     a = p.parse_args(argv)
-    mv = a.model_version or champion_version(s.models_dir)
-    if mv is None:
-        p.error("no champion model; train one first")
-    ptr = build_snapshot(s.gold_dir, s.serving_dir, mv)
+    ptr = build_snapshot(s.gold_dir, s.serving_dir, a.model_version)
     log.info("snapshot %s (%s) for quarters %s", ptr["data_version"], ptr["path"], ptr["quarters"])
 
 
