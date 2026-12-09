@@ -2,7 +2,7 @@
 
 **Owners:** Dany (read endpoints), Kahan (`/ask`, `/explain`) · **Package:** `loansight_api`
 
-The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published at [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app). `tests/test_contract.py` fails if the app has a route the spec doesn't, or a different `operationId`. Change the spec and the code in the same PR.
+The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published at [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app). **This is the staging spec, the contract we are building against. It switches to the production link after release.** `tests/test_contract.py` fails if the app has a route the spec doesn't, or a different `operationId`. Change the spec and the code in the same PR.
 
 | Issue | What |
 |---|---|
