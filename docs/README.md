@@ -9,7 +9,7 @@
 | [Evaluation](evaluation.md) | The 14-release check, fairness, LLM evaluation, KPIs | Dany, Kahan |
 | [Operations](operations.md) | Deploy, rollback, a new release, backfill, secrets, costs | Dany, Julio |
 | [Token and cost report](cost-report.md) | LLM tokens and cost, AWS costs | Kahan |
-| [API spec](api/openapi.yaml) | OpenAPI 3.1 contract, published at [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) | Dany, Kahan |
+| [API spec](api/openapi.yaml) | OpenAPI 3.1 contract, published at [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) from `main` and [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) from `staging` | Dany, Kahan |
 | [Images](images/) | Architecture diagram (draw.io source, PNG, SVG) and app wireframes | |
 
 The submitted proposal is frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag. The `codelab.md` source and the `codelab/` build are the proposal Codelab served at [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app); they're replaced by the final Codelab at the end of the project.

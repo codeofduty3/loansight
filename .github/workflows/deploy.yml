@@ -1,0 +1,72 @@
+name: Deploy
+
+# Merging to staging or main deploys that environment (issue I3, #40).
+# So far: the API spec site. The API and Streamlit app jobs are added by I3.
+#   main    -> loansight-api-docs.vercel.app (production)
+#   staging -> loansight-api-docs-staging.vercel.app (a preview deploy, aliased to that fixed name)
+
+on:
+  push:
+    branches: [main, staging]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Select jobs
+    runs-on: ubuntu-latest
+    outputs:
+      api_docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.api_docs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            api_docs:
+              - docs/api/**
+              - .github/workflows/deploy.yml
+
+  api-docs:
+    name: API spec site (Vercel)
+    needs: changes
+    if: needs.changes.outputs.api_docs == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+      STAGING_DOMAIN: loansight-api-docs-staging.vercel.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        run: |
+          for s in VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TOKEN; do
+            if [ -z "${!s}" ]; then echo "::error::Missing repository secret $s"; exit 1; fi
+          done
+      - name: Check the spec parses
+        run: |
+          pip install --quiet pyyaml
+          python3 -c "import yaml; yaml.safe_load(open('docs/api/openapi.yaml')); print('openapi.yaml ok')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy
+        working-directory: docs/api
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            url=$(npx --yes vercel@65 deploy --prod --yes --token "$VERCEL_TOKEN")
+            echo "Production: https://loansight-api-docs.vercel.app ($url)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            url=$(npx --yes vercel@65 deploy --yes --token "$VERCEL_TOKEN")
+            npx --yes vercel@65 alias set "$url" "$STAGING_DOMAIN" --token "$VERCEL_TOKEN"
+            echo "Staging: https://$STAGING_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "$url"

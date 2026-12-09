@@ -33,7 +33,7 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
 |---|---|
 | [Proposal, frozen at `proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission/docs/proposal) | The full design: architecture, DAGs, gold tables, agents, guardrails, evaluation, KPIs |
 | [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md) | The label, timing rules, inputs, the two lists, retraining, decision rules |
-| [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml) ([browsable](https://loansight-api-docs.vercel.app)) | The API contract |
+| [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml) ([browsable, staging](https://loansight-api-docs-staging.vercel.app)) | The API contract |
 | [Wireframes](https://github.com/codeofduty3/loansight/tree/staging/docs/images/wireframes) | The app's pages |
 | [AI technical spec (Kahan's prototype)](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md) | MCP server, agents, RAG, guardrails, as built in the prototype |
 | [Ingestion README (Julio's pipeline)](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/README.md) | The current Airflow and Spark ingestion |
