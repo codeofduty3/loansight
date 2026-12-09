@@ -62,9 +62,12 @@ jobs:
         working-directory: docs/api
         run: |
           # The CLI prints next-step hints to stdout too, so take only the deployment URL.
-          # --scope is needed for `alias set`; without it the CLI fails with "User not found".
-          vercel() { npx --yes vercel@65 "$@" --token "$VERCEL_TOKEN" --scope "$VERCEL_ORG_ID"; }
+          # The token can deploy (project and account come from VERCEL_ORG_ID / VERCEL_PROJECT_ID)
+          # but can't load the user, so `--scope` and `vercel alias set` fail with "User not found".
+          # The staging alias is therefore set through the Vercel API.
+          vercel() { npx --yes vercel@65 "$@" --token "$VERCEL_TOKEN"; }
           deploy_url() { grep -Eo 'https://[a-z0-9-]+\.vercel\.app' | head -1; }
+          api() { curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" -H "Content-Type: application/json" "$@"; }
           if [ "$GITHUB_REF_NAME" = main ]; then
             url=$(vercel deploy --prod --yes | deploy_url)
             [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
@@ -72,7 +75,9 @@ jobs:
           else
             url=$(vercel deploy --yes | deploy_url)
             [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
-            vercel alias set "$url" "$STAGING_DOMAIN"
+            id=$(api "https://api.vercel.com/v13/deployments/${url#https://}?teamId=$VERCEL_ORG_ID" | jq -r .id)
+            api -X POST "https://api.vercel.com/v2/deployments/$id/aliases?teamId=$VERCEL_ORG_ID" \
+              -d "{\"alias\": \"$STAGING_DOMAIN\"}" > /dev/null
             echo "Staging: https://$STAGING_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "$url"
