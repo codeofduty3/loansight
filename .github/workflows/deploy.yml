@@ -61,12 +61,18 @@ jobs:
       - name: Deploy
         working-directory: docs/api
         run: |
+          # The CLI prints next-step hints to stdout too, so take only the deployment URL.
+          # --scope is needed for `alias set`; without it the CLI fails with "User not found".
+          vercel() { npx --yes vercel@65 "$@" --token "$VERCEL_TOKEN" --scope "$VERCEL_ORG_ID"; }
+          deploy_url() { grep -Eo 'https://[a-z0-9-]+\.vercel\.app' | head -1; }
           if [ "$GITHUB_REF_NAME" = main ]; then
-            url=$(npx --yes vercel@65 deploy --prod --yes --token "$VERCEL_TOKEN")
+            url=$(vercel deploy --prod --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
             echo "Production: https://loansight-api-docs.vercel.app ($url)" >> "$GITHUB_STEP_SUMMARY"
           else
-            url=$(npx --yes vercel@65 deploy --yes --token "$VERCEL_TOKEN")
-            npx --yes vercel@65 alias set "$url" "$STAGING_DOMAIN" --token "$VERCEL_TOKEN"
+            url=$(vercel deploy --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            vercel alias set "$url" "$STAGING_DOMAIN"
             echo "Staging: https://$STAGING_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "$url"
