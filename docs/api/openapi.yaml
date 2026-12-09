@@ -314,13 +314,13 @@ paths:
     get:
       tags: [Portfolio and fairness]
       operationId: fairnessReport
-      summary: Flag rate and precision of both lists by state and by HMDA metro group
+      summary: Flag rate, precision and recall of both lists by state and by HMDA metro band
       description: Aggregates only. HMDA data is never joined to a single loan.
       parameters:
         - $ref: '#/components/parameters/Release'
         - name: group_type
           in: query
-          schema: {type: string, enum: [state, hmda_band], default: hmda_band}
+          schema: {type: string, enum: [state, hmda_minority, hmda_age62], default: hmda_minority}
       responses:
         '200':
           description: Rows of `fairness_report`
@@ -852,12 +852,13 @@ components:
             type: object
             properties:
               list: {$ref: '#/components/schemas/ListName'}
-              group_type: {type: string, enum: [state, hmda_band]}
-              group_value: {type: string}
+              group_type: {type: string, enum: [state, hmda_minority, hmda_age62]}
+              group_value: {type: string, description: "State code for `state`; `low`, `middle` or `high` (thirds of metros) for the HMDA bands"}
               active_loans: {type: integer}
               flagged_loans: {type: integer}
               flag_rate: {type: number}
               precision: {type: [number, 'null'], description: Null until outcomes are complete}
+              recall: {type: [number, 'null'], description: Share of the group's defaults that were flagged. Null until outcomes are complete}
               mean_pd: {type: [number, 'null']}
               actual_rate: {type: [number, 'null']}
               outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
