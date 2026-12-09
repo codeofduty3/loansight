@@ -14,7 +14,7 @@ Analysts work the lists in a Streamlit app. They can see why each loan was flagg
 | | |
 |---|---|
 | **App** | Production and staging links are added when they're deployed (issue I3) |
-| **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
+| **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) (`main`) · [staging](https://loansight-api-docs-staging.vercel.app) (`staging`) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
 | **Proof of concept** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [`research/`](research/README.md) |
 | **Ask the repo** | Open an issue and comment `/ask <question>` (or add the `agent:ask` label); a read-only [agentic workflow](.github/workflows/ask-repo.md) on OpenAI (Codex) answers in one comment, citing the files it used |
