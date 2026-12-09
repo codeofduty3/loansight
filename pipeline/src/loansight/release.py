@@ -92,10 +92,11 @@ def plan_quarters(cfg: Settings, detected: dict) -> list[dict]:
     return offered
 
 
-def ingest_quarter(cfg: Settings, source, remote: dict, release: str) -> dict:
+def ingest_quarter(cfg: Settings, source, remote: dict, release: str, keep_local: bool = False) -> dict:
     """Download one quarter's zip and upload it to bronze, recording SHA-256,
     size and row count. Asks the API for a fresh signed link (inside fetch),
-    so a retry never reuses an expired one."""
+    so a retry never reuses an expired one. With keep_local the zip stays on
+    the shared volume for the silver job; cleanup_local removes it later."""
     f = RemoteFile(**remote)
     landing = Path(cfg.shared_dir, "landing", "fannie_mae", release, f"{f.quarter}.zip")
     meta = source.fetch(f, landing)
@@ -104,9 +105,10 @@ def ingest_quarter(cfg: Settings, source, remote: dict, release: str) -> dict:
     row_count = files.zip_row_count(landing)
     zip_key = cfg.key("fannie_mae", "zip", release, f"{f.quarter}.zip")
     storage.upload_file(cfg, str(landing), zip_key, metadata={"sha256": meta["sha256"], "release": release})
-    if not cfg.keep_local_files:
+    if not (keep_local or cfg.keep_local_files):
         files.remove(landing)
     return {
+        "local_zip": str(landing),
         "quarter": f.quarter,
         "file_name": f.name,
         "source_version": f.version,
@@ -118,10 +120,23 @@ def ingest_quarter(cfg: Settings, source, remote: dict, release: str) -> dict:
     }
 
 
-def write_manifest(cfg: Settings, release: str, records: list[dict], run_id: str | None = None) -> dict:
+def write_manifest(
+    cfg: Settings,
+    release: str,
+    records: list[dict],
+    run_id: str | None = None,
+    silver: dict[str, dict] | None = None,
+) -> dict:
     """Write manifests/{release}.json, then point manifests/latest.json at it.
     The pointer goes last: it is what detect() compares against, so a failed run
-    never marks its release as ingested."""
+    never marks its release as ingested. `silver` adds each quarter's silver-job
+    results (mode, new/changed months, check outcomes) under its record."""
+    silver = silver or {}
+    records = [
+        dict(r, **({"silver": silver[r["quarter"]]} if r["quarter"] in silver else {})) for r in records
+    ]
+    for r in records:
+        r.pop("local_zip", None)  # a scratch path, not part of the release record
     body = {
         "source": "fannie_mae",
         "release": release,

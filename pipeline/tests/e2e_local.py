@@ -52,14 +52,18 @@ sys.path.insert(0, str(ROOT / "src"))
 import responses  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
+FANNIE_FIXTURE = ROOT.parent / "tests" / "fixtures" / "fannie_sample" / "r1" / "2019Q1.csv"
+FANNIE_FIXTURE_ROWS = 238
 
-def fannie_zip(quarter: str, n_loans: int, bad_row: bool = False) -> bytes:
+
+def fannie_zip(quarter: str, bad_row: bool = False) -> bytes:
+    """The committed silver fixture, loan IDs prefixed per quarter so the two
+    quarters do not share loans. Realistic values, so dq_silver passes."""
     lines = []
-    for i in range(n_loans):
-        for month in range(3):
-            fields = [""] * 114
-            fields[1], fields[2] = f"{quarter}{i:06d}", f"0{month + 1}2019"
-            lines.append("|".join(fields))
+    for ln in FANNIE_FIXTURE.read_text().splitlines():
+        fields = ln.split("|")
+        fields[1] = quarter[-1] + fields[1][1:]
+        lines.append("|".join(fields))
     if bad_row:
         lines.append("|".join([""] * 113))
     buf = io.BytesIO()
@@ -77,7 +81,7 @@ def hmda_csv(state: str, n: int) -> str:
 
 
 def mock_apis(rsps: responses.RequestsMock, bad_quarter: str | None = None) -> dict[str, bytes]:
-    zips = {q: fannie_zip(q, 50, bad_row=(q == bad_quarter)) for q in ("2019Q1", "2019Q2")}
+    zips = {q: fannie_zip(q, bad_row=(q == bad_quarter)) for q in ("2019Q1", "2019Q2")}
     rsps.post("https://auth.example.test/token", json={"access_token": "tok", "expires_in": 3600})
     rsps.get(
         "https://api.example.test/v1/loan-performance/files",
@@ -133,6 +137,7 @@ def main() -> int:
 
     out_root = TMP / "s3a_out"
     Settings.s3a_uri = lambda self, *parts: str(out_root / self.key(*parts))  # local Parquet for the test
+    Settings.silver_s3a = lambda self: str(out_root / "silver")
 
     from loansight import storage
     from loansight.config import get_settings
@@ -154,10 +159,16 @@ def main() -> int:
         by_quarter = {r["quarter"]: r for r in (m or {}).get("quarters", [])}
         for q, body in zips.items():
             rec = by_quarter.get(q)
-            ok = rec and rec["row_count"] == 150 and rec["size_bytes"] == len(body)
+            ok = rec and rec["row_count"] == FANNIE_FIXTURE_ROWS and rec["size_bytes"] == len(body)
+            silver_rec = (rec or {}).get("silver", {})
+            ok = ok and silver_rec.get("mode") == "initial" and silver_rec.get("status") == "ok"
             print(q, "manifest ok" if ok else f"MANIFEST PROBLEM: {rec}")
             if not ok:
                 failures.append(f"fannie {q}")
+            part = out_root / "silver" / "fannie_performance" / f"acq_quarter={q}"
+            state = out_root / "silver" / "_state" / "fannie_mae" / f"{q}.json"
+            if not (part.is_dir() and any(part.glob("*.parquet")) and state.is_file()):
+                failures.append(f"silver output missing for {q}")
         stored = (
             storage.client(cfg)
             .get_object(Bucket=cfg.s3_bucket, Key="bronze/fannie_mae/zip/2026-10-29/2019Q1.zip")["Body"]
