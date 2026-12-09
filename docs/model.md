@@ -190,7 +190,7 @@ All comparisons give the model a list of the **same length** as the rule or rank
 | Payment-trouble list: R9 and tier order against the model at the same list size | Each release |
 | Hidden-risk list: model against loan-detail rules and the credit-score and risk-points rankings | Each release |
 | Calibration: mean predicted against actual, Brier score, before and after calibration | Each release |
-| Fairness: flag rates and precision of both lists by state and by HMDA metro minority-share group; reported, not used as inputs | Each release |
+| Fairness: flag rate, precision and recall of both lists by state and by HMDA metro band (minority applicant share, and share of applicants 62 or older; thirds of metros); reported, not used as inputs | Each release |
 
 **Decision rules (fixed before the 14-release check):**
 

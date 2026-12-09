@@ -36,5 +36,18 @@ _TODO_
 
 ## HMDA context
 
-_TODO_
+**Planned (D6, not built yet).** `gold/hmda_context` has one row per metro × HMDA year, for the fairness check only. It is never joined to a loan row and is not in the serving file.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `msa`, `hmda_year` | string, int | Keys |
+| `applications`, `originations`, `denials` | int | Conventional home-purchase and refinance applications |
+| `denial_rate` | decimal | `denials` / `applications` (shown for context; not a band) |
+| `minority_share` | decimal | Share of applications from minority applicants |
+| `minority_band` | string | `low`, `middle` or `high`: thirds of metros by `minority_share` in that year |
+| `age_known` | int | Applications with a known age (`applicant_age_above_62` is `Yes` or `No`; applicant age `8888` is left out) |
+| `age62_share` | decimal | Applications with `applicant_age_above_62 = 'Yes'` / `age_known` |
+| `age62_band` | string | `low`, `middle` or `high`: thirds of metros by `age62_share` in that year |
+
+**Differs from proposal 5.4:** the three age columns are new. 62 is the age Regulation B (ECOA) uses for "elderly" applicants, and HMDA records it as its own yes/no field, so `silver/hmda_clean` keeps `applicant_age_above_62`. It comes from the full HMDA application file; the Data Browser aggregations endpoint can't split by age.
 
