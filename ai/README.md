@@ -1,0 +1,48 @@
+# `ai/`: LLM gateway, MCP server, RAG, agents, guardrails, LLM evaluation
+
+**Owner:** Kahan · **Package:** `loansight_ai`
+
+The prototype from `kahan/ai-service`, moved here as-is in issue S4. The issues below turn it into the final
+design: the LLM layer in proposal Section 5.5 and the guardrails in Section 5.6, at the
+[`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission/docs/proposal) tag.
+As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections of
+[`docs/evaluation.md`](../docs/evaluation.md). The prototype's full technical spec is [`SPEC.md`](SPEC.md).
+
+| Issue | What changes |
+|---|---|
+| A1 | Every LLM call through a LiteLLM Router (`llm_config.yaml`), logged to `llm_calls`; `score_loan`, `/score` and `models/` removed (scores come from the pipeline) |
+| A2 | MCP tools read the serving-file tables defined in `common/` (S2 fixture); `get_loan` returns the loan's flag or score |
+| A3 | `/ask` and `/explain` response models match `docs/api/openapi.yaml`; template explanation from the loan's facts |
+| A4 | Guidance corpus adds the Servicing Guide and glossary; `rag_refresh` callable from Airflow |
+| A5 | Guardrail tests, response cache, prompt caching, request limits |
+| A6 | Golden set (50), red-team set, `.github/workflows/llm-eval.yml` |
+| A7, A8 | Risk Explainer rubric with an LLM judge; provider comparison |
+| P3 | The agents behind `/ask` and `/explain` in `api/` |
+
+## Layout (prototype)
+
+| Module | What it does |
+|---|---|
+| `mcp_server/` | MCP server `loansight-data` (stdio): `list_tables`, `describe_table`, `schema_overview`, `run_sql`, `get_loan`, `score_loan`, `search_guidance`, on a read-only DuckDB file; every call audited |
+| `guardrails/` | `sql_validator.py` (sqlglot: one `SELECT`, allowlisted tables, `LIMIT`), input screen (injection, protected characteristics), grounding and output checks |
+| `agents/` | LangGraph graph: router, Portfolio Analyst (question → SQL → grounded answer), Risk Explainer (facts + guidance → explanation); MCP data client |
+| `rag/` | Guidance corpus (`corpus.yaml`), chunking, fastembed `bge-small-en-v1.5` embeddings with a content-hash cache, exact cosine search |
+| `llm/` | Provider gateway with retries, fallback, JSON-schema validation, response cache and call log (replaced by LiteLLM in A1) |
+| `eval/` | Golden and red-team sets and their runner |
+| `api/` | Standalone FastAPI routes used by the prototype (moved into `api/` in P3) |
+| `models/`, `data/` | Prototype default model and data builders (removed in A1 and A2) |
+
+SQL reaches data only after two checks: the sqlglot validator, then a DuckDB connection opened read-only with
+external access, extension autoloading and configuration changes turned off, memory and thread caps, and a
+per-query timeout.
+
+## Run
+
+```bash
+make test-ai                         # installs ai/.venv on first run, then pytest (no network, no LLM key)
+
+cp ai/.env.example ai/.env           # add GROQ_API_KEY for live agent runs
+cd ai && .venv/bin/python -m loansight_ai.eval.run_eval --set redteam
+```
+
+Generated data (`var/`: snapshots, guidance index, logs) and `.env` stay out of Git.

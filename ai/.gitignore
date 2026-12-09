@@ -1,0 +1,7 @@
+var/
+.env
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+# The repo root ignores data/ (local datasets); this is source code, so re-include it.
+!loansight_ai/data/
