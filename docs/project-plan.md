@@ -191,6 +191,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `common/loansight_common/schemas.py`: column names and types for every gold and serving table, and the `serving/current.json` format
 - [ ] `make fixture`: a script that builds `tests/fixtures/loansight_fixture.duckdb` (a few thousand loans, 3 releases) and `tests/fixtures/serving/current.json`, under 5 MB
+- [ ] `fairness_report.group_type`: `state`, `hmda_minority`, `hmda_age62` (bands from D6); update `docs/api/openapi.yaml` to match
 - [ ] Contract test: the fixture, and later the real serving file, pass the same schema check
 - [ ] Julio reviews the schemas; Kahan confirms the agents' tables are covered
 
@@ -300,8 +301,18 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Notebook 04: context sources](https://github.com/codeofduty3/loansight/blob/staging/research/notebooks/04_context_sources.ipynb)
 
 **Checklist**
-- [ ] `hmda_annual` → `silver/hmda_clean` → `gold/hmda_context` (metro × year: quintile of minority applicant share, denial rate)
-- [ ] Never joined to a loan row; tests for the aggregation
+- [ ] `hmda_annual` → `silver/hmda_clean` → `gold/hmda_context` (metro × year: `denial_rate`; `minority_share` and `minority_band`; `age_known`, `age62_share` and `age62_band`; bands are `low` / `middle` / `high`, thirds of metros in that year; keep `applicant_age_above_62` in silver)
+- [ ] Never joined to a loan row; tests for the aggregation, including `age62_share` and leaving out applications with no age (`8888`)
+
+**New columns in `hmda_context`** (added to proposal 5.4's design; one row per metro × HMDA year, as before)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `age_known` | int | Applications with a known age (`applicant_age_above_62` is `Yes` or `No`); same applications as the other counts (conventional home purchase and refinance) |
+| `age62_share` | decimal | Applications with `applicant_age_above_62 = 'Yes'` / `age_known` |
+| `age62_band` | string | `low`, `middle` or `high` (thirds of metros by `age62_share` in that year), like `minority_band` |
+
+`applicant_age_above_62` comes from the full HMDA file; the aggregations endpoint the prototype used can't split by age. No denial-rate band: `denial_rate` stays an informational column.
 
 **Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the lists by metro.
 
@@ -405,7 +416,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `build_watchlist`: both lists, the top 0.5%, and the 50-loan review queue of new loans
 - [ ] `list_movement` (from and to status)
-- [ ] `fairness_report`: flag rates and precision by state and by HMDA metro group, saying that metro-level data can't show how any individual was treated
+- [ ] `fairness_report`: flag rate, precision and recall for both lists, by state and by HMDA metro band (`minority_band` and `age62_band`, thirds of metros, from D6), saying that metro-level data can't show how any individual was treated
 - [ ] Docs: the fairness section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
 
 **Done when:** all three tables exist for the fixture's releases and pass S2's schema check.
@@ -621,7 +632,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.3 Components (11. Front end)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#components)
 
 **Checklist**
-- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated); Ask LoanSight (shows the SQL); releases and model (with the 14-release check)
+- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check)
 
 **Done when:** all seven pages work on staging.
 
@@ -673,6 +684,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] `.github/workflows/deploy.yml`: on push to `staging`, deploy the staging API and the `loansight-staging` app; on push to `main`, deploy production; AWS through OIDC
+- [ ] API spec site in `deploy.yml`: when `docs/api/**` changes, push to `main` deploys `docs/api/` to [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) (`vercel deploy --prod`), and push to `staging` deploys a preview aliased to [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app); secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`
 - [ ] GitHub environments `staging` and `production` with their secrets; production needs a manual approval
 - [ ] Production and staging URLs in the README
 - [ ] Docs: the deploy, rollback (redeploy the previous image SHA) and secrets sections of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md)
