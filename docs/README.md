@@ -16,7 +16,7 @@ The submitted proposal is frozen at the [`proposal-submission`](https://github.c
 
 ## Writing a docs section
 
-Every issue's checklist names the section of a `docs/*.md` page it fills in. Replace that section's `_TODO_` in the same PR as the code, so the docs describe what the code does now. A good model is [Model configuration (LiteLLM)](agents.md#model-configuration-litellm) in the agents page.
+Every issue's checklist names the section of a `docs/*.md` page it fills in. Each unwritten section starts with a `_TODO (issue)_` line, followed by a table with the columns we want and one example row in _[italics]_. In the same PR as the code, write the section's opening sentences, replace the example row with real rows, and delete the `_TODO_` line. Add columns if you need them, but keep the ones given. A good model is [Model configuration (LiteLLM)](agents.md#model-configuration-litellm) in the agents page.
 
 ### Every section has
 
