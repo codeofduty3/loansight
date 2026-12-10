@@ -40,7 +40,7 @@ The split is **provisional**. It is kept only if it passes the design check on 1
 
 ## 4. Inputs (independent variables)
 
-The model is the notebook 08–09 model **L**: 12 origination numerics, 13 behavioral numerics and 7 categoricals. Field numbers refer to the Fannie Mae file layout; the gold column names are in README Section 5.4.
+The model is the notebook 08–09 model **L** without `units` (Section 4.7): 11 origination numerics, 13 behavioral numerics and 7 categoricals. Field numbers refer to the Fannie Mae file layout; the gold column names are in README Section 5.4.
 
 ### 4.1 Origination (fixed per loan)
 
@@ -55,7 +55,6 @@ The model is the notebook 08–09 model **L**: 12 origination numerics, 13 behav
 | `orig_rate` | `orig_interest_rate` | 8 |
 | `log_upb` | `orig_upb` | ln(field 10) |
 | `term` | `orig_loan_term` | 13 |
-| `units` | `num_units` | 29 |
 | `mi_pct` | `mi_pct` | 34, blank → 0 |
 | `high_balance` | `high_balance` | 1 if field 87 = `Y` |
 
@@ -96,6 +95,13 @@ Race, ethnicity, sex and age, and area-level proxies for them (HMDA minority sha
 ### 4.6 Not used now: economic features (stretch goal)
 
 Estimated current LTV and change in local unemployment failed their decision rule at origination (notebook 05). They are retested only as a stretch goal, under rule 3 in Section 8.
+
+### 4.7 Not used: kept in gold, left out of the model
+
+These stay in `loan_snapshots` and appear in the API's loan detail, but are not model inputs.
+
+- `num_units` (field 29). About 98% of loans have one unit (2019 Q1 and 2020 Q1 samples). In the origination-only model (train 2019 Q1, test 2020 Q1), its mean absolute SHAP value was the lowest of any input that carried signal: 0.011 log-odds, 0.4% of the total. Its sign also flipped between the conditional and unconditional labels.
+- `amortization_type` (35) and `prepayment_penalty` (36). Constant in the sample (every loan fixed-rate with no prepayment penalty), so they carry no information.
 
 ## 5. Snapshot table
 
