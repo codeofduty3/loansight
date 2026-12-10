@@ -171,7 +171,9 @@ paths:
       summary: The hidden-risk loans waiting for review this release (50 by default)
       description: |
         The queue is the `review_queue_size` (50) highest-ranked loans that are new to the hidden-risk
-        list this release and have no review yet. It is computed on each request from the
+        list this release and have no review yet. New to the hidden-risk list means `change_since_previous`
+        is `new` (on neither list at the previous release) or `switched_list` (on the payment-trouble list
+        at the previous release). It is computed on each request from the
         release's `watchlist` and the reviews in SQLite. A loan leaves the queue when it is confirmed
         or dismissed, and the next-highest unreviewed new loan takes its place, so the queue stays full
         until the release's new loans run out. Reviewed loans are listed by `GET /reviews`.
@@ -680,7 +682,7 @@ components:
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
         size: {type: integer, description: '`review_queue_size` (50); fewer items only when the new loans run out'}
-        new_loans: {type: integer, description: Loans new to the hidden-risk list this release}
+        new_loans: {type: integer, description: 'Loans new to the hidden-risk list this release (`change_since_previous` is `new` or `switched_list`)'}
         reviewed: {type: integer, description: New loans reviewed for this release so far}
         confirmed: {type: integer}
         dismissed: {type: integer}

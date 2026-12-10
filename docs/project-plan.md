@@ -414,7 +414,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.7: fairness check](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 
 **Checklist**
-- [ ] `build_watchlist`: both lists, the top 0.5%, with `rank` and `change_since_previous` as before, but without `in_review_queue` or `queue_rank`. The API builds the 50-loan review queue on each request from the hidden-list loans marked `new`, in `rank` order, leaving out reviewed loans and backfilling (P2)
+- [ ] `build_watchlist`: both lists, the top 0.5%, with `rank` and `change_since_previous` as before, but without `in_review_queue` or `queue_rank`. The API builds the 50-loan review queue on each request from the hidden-list loans marked `new` or `switched_list`, in `rank` order, leaving out reviewed loans and backfilling (P2)
 - [ ] `list_movement` (from and to status)
 - [ ] `fairness_report`: flag rate, precision and recall for both lists, by state and by HMDA metro band (`minority_band` and `age62_band`, thirds of metros, from D6), saying that metro-level data can't show how any individual was treated
 - [ ] Docs: the fairness section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
