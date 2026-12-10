@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from loansight_common.labels import FORBEARANCE_CODE, months_between
+from loansight_common.schemas import GOLD_TABLES
 
 LOOKBACK_MONTHS = 36  # behavior windows cover t-35 .. t; "since" counts cap here
 LATE_DELINQUENCY = 1  # field 40 >= 1: 30 or more days late
@@ -114,58 +115,8 @@ def snapshot_origination(orig: dict) -> dict:
     }
 
 
-# The full loan_snapshots column order (proposal 5.4 gold table design, plus
-# docs/model.md 4.7). Moves to schemas.py when issue S2 lands.
-SNAPSHOT_COLUMNS = (
-    "loan_id",
-    "release_month",
-    "acquisition_quarter",
-    "property_state",
-    "msa",
-    "credit_score",
-    "has_co_borrower",
-    "num_borrowers",
-    "orig_ltv",
-    "orig_cltv",
-    "dti",
-    "orig_interest_rate",
-    "orig_upb",
-    "orig_loan_term",
-    "loan_purpose",
-    "occupancy_status",
-    "property_type",
-    "num_units",
-    "first_time_homebuyer",
-    "channel",
-    "special_eligibility",
-    "mi_pct",
-    "high_balance",
-    "amortization_type",
-    "prepayment_penalty",
-    "months_delinquent_now",
-    "late_months_6m",
-    "late_months_12m",
-    "ever_late_3y",
-    "months_since_last_late",
-    "in_forbearance_now",
-    "forbearance_6m",
-    "ever_forbearance_3y",
-    "months_since_forbearance",
-    "modified",
-    "loan_age",
-    "current_interest_rate",
-    "rate_change",
-    "current_upb",
-)
+# The gold column order, from the table definitions in schemas.py (S2). The pipeline selects
+# these, so the gold tables and the contract can't drift apart.
+SNAPSHOT_COLUMNS = tuple(GOLD_TABLES["loan_snapshots"].names)
 
-OUTCOME_COLUMNS = (
-    "loan_id",
-    "release_month",
-    "default_next_12m",
-    "default_month",
-    "outcome",
-    "outcome_month",
-    "months_observed",
-    "outcome_status",
-    "updated_release",
-)
+OUTCOME_COLUMNS = tuple(GOLD_TABLES["loan_outcomes"].names)

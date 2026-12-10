@@ -27,14 +27,13 @@ def test_no_env_files_committed():
 
 def test_no_data_files_committed():
     data = [f for ext in ("*.parquet", "*.duckdb", "*.zip", "*.tfstate", "*.sqlite") for f in tracked(ext)]
-    data = [f for f in data if not f.startswith("tests/fixtures/")]
-    assert not data, f"data and state files belong in S3, not Git (fixtures go in tests/fixtures/): {data}"
+    assert not data, f"data and state files belong in S3 or the DVC remote, not Git: {data}"
 
 
 def test_fixtures_stay_small():
-    fixtures = ROOT / "tests" / "fixtures"
-    total = sum(p.stat().st_size for p in fixtures.rglob("*") if p.is_file())
-    assert total < 5_000_000, f"tests/fixtures/ is {total / 1e6:.1f} MB; keep it under 5 MB"
+    # Files in Git only; the DVC-tracked serving fixture has its own 4 MB cap in build_fixture.py.
+    total = sum((ROOT / f).stat().st_size for f in tracked("tests/fixtures/") if (ROOT / f).is_file())
+    assert total < 5_000_000, f"tests/fixtures/ is {total / 1e6:.1f} MB in Git; keep it under 5 MB"
 
 
 def test_every_component_has_a_readme():

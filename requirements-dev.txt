@@ -1,4 +1,5 @@
-# Repo-level tools: lint, repo tests, pre-commit. Components have their own dependencies.
+# Repo-level tools: lint, repo tests, pre-commit, DVC (the serving fixture). Components have their own dependencies.
+dvc[s3]==3.67.1
 pre-commit==4.7.0
 pytest==9.2.0
 pyyaml==6.0.4
