@@ -168,12 +168,15 @@ paths:
     get:
       tags: [Reviews]
       operationId: getReviewQueue
-      summary: The hidden-risk loans to review this release (50 by default)
+      summary: The hidden-risk loans waiting for review this release (50 by default)
+      description: |
+        The queue is the `review_queue_size` (50) highest-ranked loans that are new to the hidden-risk
+        list this release and have no review yet. It is computed on each request from the
+        release's `watchlist` and the reviews in SQLite. A loan leaves the queue when it is confirmed
+        or dismissed, and the next-highest unreviewed new loan takes its place, so the queue stays full
+        until the release's new loans run out. Reviewed loans are listed by `GET /reviews`.
       parameters:
         - $ref: '#/components/parameters/Release'
-        - name: status
-          in: query
-          schema: {type: string, enum: [not_reviewed, confirmed, dismissed, all], default: all}
       responses:
         '200':
           description: The queue, in `queue_rank` order
@@ -189,8 +192,10 @@ paths:
       operationId: reviewLoan
       summary: Confirm or dismiss the flag on a loan in the review queue
       description: |
-        Only loans in that release's review queue can be reviewed. A review records the analyst's
-        judgment of the flag; it does not change the loan, its score or the list.
+        A loan can be reviewed while it is in that release's review queue, and changed afterwards
+        (from the confirmed-loans page or loan detail) once it has a review for that release.
+        A review records the analyst's judgment of the flag; it does not change the loan, its score
+        or the list. Reviewing a loan removes it from the queue; the next unreviewed new loan replaces it.
         `confirm`: the drivers make sense and the loan is worth watching.
         `dismiss`: the drivers look wrong or misleading; a reason is required. Reasons are read when the model is retrained.
         A new decision on the same loan and release replaces the previous one, and both are kept in the history.
@@ -220,7 +225,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '409':
-          description: The loan is not in that release's review queue
+          description: The loan is not in that release's review queue and has no review for that release
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -229,6 +234,45 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+
+  /reviews:
+    get:
+      tags: [Reviews]
+      operationId: listReviews
+      summary: Reviewed loans, confirmed by default (the confirmed-loans page)
+      description: |
+        Every loan with a review, one row per loan and review release, newest decision first.
+        Each row shows the loan as it was when reviewed and what has happened to it since: its list and
+        probability at the live release (from the serving file) and its outcome so far (from `loan_index`),
+        so analysts can see whether confirmed loans went on to default.
+      parameters:
+        - name: decision
+          in: query
+          schema: {type: string, enum: [confirm, dismiss, all], default: confirm}
+        - name: reviewed_release
+          in: query
+          description: Only reviews made for this release, `YYYY-MM`. Defaults to every release.
+          schema: {$ref: '#/components/schemas/ReleaseMonth'}
+        - name: reviewer
+          in: query
+          schema: {type: string, format: email}
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: format
+          in: query
+          description: '`csv` returns every matching row, not just one page'
+          schema: {type: string, enum: [json, csv], default: json}
+      responses:
+        '200':
+          description: One page of reviewed loans, or every matching row as CSV
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewedLoansPage'}
+            text/csv:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/Invalid'}
 
   /explain:
     post:
@@ -534,7 +578,7 @@ components:
           $ref: '#/components/schemas/ReleaseMonth'
           description: Release the data below describes (the last active one when `status` is not `active`)
         list: {type: string, enum: [trouble, hidden, none]}
-        in_review_queue: {type: boolean}
+        in_review_queue: {type: boolean, description: In the review queue right now (computed per request; false once reviewed)}
         acquisition_quarter: {type: string, examples: [2019Q1]}
         snapshot:
           type: object
@@ -572,7 +616,7 @@ components:
         state: {type: string}
         loan_age: {type: integer}
         change_since_previous: {$ref: '#/components/schemas/Change'}
-        in_review_queue: {type: boolean}
+        in_review_queue: {type: boolean, description: In the review queue right now (computed per request; false once reviewed)}
         outcome: {$ref: '#/components/schemas/Outcome'}
 
     WatchlistPage:
@@ -635,17 +679,20 @@ components:
       type: object
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        size: {type: integer, description: '`review_queue_size` (50)'}
-        reviewed: {type: integer}
+        size: {type: integer, description: '`review_queue_size` (50); fewer items only when the new loans run out'}
+        new_loans: {type: integer, description: Loans new to the hidden-risk list this release}
+        reviewed: {type: integer, description: New loans reviewed for this release so far}
+        confirmed: {type: integer}
+        dismissed: {type: integer}
         items:
           type: array
+          description: Unreviewed loans only
           items:
             allOf:
               - $ref: '#/components/schemas/WatchlistRow'
               - type: object
                 properties:
-                  queue_rank: {type: integer, minimum: 1}
-                  latest_review: {oneOf: [{$ref: '#/components/schemas/Review'}, {type: 'null'}]}
+                  queue_rank: {type: integer, minimum: 1, description: Position in the queue now (1 = highest-ranked unreviewed new loan)}
 
     ReviewRequest:
       type: object
@@ -673,6 +720,48 @@ components:
         reason: {type: [string, 'null']}
         reviewer: {type: string, format: email}
         decided_at: {type: string, format: date-time}
+
+    ReviewedLoan:
+      type: object
+      required: [loan_id, review, at_review]
+      properties:
+        loan_id: {type: string}
+        review: {$ref: '#/components/schemas/Review'}
+        at_review:
+          type: object
+          description: The loan at the release it was reviewed for
+          properties:
+            rank: {type: integer}
+            pd_calibrated: {type: [number, 'null']}
+            top_drivers:
+              type: array
+              items: {$ref: '#/components/schemas/Driver'}
+        live:
+          type: object
+          description: The loan at the live release
+          properties:
+            release: {$ref: '#/components/schemas/ReleaseMonth'}
+            list: {type: string, enum: [trouble, hidden, none]}
+            tier: {type: [integer, 'null']}
+            pd_calibrated: {type: [number, 'null']}
+        outcome_so_far:
+          type: object
+          description: From `loan_index`
+          properties:
+            final_outcome: {type: string, enum: [active, defaulted, prepaid, other_exit]}
+            outcome_month: {type: [string, 'null'], format: date}
+
+    ReviewedLoansPage:
+      type: object
+      required: [total, page, page_size, items]
+      properties:
+        total: {type: integer, description: Rows matching the filters}
+        defaulted: {type: integer, description: Matching loans whose `final_outcome` is `defaulted`}
+        page: {type: integer}
+        page_size: {type: integer, const: 100}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ReviewedLoan'}
 
     AgentStatus:
       type: string

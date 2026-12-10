@@ -6,7 +6,7 @@ The app reads data only through the API (`loansight_app/api_client.py`), never f
 
 | Issue | Pages |
 |---|---|
-| U1 | Find a loan and release selector on every page, payment-trouble list, hidden-risk list with the review queue, loan detail |
+| U1 | Find a loan and release selector on every page, payment-trouble list, hidden-risk list with the review queue, confirmed loans, loan detail |
 | U2 | Portfolio dashboard, fairness view, Ask LoanSight, releases and model |
 
 ```bash

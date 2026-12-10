@@ -414,7 +414,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.7: fairness check](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 
 **Checklist**
-- [ ] `build_watchlist`: both lists, the top 0.5%, and the 50-loan review queue of new loans
+- [ ] `build_watchlist`: both lists, the top 0.5%, and which hidden-list loans are new this release, in rank order. The API builds the 50-loan review queue from these on each request, leaving out reviewed loans and backfilling (P2), so `in_review_queue` and `queue_rank` are not stored in `watchlist`
 - [ ] `list_movement` (from and to status)
 - [ ] `fairness_report`: flag rate, precision and recall for both lists, by state and by HMDA metro band (`minority_band` and `age62_band`, thirds of metros, from D6), saying that metro-level data can't show how any individual was treated
 - [ ] Docs: the fairness section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
@@ -580,7 +580,9 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 9.1 KPIs](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/09-outcomes-and-metrics.md#91-kpis): p95 under 1 second
 
 **Checklist**
-- [ ] `/loans/{loan_id}`, `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/review-queue`, `/watchlist/{loan_id}/review`, `/portfolio/summary`, `/fairness`
+- [ ] `/loans/{loan_id}`, `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/review-queue`, `/watchlist/{loan_id}/review`, `/reviews`, `/portfolio/summary`, `/fairness`
+- [ ] Review queue: the 50 highest-ranked new hidden-list loans with no review, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
+- [ ] `/reviews` for the confirmed-loans page: each reviewed loan at review time, at the live release, and its outcome so far from `loan_index`
 - [ ] Reviews in SQLite; back up to S3 after each review and nightly; restore on startup
 - [ ] An API test for every endpoint; remove the `xfail` from `test_every_spec_operation_is_implemented` once P3 lands
 - [ ] Docs: keep `docs/api/openapi.yaml` the contract; any change goes in the same PR
@@ -617,10 +619,11 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] Find a loan and the release selector on every page
-- [ ] Payment-trouble list; hidden-risk list with the review queue (confirm or dismiss each flag; a reason is required to dismiss); loan detail
+- [ ] Payment-trouble list; hidden-risk list with the review queue (confirm or dismiss each flag; a reason is required to dismiss; a reviewed loan leaves the queue and the next one appears); loan detail
+- [ ] Confirmed-loans page (`GET /reviews`): every confirmed loan with when and by whom, its probability then, where it is at the live release, and whether it has defaulted since; filters for decision, release and reviewer; CSV download
 - [ ] Talks only to the API
 
-**Done when:** all three pages work against the API on the fixture, with an AppTest for each.
+**Done when:** all four pages (the three above plus confirmed loans) work against the API on the fixture, with an AppTest for each.
 
 ### U2 App pages 4–7: portfolio, fairness, Ask, releases ([#37](https://github.com/codeofduty3/loansight/issues/37))
 **Owner:** Dany · **Due:** Dec 11 (morning) · **Milestone:** M6 App · **Labels:** P1, area:app · **Depends on:** U1, P3, R4

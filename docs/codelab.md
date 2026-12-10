@@ -235,7 +235,7 @@ Duration: 2:00
 | No credit-decision language | A check rejects wording such as "approve the loan" or "not creditworthy"; the text is rewritten once, then falls back. Flags and scores are described as signals for review |
 | Fallbacks | Retry with backoff, then the same model on OpenRouter, then a template explanation from the loan's facts (for chat, the query results without a narrative); a failed retrain keeps the previous model |
 
-**Human review.** Each release, analysts approve or reject a queue of the 50 highest-ranked hidden-risk loans new to the list, with a reason required to reject. A review records the analyst's judgment; it does not change the loan, its score or the list. The payment-trouble list needs no approval: the rule decides membership. Queries above a cost threshold need confirmation, and low-confidence answers are labeled.
+**Human review.** Each release, analysts confirm or dismiss the flags in a queue of the 50 highest-ranked hidden-risk loans new to the list, with a reason required to dismiss. A reviewed loan leaves the queue and the next new loan takes its place; confirmed loans are tracked on their own page with what happened to them since. A review records the analyst's judgment; it does not change the loan, its score or the list. The payment-trouble list needs no review: the rule decides membership. Queries above a cost threshold need confirmation, and low-confidence answers are labeled.
 
 ## API and application
 Duration: 3:00
