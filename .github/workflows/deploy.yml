@@ -1,9 +1,11 @@
 name: Deploy
 
 # Merging to staging or main deploys that environment (issue I3, #40).
-# So far: the API spec site. The API and Streamlit app jobs are added by I3.
-#   main    -> loansight-api-docs.vercel.app (production)
-#   staging -> loansight-api-docs-staging.vercel.app (a preview deploy, aliased to that fixed name)
+# So far: the API spec site and the Codelab. The API and Streamlit app jobs are added by I3.
+#   API spec site:  main    -> loansight-api-docs.vercel.app (production)
+#                   staging -> loansight-api-docs-staging.vercel.app (a preview deploy, aliased to that fixed name)
+#   Codelab:        main    -> loansight-codelab.vercel.app (production)
+#                   staging -> loansight-codelab-staging.vercel.app (a preview deploy, aliased to that fixed name)
 
 on:
   push:
@@ -23,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       api_docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.api_docs }}
+      codelab: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.codelab }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -31,6 +34,11 @@ jobs:
           filters: |
             api_docs:
               - docs/api/**
+              - .github/workflows/deploy.yml
+            codelab:
+              - docs/codelab.md
+              - docs/codelab/**
+              - docs/images/**
               - .github/workflows/deploy.yml
 
   api-docs:
@@ -72,6 +80,68 @@ jobs:
             url=$(vercel deploy --prod --yes | deploy_url)
             [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
             echo "Production: https://loansight-api-docs.vercel.app ($url)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            url=$(vercel deploy --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            id=$(api "https://api.vercel.com/v13/deployments/${url#https://}?teamId=$VERCEL_ORG_ID" | jq -r .id)
+            api -X POST "https://api.vercel.com/v2/deployments/$id/aliases?teamId=$VERCEL_ORG_ID" \
+              -d "{\"alias\": \"$STAGING_DOMAIN\"}" > /dev/null
+            echo "Staging: https://$STAGING_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "$url"
+
+  codelab:
+    name: Codelab (claat, Vercel)
+    needs: changes
+    if: needs.changes.outputs.codelab == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_CODELAB_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+      PROD_DOMAIN: loansight-codelab.vercel.app
+      STAGING_DOMAIN: loansight-codelab-staging.vercel.app
+      # Same claat build as the committed export (9a8beae); bump both together.
+      CLAAT_VERSION: v0.0.0-20240220115335-873fe39d02dc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        run: |
+          for s in VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TOKEN; do
+            if [ -z "${!s}" ]; then echo "::error::Missing repository secret $s (VERCEL_PROJECT_ID comes from VERCEL_CODELAB_PROJECT_ID)"; exit 1; fi
+          done
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Build with claat
+        # Builds from docs/codelab.md, so the site never lags the source even if the committed
+        # export was not rebuilt. A stale committed export only gets a warning.
+        run: |
+          go install "github.com/googlecodelabs/tools/claat@$CLAAT_VERSION"
+          mkdir -p "$RUNNER_TEMP/site"
+          cp -R docs/codelab/. "$RUNNER_TEMP/site/"
+          rm -rf "$RUNNER_TEMP/site/loansight-proposal"
+          "$(go env GOPATH)/bin/claat" export -o "$RUNNER_TEMP/site" docs/codelab.md
+          if ! diff -rq -x codelab.json "$RUNNER_TEMP/site/loansight-proposal" docs/codelab/loansight-proposal > /dev/null; then
+            echo "::warning::docs/codelab/loansight-proposal is out of date; run: claat export -o docs/codelab docs/codelab.md"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy
+        working-directory: ${{ runner.temp }}/site
+        run: |
+          # Same steps as the API spec site job: take only the deployment URL from the CLI output,
+          # and set the staging alias through the Vercel API (the token can't load the user).
+          vercel() { npx --yes vercel@65 "$@" --token "$VERCEL_TOKEN"; }
+          deploy_url() { grep -Eo 'https://[a-z0-9-]+\.vercel\.app' | head -1; }
+          api() { curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" -H "Content-Type: application/json" "$@"; }
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            url=$(vercel deploy --prod --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            echo "Production: https://$PROD_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
           else
             url=$(vercel deploy --yes | deploy_url)
             [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
