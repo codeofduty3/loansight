@@ -29,13 +29,25 @@ a query on that table.
 
 ## Cost per request type
 
-_TODO_
+_TODO (Z1, #43): LLM cost per kind of request, measured from `llm_calls`. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Request type | LLM calls per request | Input tokens | Output tokens | Cost per request ($) | Measured on |
+|---|---|---|---|---|---|
+| _[`/explain`]_ | _[2]_ | _[3,100]_ | _[450]_ | _[0.0004]_ | _[Staging, 2026-12-11, 50 requests]_ |
 
 ## Caching and batching
 
-_TODO_
+_TODO (Z1, #43): Each way we cut cost, and what it saved. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Technique | Where | Hit rate or saving | Measured on |
+|---|---|---|---|
+| _[Response cache]_ | _[`/explain` by loan and release]_ | _[38% hit rate]_ | _[Staging, 2026-12-11]_ |
 
 ## AWS costs
 
-_TODO_
+_TODO (Z1, #43): AWS spend by service, from Cost Explorer. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Service | Cost ($) | Period | Notes |
+|---|---|---|---|
+| _[EC2]_ | _[42.10]_ | _[2026-12-01 to 2026-12-14]_ | _[Processing instance stopped between runs]_ |
 

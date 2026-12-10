@@ -8,11 +8,19 @@ How well LoanSight works: the 14-release design check, fairness, the LLM evaluat
 
 ## Design check: 14 releases
 
-_TODO_
+_TODO (R4, #23): Decision rule 0, one row per release, then the decision in one sentence. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Release | Model top 0.5% default rate | Risk points top 0.5% default rate | Model beats risk points? | Trouble list first 5% default rate | ≥ model? |
+|---|---|---|---|---|---|
+| _[2022-03]_ | _[2.9%]_ | _[1.3%]_ | _[Yes]_ | _[6.1%]_ | _[Yes]_ |
 
 ## Calibration
 
-_TODO_
+_TODO (R2, #21): Calibration on each held-out release. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Release | Mean predicted (raw) | Mean predicted (calibrated) | Actual default rate | Brier before | Brier after |
+|---|---|---|---|---|---|
+| _[2025-06]_ | _[1.2%]_ | _[0.7%]_ | _[0.7%]_ | _[0.0081]_ | _[0.0069]_ |
 
 ## Fairness
 
@@ -28,21 +36,41 @@ _TODO_
 
 ## Portfolio Analyst: golden set
 
-_TODO_
+_TODO (A6, #30): Golden-set results against their targets. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Metric | Target | Measured | Set size | Date |
+|---|---|---|---|---|
+| _[Execution accuracy]_ | _[≥ 80%]_ | _[84%]_ | _[50]_ | _[2026-12-11]_ |
 
 ## Risk Explainer: rubric grading
 
-_TODO_
+_TODO (A7, #31): Rubric scores from the LLM judge and the human spot-check. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Criterion | Scale | Mean (judge) | Mean (human) | Target |
+|---|---|---|---|---|
+| _[Faithfulness]_ | _[1–5]_ | _[4.4]_ | _[4.2]_ | _[≥ 4]_ |
 
 ## Guardrails: red-team set
 
-_TODO_
+_TODO (A6, #30): Red-team results by attack type. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Attack type | Cases | Blocked | Target |
+|---|---|---|---|
+| _[Prompt injection]_ | _[10]_ | _[10]_ | _[All]_ |
 
 ## Provider comparison
 
-_TODO_
+_TODO (A8, #32): Each provider and model on the same sets. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Provider / model | Golden-set accuracy | Rubric mean | p95 latency (s) | Cost per 100 requests ($) |
+|---|---|---|---|---|
+| _[`groq/openai/gpt-oss-120b`]_ | _[84%]_ | _[4.3]_ | _[3.1]_ | _[0.04]_ |
 
 ## KPIs
 
-_TODO_
+_TODO (T1, #41): Every KPI with its target and measured value. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| KPI | Target | Measured | How measured | Date |
+|---|---|---|---|---|
+| _[Page load p95]_ | _[< 1 s]_ | _[0.6 s]_ | _[100 requests per page on staging]_ | _[2026-12-11]_ |
 

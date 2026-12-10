@@ -8,15 +8,27 @@ The LLM layer: routing, the two agents, the MCP tools they use, and the guardrai
 
 ## Router
 
-_TODO_
+_TODO (A5, #29): How a question is routed. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Route | When | Goes to | Model alias |
+|---|---|---|---|
+| _[`portfolio`]_ | _[A question about the whole book or a group of loans]_ | _[Portfolio Analyst]_ | _[`llm-small`]_ |
 
 ## Risk Explainer
 
-_TODO_
+_TODO (A5, #29): What the Risk Explainer reads and writes, then its settings. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Setting | Value | Why |
+|---|---|---|
+| _[Model alias]_ | _[`llm-large`]_ | _[Needs to cite guidance passages accurately]_ |
 
 ## Portfolio Analyst
 
-_TODO_
+_TODO (A5, #29): How a question becomes SQL and an answer, then its settings. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Setting | Value | Why |
+|---|---|---|
+| _[SQL retries]_ | _[2]_ | _[Fixes most validator rejections without looping]_ |
 
 ## MCP tools
 
@@ -26,17 +38,35 @@ returns the loan's stored score and its top 3 stored drivers (`driver_{1,2,3}_fe
 `loan_scores`) and recomputes nothing. With it went the `/score` endpoint, `ai/loansight_ai/models/`, and the
 router path that read a hypothetical loan from free text: the Risk Explainer now works on a loan ID only.
 
+_TODO (A2, #26), the table: Every MCP tool the agents can call. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Tool | Inputs | Returns | Reads |
+|---|---|---|---|
+| _[`get_loan`]_ | _[`loan_id`, `release`]_ | _[Stored score, top 3 drivers, flags]_ | _[`listed_loans`, or gold in S3]_ |
+
 ## Guidance index (RAG)
 
-_TODO_
+_TODO (A4, #28): The guidance corpus and how it's indexed and searched. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Setting | Value | Why |
+|---|---|---|
+| _[Chunk size]_ | _[About 220 words, 40 words overlap]_ | _[Keeps one guide section per chunk]_ |
 
 ## Guardrails
 
-_TODO_
+_TODO (A5, #29): Every guardrail, what it checks and what happens when it trips. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Guardrail | Checks | On failure | Test |
+|---|---|---|---|
+| _[SQL validator]_ | _[SELECT only, allowed tables, mandatory LIMIT]_ | _[Query rejected and retried]_ | _[`ai/tests/test_sql_validator.py`]_ |
 
 ## Fallbacks
 
-_TODO_
+_TODO (A5, #29): What the user sees when something fails. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Failure | What the user sees | Where it's handled |
+|---|---|---|
+| _[Every LLM provider down]_ | _[The flag and reasons, without a narrative]_ | _[`ai/loansight_ai/agents/graph.py`]_ |
 
 ## Model configuration (LiteLLM)
 

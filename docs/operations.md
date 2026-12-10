@@ -8,31 +8,59 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 
 ## Environments
 
-_TODO_
+_TODO (I3, #40): Where each environment runs and what deploys it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Environment | URLs | Deploys from | Runs on |
+|---|---|---|---|
+| _[Staging]_ | _[the `loansight-staging` app, the staging API]_ | _[Merge to `staging`]_ | _[Staging API instance]_ |
 
 ## Deploy
 
-_TODO_
+_TODO (I3, #40): How a change reaches each environment. Put each command in its own `bash` block below the table. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Step | What to do | Check |
+|---|---|---|
+| _[1]_ | _[Merge the PR into `staging`]_ | _[The `Deploy` workflow run is green]_ |
 
 ## Rollback
 
-_TODO_
+_TODO (I3, #40): How to go back to the previous version. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Step | What to do | Check |
+|---|---|---|
+| _[1]_ | _[Redeploy the previous image SHA]_ | _[`/health` reports the old SHA]_ |
 
 ## Secrets
 
-_TODO_
+_TODO (I3, #40): Every secret, who uses it and where it's set. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Secret | Used by | Where it's set | How to rotate |
+|---|---|---|---|
+| _[`VERCEL_API_DOCS_TOKEN`]_ | _[`deploy.yml`, API spec job]_ | _[GitHub repository secret]_ | _[New Vercel token, then `gh secret set`]_ |
 
 ## A new Fannie Mae release
 
-_TODO_
+_TODO (D7, #19): What happens when a new release is published, and how to check it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Step | What happens | Trigger or command | Check |
+|---|---|---|---|
+| _[1]_ | _[Ingestion downloads the new quarter]_ | _[`fannie_release` (polls for new releases)]_ | _[Manifest written for the release]_ |
 
 ## Backfill
 
-_TODO_
+_TODO (D5, #17): How to run the backfill, how long it took and what it cost. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Step | Command | Duration | Check |
+|---|---|---|---|
+| _[1]_ | _[Trigger `fannie_release` with `release=2019-03`]_ | _[40 min]_ | _[`gold/loan_snapshots/release=2019-03/` exists]_ |
 
 ## Rerunning a failed task
 
-_TODO_
+_TODO (D7, #19): Which tasks are safe to rerun, and how. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Task | Safe to rerun? | How | Check |
+|---|---|---|---|
+| _[`export_serving`]_ | _[Yes, it rewrites the file]_ | _[Clear the task in Airflow]_ | _[New `serving/current.json`]_ |
 
 ## Processing instance
 
@@ -56,9 +84,17 @@ the live API, MinIO standing in for S3 on a local machine):**
 
 ## Backups and restore
 
-_TODO_
+_TODO (P2, #34): What is backed up, when, and how to restore it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| What | When copied | Where | How to restore |
+|---|---|---|---|
+| _[Reviews SQLite file]_ | _[After each review and nightly]_ | _[`s3://…/backups/reviews/`]_ | _[Restored on API startup]_ |
 
 ## Costs
 
-_TODO_
+_TODO (Z1, #43): A short summary of what LoanSight costs to run; details in [cost-report.md](cost-report.md). Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+
+| Item | Cost ($) | Period | Source |
+|---|---|---|---|
+| _[AWS total]_ | _[58.40]_ | _[2026-12-01 to 2026-12-14]_ | _[Cost Explorer]_ |
 
