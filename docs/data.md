@@ -207,13 +207,23 @@ Types, and the DuckDB type each is stored as: `string` (`VARCHAR`), `code` (a Fa
 
 ### Tables copied from gold
 
-Their columns are defined in `schemas.py` (`GOLD_TABLES`), from [proposal 5.4, "Gold table design"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design); the Gold tables section above will list them. Changes since the proposal:
+Their columns are defined in `schemas.py` (`GOLD_TABLES`), from [proposal 5.4, "Gold table design"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design); the [Gold tables](#gold-tables) section describes the ones the pipeline writes so far.
 
-- **`watchlist`:** no `in_review_queue` or `queue_rank` columns ([#67](https://github.com/codeofduty3/loansight/pull/67)). The API builds the 50-loan review queue on each request from the hidden-list loans whose `change_since_previous` is `new` or `switched_list`, in `rank` order, minus loans already reviewed in SQLite. `previous_list` and `previous_rank` are two columns.
-- **`model_registry`:** adds `calib_mean_pred_raw`, the mean predicted probability on the held-out release before calibration ([#69](https://github.com/codeofduty3/loansight/pull/69)). Paired columns in the proposal (`train_rows` and `train_loans`, `calib_a` and `calib_b`, `calib_mean_pred` and `calib_actual`) are separate columns. The proposal's `decision` ("with the reason") is two columns, `decision` (`promoted`, `kept_current` or `fallback_risk_points`) and `decision_reason`, as in `ModelVersion` in [`openapi.yaml`](api/openapi.yaml). `holdout_top_rate_current` is null when no model is in use yet.
-- **`fairness_report`:** `group_type` is `state`, `hmda_minority` or `hmda_age62`, with recall reported alongside precision (S2, R5). `release_month` and `list`, `active_loans` and `flagged_loans`, and `mean_pd` and `actual_rate` are separate columns.
+### Where it differs from the proposal
 
-- **`loan_snapshots`** (gold only; its columns reach the app through `listed_loans`): adds `amortization_type` and `prepayment_penalty` (codes), which [`docs/model.md` 4.7](model.md#47-not-used-kept-in-gold-left-out-of-the-model) keeps for loan detail. Origination fields Fannie Mae can leave blank (`credit_score`, `num_borrowers`, `orig_ltv`, `orig_cltv`, `dti`, `first_time_homebuyer`, `special_eligibility`) and `current_upb` can be null.
+Changes to the gold tables the serving file copies, and to the tables built for it. Every column name and type is in `schemas.py`.
+
+| Proposal | As built | Why |
+|---|---|---|
+| `watchlist` has `in_review_queue` and `queue_rank` | Neither column ([#67](https://github.com/codeofduty3/loansight/pull/67)). The API builds the 50-loan review queue on each request from the hidden-list loans whose `change_since_previous` is `new` or `switched_list`, in `rank` order, minus loans already reviewed in SQLite | The queue refills as analysts review loans, and the reviews live in SQLite, not in the serving file |
+| Paired columns on one row: `watchlist` `previous_list`, `previous_rank`; `model_registry` `train_rows`, `train_loans`, `calib_a`, `calib_b`, `calib_mean_pred`, `calib_actual`; `fairness_report` `release_month`, `list`, `active_loans`, `flagged_loans`, `mean_pd`, `actual_rate`; every table's `loan_id`, `release_month` | One column each, with its own type and meaning | A row holding two names read like one column with two values |
+| `model_registry` has no uncalibrated mean | Adds `calib_mean_pred_raw`, the mean predicted probability on the held-out release before calibration ([#69](https://github.com/codeofduty3/loansight/pull/69)) | Shows how much calibration moved the predictions |
+| `model_registry.decision`: `promoted`, `kept_current` or `fallback_risk_points`, "with the reason" | Two columns: `decision` (one of the three) and `decision_reason` | One value per column, as in `ModelVersion` in [`openapi.yaml`](api/openapi.yaml) |
+| `model_registry.holdout_top_rate_current` always set | Null when no model is in use yet | The first retrain has no current model to compare with |
+| `fairness_report.group_type` is `state` or `hmda_band`; no recall | `group_type` is `state`, `hmda_minority` or `hmda_age62`; adds `recall`, null until outcomes are complete | Two HMDA bands (minority share and share 62 or older, from D6), and recall shows misses as well as false alarms ([`evaluation.md`](evaluation.md)) |
+| `loan_snapshots` columns as listed | Adds `amortization_type` and `prepayment_penalty` (codes); origination fields Fannie Mae can leave blank (`credit_score`, `num_borrowers`, `orig_ltv`, `orig_cltv`, `dti`, `first_time_homebuyer`, `special_eligibility`) and `current_upb` can be null | [`docs/model.md` 4.7](model.md#47-not-used-kept-in-gold-left-out-of-the-model) keeps the two codes for loan detail; blanks in the source stay null rather than a made-up value. `loan_snapshots` is gold only; its columns reach the app through `listed_loans` |
+| `loan_history` `months_delinquent` and `current_interest_rate` always set | Null in the month the loan leaves the book | Fannie Mae reports no delinquency status (`XX`) or rate in the exit month |
+| `serving/current.json` points at the live serving file and lists the served releases; its fields aren't given | The fields in [`serving/current.json`](#servingcurrentjson) below; `served_releases` may have gaps | The API needs the file's hash and releases before it opens it; gaps let the fixture serve a release with complete outcomes |
 
 ### `listed_loans`
 
