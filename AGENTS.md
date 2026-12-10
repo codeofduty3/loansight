@@ -19,8 +19,6 @@ Every piece of work has a GitHub issue on the [build board](https://github.com/o
 
 When sources disagree, follow this order: the issue, then `docs/` and `docs/api/openapi.yaml` on `staging`, then `common/` schemas, then the AI spec, then the proposal. Say in the PR which one you followed and why.
 
-If the work changes what an issue says (a new column, a different name, a scope cut), update the **issue body** to match. A comment isn't enough, because people read the body. Do the same for any other issue the change affects.
-
 ## 2. Build
 
 - Branch from `staging` as `<name>/<issue>-<slug>`, for example `julio/16-snapshots`. Never push to `staging` or `main`.
@@ -67,5 +65,4 @@ make test-<component>
 - [ ] Every checklist item in the issue is done or explained in the PR
 - [ ] Every `Docs:` section is written, with no `_TODO_` or example row left in it
 - [ ] Contract files, code and docs agree
-- [ ] The issue body matches what was built, and so do any other issues the change affects
 - [ ] `make lint links test-repo` and the component's tests pass
