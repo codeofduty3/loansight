@@ -49,7 +49,7 @@ jobs:
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_API_DOCS_TOKEN }}
       VERCEL_TELEMETRY_DISABLED: "1"
       STAGING_DOMAIN: loansight-api-docs-staging.vercel.app
     steps:
@@ -57,7 +57,7 @@ jobs:
       - name: Check secrets
         run: |
           for s in VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TOKEN; do
-            if [ -z "${!s}" ]; then echo "::error::Missing repository secret $s"; exit 1; fi
+            if [ -z "${!s}" ]; then echo "::error::Missing repository secret $s (VERCEL_TOKEN comes from VERCEL_API_DOCS_TOKEN)"; exit 1; fi
           done
       - name: Check the spec parses
         run: |
@@ -98,7 +98,7 @@ jobs:
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_CODELAB_PROJECT_ID }}
-      # Its own token: each Vercel token here is scoped to one project, and VERCEL_TOKEN only sees loansight-api-docs.
+      # Its own token: each Vercel token is scoped to one project (the API spec site uses VERCEL_API_DOCS_TOKEN).
       VERCEL_TOKEN: ${{ secrets.VERCEL_CODELAB_TOKEN }}
       VERCEL_TELEMETRY_DISABLED: "1"
       PROD_DOMAIN: loansight-codelab.vercel.app
