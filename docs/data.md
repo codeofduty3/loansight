@@ -78,7 +78,7 @@ One row per loan on either list at each served release: everything the loan-deta
 
 ### `loan_history`
 
-The monthly payment record behind the 36-month chart. Each loan-month is stored once, not once per release, so a loan that stays listed for several releases doesn't repeat its history. It covers every loan on either list at any served release, from 36 months before its first listing.
+The monthly payment record behind the loan page's chart, which shows the 36 months before the release being viewed. For every loan on either list at any served release, it holds one row per month, from 36 months before the loan was first listed up to the latest release. A loan listed in several releases keeps one copy of its history, and each release's chart reads its own 36 months from it.
 
 | Column | Type | Meaning |
 |---|---|---|
