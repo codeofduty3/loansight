@@ -50,7 +50,7 @@ make setup
 make test
 ```
 
-Branches, PRs, CI and the repo rules are in [CONTRIBUTING.md](CONTRIBUTING.md). In short: branch from `staging`, open a PR back into `staging`, and merge it yourself once **CI passed** is green (no approval needed). `staging` is promoted to `main` for releases.
+Branches, PRs, CI and the repo rules are in [CONTRIBUTING.md](CONTRIBUTING.md); coding agents also follow [AGENTS.md](AGENTS.md). In short: branch from `staging`, open a PR back into `staging`, and merge it yourself once **CI passed** is green (no approval needed). `staging` is promoted to `main` for releases.
 
 ## Team
 

@@ -56,8 +56,21 @@ On every PR into `staging` or `main`:
 - **Contracts change in one PR.** If you change `docs/api/openapi.yaml`, a schema in `common/`, or the serving file layout, change the code on both sides in the same PR and add the other owners as reviewers.
 - **No secrets, data or binaries in Git.** Use `.env` files (from each `.env.example`), Streamlit secrets, or GitHub environment secrets. Data, models and Terraform state go in S3.
 - **Tests come with the code.** Every component must have tests, and CI fails a component with none. Data code needs edge-case tests (forbearance, prepayment, cured loans, point-in-time).
-- **Docs come with the code.** Each issue names the `docs/*.md` section it fills in; write it in the same PR, following [Writing a docs section](docs/README.md#writing-a-docs-section).
+- **Docs come with the code.** Each issue has a `Docs:` checklist item naming the `docs/*.md` section it fills in. Write that section in the same PR, as described in [Updating the docs](#updating-the-docs).
 - **`research/` is read-only history.** If production code needs something from a notebook, move it into `common/` with tests.
+
+## Updating the docs
+
+Every unwritten section in `docs/` starts with a `_TODO (issue)_` line that names the issue that owns it, followed by a table with the columns we want and one example row in _[italics]_. When you work on an issue:
+
+1. Find the `Docs:` items in the issue's checklist. Each one names a section and links to it.
+2. Write the section as you build. Replace the example row with real rows, one per item, and keep the given columns (you can add more).
+3. Delete the `_TODO_` line once the section is complete.
+4. If a section says **Planned**, change it to as built when the code exists, and record any difference from the plan in its Proposal / As built / Why table.
+5. Give every number its source and date (the run, release or query it came from). Never copy the example row's values.
+6. Tick the `Docs:` item in the PR description.
+
+[Writing a docs section](docs/README.md#writing-a-docs-section) sets out what each kind of section needs and how to check that it's done. A PR that changes code without updating its section isn't finished.
 
 ## Adding a component
 
