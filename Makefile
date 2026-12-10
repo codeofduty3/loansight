@@ -4,7 +4,7 @@ TOOLS := .venv-dev
 COMPONENTS := common risk api app pipeline ai
 PRESENT := $(foreach c,$(COMPONENTS),$(if $(wildcard $(c)/pyproject.toml $(c)/requirements-dev.txt $(c)/requirements.txt),$(c)))
 
-.PHONY: help setup lint format links test test-repo $(addprefix test-,$(COMPONENTS)) api app tf-check clean
+.PHONY: help setup lint format links test test-repo $(addprefix test-,$(COMPONENTS)) fixture-hmda api app tf-check clean
 
 help:  ## List the targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -35,6 +35,13 @@ $(addprefix test-,$(COMPONENTS)): test-%:  ## (test-api, test-risk, ...) Test on
 	PYTHON=$(PY) scripts/ci/test_component.sh $*
 
 test: lint links test-repo $(addprefix test-,$(PRESENT))  ## Everything CI runs, except Docker and Terraform
+
+SAMPLE_DIR ?= $(HOME)/fannie_raw
+
+fixture-hmda:  ## Pull the HMDA metro counts the fixture's fairness bands need into SAMPLE_DIR/hmda_msa (a few GB streamed)
+	@[ -x common/.venv/bin/python ] || $(PY) -m venv common/.venv
+	common/.venv/bin/python -m pip install -q -e './common[dev]'
+	common/.venv/bin/python tests/fixtures/pull_hmda.py 2024 2025 --out "$(SAMPLE_DIR)/hmda_msa"
 
 api:  ## Run the API locally on :8000 (needs api/.env)
 	cd api && .venv/bin/uvicorn loansight_api.main:app --reload --port 8000

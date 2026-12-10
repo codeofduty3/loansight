@@ -365,5 +365,5 @@ Fannie Mae rewrites every quarterly file at each release, so the pipeline re-dow
 | `age62_share` | decimal | Applications with `applicant_age_above_62 = 'Yes'` / `age_known` |
 | `age62_band` | string | `low`, `middle` or `high`: thirds of metros by `age62_share` in that year |
 
-**Differs from proposal 5.4:** the three age columns are new. 62 is the age Regulation B (ECOA) uses for "elderly" applicants, and HMDA records it as its own yes/no field, so `silver/hmda_clean` keeps `applicant_age_above_62`. It comes from the full HMDA application file; the Data Browser aggregations endpoint can't split by age.
+**Differs from proposal 5.4:** the three age columns are new. 62 is the age Regulation B (ECOA) uses for "elderly" applicants, and HMDA records it as its own yes/no field, so `silver/hmda_clean` keeps `applicant_age_above_62`. It comes from the full HMDA application file: the Data Browser aggregations endpoint splits age only into bands (`ageapplicant`: 55–64, 65–74 and so on) that don't break at 62. The CSV endpoint takes at most two filters per request (checked 2026-12-10).
 
