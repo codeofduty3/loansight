@@ -16,6 +16,10 @@ ACCOUNT=910869613869
 BUCKET=damg7245-codeofduty3
 PREFIX=loansight/dvc
 REPO=codeofduty3/loansight
+# The repo uses GitHub's immutable OIDC subject (owner and repo IDs in the sub claim):
+#   gh api repos/codeofduty3/loansight/actions/oidc/customization/sub
+# The plain name form is kept in case that setting is turned off.
+SUB_IMMUTABLE="repo:codeofduty3@333109906/loansight@1483809169"
 USERS=(jashkahan jsepulveda1818)
 GROUP=loansight-dvc-writers
 ROLE=loansight-ci-dvc-read
@@ -39,7 +43,7 @@ trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow",
  "Principal":{"Federated":"arn:aws:iam::'$ACCOUNT':oidc-provider/'$OIDC'"},
  "Action":"sts:AssumeRoleWithWebIdentity",
  "Condition":{"StringEquals":{"'$OIDC':aud":"sts.amazonaws.com"},
-  "StringLike":{"'$OIDC':sub":"repo:'$REPO':*"}}}]}'
+  "StringLike":{"'$OIDC':sub":["'$SUB_IMMUTABLE':*","repo:'$REPO':*"]}}}]}'
 
 policy_arn="arn:aws:iam::$ACCOUNT:policy/LoansightDvcPush"
 if ! aws iam get-policy --policy-arn "$policy_arn" >/dev/null 2>&1; then
@@ -60,6 +64,8 @@ if ! aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
     --description "GitHub Actions in $REPO: read the DVC remote" \
     --assume-role-policy-document "$trust" >/dev/null
 fi
+# Rerunning updates the trust policy of a role that already exists.
+aws iam update-assume-role-policy --role-name "$ROLE" --policy-document "$trust"
 aws iam put-role-policy --role-name "$ROLE" --policy-name LoansightDvcRead --policy-document "$read"
 role_arn=$(aws iam get-role --role-name "$ROLE" --query Role.Arn --output text)
 echo "role: $role_arn"
