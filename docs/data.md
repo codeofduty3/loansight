@@ -1,6 +1,6 @@
 # Data
 
-**Owner:** Julio · **Written in issues:** D1–D6 · **Status:** stub, filled in as the work lands
+**Owner:** Julio · **Written in issues:** D1–D6 · **Status:** sources, bronze, silver and gold written (D4, #16); serving file (S2, D7) and HMDA context (D6) still planned
 
 Where the data comes from, how it moves through bronze, silver and gold, and the checks that stop a bad run.
 
@@ -8,35 +8,179 @@ Where the data comes from, how it moves through bronze, silver and gold, and the
 
 ## Sources
 
-_TODO (D4, #16): Every source the pipeline reads, and how it gets into bronze. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Two sources, each watched by its own Airflow DAG ([`../pipeline/dags/`](../pipeline/dags/)) that compares what the source offers with the manifests in S3 and downloads only what is new. How the watching works is in [pipeline/README.md](../pipeline/README.md#how-as-soon-as-new-data-is-available-works).
 
 | Source | What it is | How we get it | Refresh | Bronze path |
 |---|---|---|---|---|
-| _[Fannie Mae Single-Family Loan Performance]_ | _[Quarterly acquisition and monthly performance files]_ | _[Data Dynamics API, signed link per file]_ | _[Quarterly]_ | _[`bronze/fannie_mae/zip/{release}/`]_ |
+| Fannie Mae Single-Family Loan Performance | One zip per acquisition quarter (2019Q1 → newest): acquisition and monthly performance records, pipe-delimited, no header, 114 fields | `fannie_release` DAG: OAuth client-credentials token, then a fresh signed link per file (links expire in ~1 h); or a drop folder when there are no API credentials | Checked daily; every quarterly file is rewritten at each quarterly release | `bronze/fannie_mae/zip/{release}/{yyyyQq}.zip` |
+| HMDA (CFPB Data Browser) | One loan-application (LAR) CSV per state and year, our loan filters applied | `hmda_bronze` DAG: CSV endpoint per state, 4 downloads at a time | Checked hourly for revised 2019–2021 datasets and newly published years | `bronze/hmda/csv/year={y}/version={v}/state={ST}.csv` |
+
+**Differs from the proposal:**
+
+| Proposal | As built | Why |
+|---|---|---|
+| Releases identified by a version from the source | A release is labeled `r-{yyyyQq}` after the newest quarter the API offers; HMDA years get a fingerprint of the nationwide aggregation counts | The live Fannie Mae quarter endpoints expose no version field, and HMDA has no "last updated" field (measured in D2, Dec 8 2026) |
 
 ## Bronze
 
-_TODO (D4, #16): What bronze holds: raw files as received, before any typing. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Raw files exactly as received, before any typing. A re-released quarter or republished HMDA year lands in a new `{release}` or `version={v}` folder, so every copy ever downloaded stays in S3. A full Fannie Mae release is 30 quarters, 16.7 GB of zips, 752,361,905 rows, downloaded in 11m56s two quarters at a time (D2, Dec 8 2026, release `r-2026Q2`; details in [operations.md](operations.md#processing-instance)).
 
 | Path | Contents | Written by | Format | Checks |
 |---|---|---|---|---|
-| _[`bronze/fannie_mae/zip/{release}/{yyyyQq}.zip`]_ | _[One quarter's raw zip]_ | _[`fannie_release` (download step)]_ | _[zip]_ | _[Size and sha256 in the manifest]_ |
+| `bronze/fannie_mae/zip/{release}/{yyyyQq}.zip` | One quarter's raw zip | `fannie_release` (download step) | zip | Size and SHA-256 recorded in `manifests/{release}.json` |
+| `bronze/hmda/csv/year={y}/version={v}/state={ST}.csv` | One state-year LAR CSV | `hmda_bronze` (download step) | csv | Size and SHA-256 recorded in `bronze/_manifests/hmda/{y}.json` |
+| `bronze/hmda/raw_parquet/year={y}/version={v}/state_code={ST}/` | The same rows as Parquet, with `_source_file`, `_hmda_version`, `_ingested_at` added | [`../pipeline/spark_jobs/bronze_hmda.py`](../pipeline/spark_jobs/bronze_hmda.py) | parquet | Required columns present, rows > 0, every row's `activity_year` matches (see [Data-quality checks](#data-quality-checks)) |
+| `bronze/_manifests/hmda/{y}.json` (+ `history/{y}/{v}.json`) | Per state: size, SHA-256 and row count; the year's version fingerprint | `hmda_bronze` (manifest step) | json | — |
 
 ## Silver
 
-_TODO (D4, #16): Each silver table: typed, cleaned and sorted, still one row per source record. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Typed, checked, still one row per source record. Written by [`../pipeline/spark_jobs/silver_fannie_mae.py`](../pipeline/spark_jobs/silver_fannie_mae.py) (the `spark_to_silver` task of `fannie_release`). Field positions and types come from [`../pipeline/spark_jobs/layouts.yaml`](../pipeline/spark_jobs/layouts.yaml) — no code hard-codes 114 fields. Values that fail their type (for example `XX` in `months_delinquent` in a loan's exit month) become null; category fields keep Fannie Mae's codes, decoded only in the app through `code_labels`. Each quarter is written to a temporary path and swapped in only after every check passes, and on a re-release only the new months are appended (see [Corrections](#corrections-and-layout-changes)).
 
 | Table | One row per | Written by | Partitioned and sorted by | Columns |
 |---|---|---|---|---|
-| _[`silver/fannie_performance`]_ | _[Loan × month]_ | _[`fannie_release` (silver step)]_ | _[`acquisition_quarter`; `loan_id`, month]_ | _[Link to the column table below]_ |
+| `silver/fannie_origination` | Loan (its earliest reporting month's values) | `fannie_release` (silver step) | `acq_quarter`; sorted by `loan_id` | [below](#silverfannie_origination) |
+| `silver/fannie_performance` | Loan × reporting month | `fannie_release` (silver step) | `acq_quarter`; sorted by `loan_id`, `period` | [below](#silverfannie_performance) |
+| `silver/_state/fannie_mae/{yyyyQq}.json` | Quarter (not a table): per-month row counts and fingerprints that `reconcile_months` compares against | `fannie_release` (silver step) | — | — |
+| `silver/hmda_clean` | **Planned (D6, #18, not built yet).** One row per application; keeps `applicant_age_above_62` for [HMDA context](#hmda-context) | `hmda_bronze` (D6) | — | D6 |
+
+Field numbers below are positions in Fannie Mae's November 2026 glossary ([model.md section 4](model.md) maps them in full).
+
+### `silver/fannie_origination`
+
+| Column | Type | Meaning |
+|---|---|---|
+| `loan_id` | string | Fannie Mae loan identifier (field 2) |
+| `channel` | code | How the loan was acquired: Retail, Correspondent, Broker (4) |
+| `orig_interest_rate` | decimal | Interest rate at origination, % (8) |
+| `orig_upb` | decimal | Original unpaid balance, $ (10) |
+| `orig_loan_term` | int | Term in months (13) |
+| `orig_date` | date | Origination month (14) |
+| `first_payment_date` | date | First scheduled payment month (15) |
+| `orig_ltv` | int | Loan-to-value at origination, % (20) |
+| `orig_cltv` | int | Combined loan-to-value, % (21) |
+| `num_borrowers` | int | Number of borrowers (22) |
+| `dti` | int | Debt-to-income, % (23) |
+| `credit_score_borrower` | int | Borrower credit score at origination (24) |
+| `credit_score_coborrower` | int | Co-borrower credit score; null when there is none (25) |
+| `first_time_homebuyer` | code | Y/N (26) |
+| `loan_purpose` | code | Purchase, cash-out or no-cash-out refinance (27) |
+| `property_type` | code | Single-family, condo, … (28) |
+| `num_units` | int | 1–4 units (29) |
+| `occupancy_status` | code | Principal, second home, investor (30) |
+| `property_state` | string | Two-letter state code (31) |
+| `msa` | string | Metro area code, 5 digits; `00000` = non-metro (32) |
+| `mi_pct` | decimal | Mortgage-insurance coverage, %; null = none (34) |
+| `amortization_type` | code | FRM or ARM (35) |
+| `prepayment_penalty` | code | Y/N (36) |
+| `special_eligibility` | code | Program such as HomeReady; null = none (79) |
+| `high_balance` | code | Y/N: high-balance loan (87) |
+
+### `silver/fannie_performance`
+
+| Column | Type | Meaning |
+|---|---|---|
+| `loan_id` | string | Fannie Mae loan identifier (field 2) |
+| `period` | date | Reporting month (3) |
+| `loan_age` | int | Months since origination (16) |
+| `remaining_months` | int | Months to maturity (17) |
+| `current_interest_rate` | decimal | Rate that month, % (9) |
+| `current_upb` | decimal | Unpaid balance that month, $ (12) |
+| `months_delinquent` | int | Payments behind, 0 = current; null in the exit month (`XX`) (40) |
+| `payment_history` | string | Coded 24-month delinquency string, kept for cross-checks only (41) |
+| `modified` | code | Y/N: loan modified (42) |
+| `zero_balance_code` | code | Why the loan left the book: `01` prepaid; `02`,`03`,`09`,`15` default; null while active (44) |
+| `zero_balance_date` | date | Month the balance went to zero (45) |
+| `last_upb` | decimal | Balance at removal, $ (46) |
+| `borrower_assistance` | code | `F` = forbearance (102) |
+
+**Differs from the proposal:**
+
+| Proposal | As built | Why |
+|---|---|---|
+| All 114 fields typed into silver | The 13 performance and 25 origination columns above; the rest stay in bronze | Only these feed the gold tables and the app; bronze keeps everything for reprocessing |
+| One fixed layout | A layout registry (`layouts.yaml`) keyed by field count; glossary positions 111–114 dropped | The glossary has 118 positions for 114 fields, and 111–114 are empty or sparse in every file checked (D3, against the real 2019Q1 file of `r-2026Q2`) |
 
 ## Gold tables
 
-_TODO (D4, #16): Each gold table, then one column table per table (Column / Type / Meaning, one column per row). Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+What the model trains on and the app reads. The label, eligibility and feature **definitions live in [`../common/loansight_common/`](../common/loansight_common/)** (`labels.py`, `features.py`): plain Python that notebooks, the API and tests import. The Spark job [`../pipeline/spark_jobs/gold_fannie_mae.py`](../pipeline/spark_jobs/gold_fannie_mae.py) mirrors them at scale, and its `dq_gold` step recomputes a sample of written loans with the common functions, reading only months up to the release — so the Spark mirror cannot drift from the definition, and the point-in-time rule (a snapshot uses months ≤ t only) is checked on every run. The rules themselves are [model.md](model.md) sections 2–5; D7 (#19) wires the job into the `fannie_release` DAG.
+
+One run builds release t's snapshot and refreshes `loan_outcomes` for the four releases before t (their 12-month windows grew by a quarter), plus any release named in `--corrected-releases`. Writes go to `gold/_tmp/{t}/` and move into place only after `dq_gold` passes.
 
 | Table | One row per | Written by (task) | Reads | Owner |
 |---|---|---|---|---|
-| _[`gold/loan_snapshots`]_ | _[Active loan not in default × release]_ | _[`build_snapshot`]_ | _[`silver/fannie_performance`]_ | _[Julio]_ |
+| `gold/loan_snapshots/release={t}` | Eligible loan × release: a row exists at t, the loan has not exited (`zero_balance_code` null) and is not in default at t; a cured loan is eligible again | `build_snapshot` in `gold_fannie_mae.py` | `silver/fannie_performance` (months t−35 … t), `silver/fannie_origination` | Julio |
+| `gold/loan_outcomes/release={t'}` | Loan snapshotted at t′: what happened in months t′+1 … t′+12, `so_far` until the window closes | `build_outcomes` in `gold_fannie_mae.py` | `silver/fannie_performance`, the t′ snapshot's loan ids | Julio |
+| `gold/watchlist`, `gold/list_movement`, `gold/loan_flags`, `gold/fairness_report`, `gold/model_registry` | **Planned (S3/R1–R5, not built yet).** The risk and reporting tables; columns per [Serving file](#serving-file) and proposal 5.4 | risk jobs (D7 wires them) | `loan_snapshots`, `loan_outcomes`, model scores | Dany |
+| `gold/hmda_context` | **Planned (D6, #18, not built yet.)** Metro × HMDA year, see [HMDA context](#hmda-context) | D6 | `silver/hmda_clean` | Julio |
+
+### `gold/loan_snapshots`
+
+Everything the model and the app may know about a loan at release t, and nothing later. Column order is `SNAPSHOT_COLUMNS` in [`features.py`](../common/loansight_common/features.py). Behavior windows look back 36 months (t−35 … t, including t); `months_since_*` cap at 36 when the event never happened in the window.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `loan_id` | string | Fannie Mae loan identifier |
+| `release_month` | date | The release t this row describes |
+| `acquisition_quarter` | string | Quarter Fannie Mae acquired the loan, e.g. `2019Q1` (lineage, not a model input) |
+| `property_state` | string | Two-letter state code |
+| `msa` | string | Metro area code; `00000` = non-metro |
+| `credit_score` | int | The lower of the borrower and co-borrower scores |
+| `has_co_borrower` | bool | A co-borrower score exists |
+| `num_borrowers` | int | Number of borrowers |
+| `orig_ltv` | int | Loan-to-value at origination, % |
+| `orig_cltv` | int | Combined loan-to-value, % |
+| `dti` | int | Debt-to-income, % |
+| `orig_interest_rate` | decimal | Rate at origination, % |
+| `orig_upb` | decimal | Original balance, $ |
+| `orig_loan_term` | int | Term in months |
+| `loan_purpose` | code | Purchase or refinance type |
+| `occupancy_status` | code | Principal, second home, investor |
+| `property_type` | code | Single-family, condo, … |
+| `num_units` | int | 1–4 units (kept for the app; not a model input, model.md 4.7) |
+| `first_time_homebuyer` | code | Y/N |
+| `channel` | code | Retail, Correspondent, Broker |
+| `special_eligibility` | code | Program such as HomeReady; null = none |
+| `mi_pct` | decimal | Mortgage-insurance coverage, %; 0 when blank in the source |
+| `high_balance` | bool | High-balance loan |
+| `amortization_type` | code | FRM or ARM (kept for the app; not a model input) |
+| `prepayment_penalty` | code | Y/N (kept for the app; not a model input) |
+| `months_delinquent_now` | int | Payments behind at t (0 = current) |
+| `late_months_6m` | int | Months 30+ days late in t−5 … t |
+| `late_months_12m` | int | Months 30+ days late in t−11 … t |
+| `ever_late_3y` | bool | Any late month in the 36-month window |
+| `months_since_last_late` | int | Months since the last late month (0 = late now); 36 = never in the window |
+| `in_forbearance_now` | bool | `borrower_assistance = 'F'` at t |
+| `forbearance_6m` | bool | In forbearance in any of t−5 … t |
+| `ever_forbearance_3y` | bool | In forbearance in the 36-month window |
+| `months_since_forbearance` | int | Months since last forbearance month; 36 = never in the window |
+| `modified` | bool | Loan modified as of t |
+| `loan_age` | int | Months since origination |
+| `current_interest_rate` | decimal | Rate at t, % |
+| `rate_change` | decimal | `current_interest_rate` − `orig_interest_rate` |
+| `current_upb` | decimal | Balance at t, $ |
+
+### `gold/loan_outcomes`
+
+The 12-month outcome of every loan in the t′ snapshot, recomputed at each later release while the window is open. The window closes with the data, not with the loan: an exited loan stops reporting, but its outcome still becomes `complete` when the data horizon passes t′+12.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `loan_id` | string | Fannie Mae loan identifier |
+| `release_month` | date | The snapshot release t′ the outcome belongs to |
+| `default_next_12m` | bool | Defaulted in t′+1 … t′+12 (the model's label); false-so-far while the window is open |
+| `default_month` | date | First default month in the window; null if none |
+| `outcome` | string | `defaulted`, `prepaid`, `other_exit` or `active` |
+| `outcome_month` | date | Month of the default or exit; null while `active` |
+| `months_observed` | int | Window months visible so far: min(months from t′ to the data horizon, 12) |
+| `outcome_status` | string | `so_far` while `months_observed` < 12, `complete` after |
+| `updated_release` | date | The release whose run last refreshed this row |
+
+**Differs from the proposal:**
+
+| Proposal | As built | Why |
+|---|---|---|
+| `num_units` a model input | Kept in `loan_snapshots`, dropped from the model inputs; `amortization_type` and `prepayment_penalty` kept the same way | model.md 4.7 ([#66](https://github.com/codeofduty3/loansight/pull/66)): near-constant fields hurt more than help, but the loan page still shows them |
+| Outcomes written once | `loan_outcomes` for t′ is refreshed by the next four releases' runs, with `months_observed`, `outcome_status` and `updated_release` saying how much of the window has been seen | A 12-month window takes four quarterly releases to close; the app and fairness report need honest `so_far` labels in between |
 
 ## Serving file
 
@@ -151,19 +295,28 @@ Every loan acquired from 2019 Q1 on, about 15 million rows and 0.2 GB. Find a lo
 
 ## Data-quality checks
 
-_TODO (D4, #16): Every check that can stop a run, and where its result is recorded. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Every check that can stop a run, in the order it runs. A failed check leaves the live tables untouched: silver and gold are written to a temporary path and swapped in only after their checks pass. Each Spark job exits with a distinct code (2 layout, 4 reconcile, 5 data quality) and writes the reason to its metrics file, which the DAG copies into the release manifest.
 
 | Check | Layer | What it tests | Fails the run? | Result written to |
 |---|---|---|---|---|
-| _[`gate_layout`]_ | _[Bronze → silver]_ | _[Field count and types match the layout]_ | _[Yes]_ | _[`manifests/latest.json`]_ |
+| `gate_layout` | Bronze → silver | Every data row's field count matches a registered layout in `layouts.yaml`, streamed from the zip before anything is extracted | Yes (exit 2) | the quarter's entry in `manifests/{release}.json` |
+| `reconcile_months` | Silver | Every already-loaded month still matches silver: per-month row counts and order-independent fingerprints (sum of `xxhash64` over the typed row). Appends only new months; past-row changes ≤ 1% rewrite the quarter; a bigger change, a vanished month, or an active loan disappearing without a `zero_balance_code` stops the run | Yes (exit 4) | `silver/_state/fannie_mae/{yyyyQq}.json` and the manifest |
+| `dq_silver` | Silver | Written row count matches the file, one row per loan-month, nulls under their limits (`credit_score_borrower`, `dti` ≤ 1%), values in range (credit score 300–850, LTV 1–200, DTI 0–65, rate 0–15%, UPB > 0; ranges from notebook 02) | Yes (exit 5) | the quarter's silver section in the manifest |
+| HMDA checks | Bronze | Required LAR columns present (exit 2); rows > 0 and every row's `activity_year` matches the requested year (exit 3) | Yes | `bronze/_manifests/hmda/{y}.json` |
+| `dq_gold` | Gold | No duplicate `loan_id` in the snapshot; then a deterministic sample of written rows (default 200, `--sample-n`) is recomputed with the `common/` functions from silver months ≤ t and must match every column exactly — one check proving both the point-in-time rule and that the Spark mirror matches the shared definition | Yes (exit 5) | `_gold_{t}.json` metrics (into the manifest when D7 wires the DAG) |
 
 ## Corrections and layout changes
 
-_TODO (D4, #16): What happens when Fannie Mae corrects past months or changes the file layout. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Fannie Mae rewrites every quarterly file at each release, so the pipeline re-downloads each quarter and must decide what changed. The quiet case (only new months appended) is the normal path; everything else is either handled automatically and recorded, or stops for a person. No production correction has happened yet (first live release watched: `r-2026Q2`); each behavior below is replayed in [`../pipeline/tests/test_silver_fannie.py`](../pipeline/tests/test_silver_fannie.py) and [`test_gold_fannie.py`](../pipeline/tests/test_gold_fannie.py).
 
 | Change | How it's detected | What the pipeline does | Example |
 |---|---|---|---|
-| _[A past month is restated]_ | _[`reconcile_months` row-count diff]_ | _[Rewrites the affected silver months and reruns `update_outcomes`]_ | _[2020Q2 restated in the 2024-12 release]_ |
+| Only new months in the file | `reconcile_months` fingerprints match every past month | Appends the new months to `silver/fannie_performance`; origination is untouched | Every normal quarterly release |
+| Past months restated, ≤ 1% of past rows | Fingerprint mismatch, changed-row count under the limit | Rewrites that quarter's silver from the new file (temporary path, then swap) and records `mode=rewrite` | `test_small_correction_rewrites_the_quarter` |
+| Bigger restatement, a vanished month, or an active loan gone without a `zero_balance_code` | Same comparison | Stops the run (exit 4) with the reason in the manifest; a person decides | `test_too_many_changed_rows_stop_the_run` |
+| Restated months change past labels | A person confirms the rewrite was right, then reruns gold | `--corrected-releases 2024-03,2024-06` on `gold_fannie_mae.py` rebuilds those releases' `loan_outcomes` on top of the usual four | — |
+| New file layout (field count changes) | `gate_layout` finds rows whose field count matches no registered layout | Stops before anything is extracted, until the new layout is mapped in `layouts.yaml` | The registered `114-glossary-2026-11` layout maps the November 2026 glossary's 118 positions |
+| HMDA republishes a year | The year's aggregation fingerprint changes | The year loads again under a new `version={v}`; the old version stays in bronze | — |
 
 ## HMDA context
 

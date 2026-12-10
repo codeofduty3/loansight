@@ -8,3 +8,7 @@ requests
 boto3
 pyyaml
 pyspark
+# The gold job and its tests import loansight_common (labels, features).
+# Installed from the repo; the path is relative to the repo root, where
+# scripts/ci/test_component.sh runs pip.
+-e ./common

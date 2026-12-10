@@ -26,11 +26,14 @@ x-airflow-common: &airflow-common
     SPARK_DRIVER_HOST: airflow-scheduler
     SPARK_JOBS_DIR: /opt/airflow/spark_jobs
     SHARED_DIR: /opt/shared
-    PYTHONPATH: /opt/airflow/src
+    # /opt/airflow/common is the repo's common/ package dir (loansight_common):
+    # the gold Spark job imports labels/features from it on the driver.
+    PYTHONPATH: /opt/airflow/src:/opt/airflow/common
   volumes: &airflow-volumes
     - ./dags:/opt/airflow/dags
     - ./src:/opt/airflow/src
     - ./spark_jobs:/opt/airflow/spark_jobs
+    - ../common:/opt/airflow/common
     - ./logs:/opt/airflow/logs
     - ./data/shared:/opt/shared
   user: "${AIRFLOW_UID:-50000}:0"
@@ -146,6 +149,7 @@ services:
       # Same paths as in the Airflow containers, so executors can read staged files.
       - ./data/shared:/opt/shared
       - ./spark_jobs:/opt/airflow/spark_jobs
+      - ../common:/opt/airflow/common
     restart: unless-stopped
     depends_on: [spark-master]
 
