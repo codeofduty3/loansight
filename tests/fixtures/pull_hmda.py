@@ -5,8 +5,8 @@ For each year, downloads every state's HMDA CSV from the CFPB Data Browser API (
 key), filtered to conventional (``loan_types=1``) home-purchase and refinance
 (``loan_purposes=1,31,32``) records, keeps applications (``action_taken`` 1–5), counts them per
 ``derived_msa-md`` with DuckDB, and deletes the CSV. Only the counts are kept:
-``{out}/hmda_msa_{year}.csv``. ``build_fixture.py`` turns them into the ``fairness_report``
-bands.
+``{out}/hmda_msa_{year}.csv`` (default ``tests/fixtures/inputs/hmda_msa/``, tracked by DVC).
+``build_fixture.py`` turns them into the ``fairness_report`` bands.
 
 The full CSV is used because it is the only source with ``applicant_age_above_62``: the
 aggregations endpoint splits age into bands (55-64, 65-74, ...) that do not break at 62.
@@ -140,9 +140,10 @@ def download(year: int, state: str, dest: Path) -> None:
             time.sleep(10 * (attempt + 1))
 
 
-def pull_year(con: duckdb.DuckDBPyConnection, year: int, out: Path) -> None:
+def pull_year(con: duckdb.DuckDBPyConnection, year: int, out: Path, parts_dir: Path) -> None:
     # Each state's counts are saved as they come in, so a rerun skips the states already done.
-    parts = out.parent / "_parts" / str(year)
+    # They live outside --out so DVC doesn't track them with the inputs.
+    parts = parts_dir / str(year)
     parts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         for i, state in enumerate(STATES, 1):
@@ -169,14 +170,20 @@ def pull_year(con: duckdb.DuckDBPyConnection, year: int, out: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("years", nargs="+", type=int)
-    parser.add_argument("--out", type=Path, default=Path.home() / "fannie_raw" / "hmda_msa")
+    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "inputs" / "hmda_msa")
+    parser.add_argument(
+        "--parts",
+        type=Path,
+        default=Path.home() / ".cache" / "loansight" / "hmda_parts",
+        help="per-state counts kept between runs",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
     for year in args.years:
         target = args.out / f"hmda_msa_{year}.csv"
         print(f"HMDA {year} -> {target}", flush=True)
-        pull_year(con, year, target)
+        pull_year(con, year, target, args.parts)
     return 0
 
 

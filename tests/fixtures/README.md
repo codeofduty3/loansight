@@ -1,6 +1,99 @@
 # Fixtures
 
-Built by scripts, not by hand, so they can be regenerated when the schema changes (issue S2). They are committed so CI can use them without S3 access; `.gitignore` makes an exception for this folder, and `tests/test_repo.py` keeps it under 5 MB.
+Built by scripts, not by hand, so they can be regenerated when the schema changes. `tests/test_repo.py` keeps the files in Git under 5 MB and fails if any `.duckdb` or `.parquet` file is committed.
 
-- `loansight_fixture.duckdb` and `serving/current.json`: the serving-file contract with a few thousand loans over three releases, from the 20% sample (`make fixture`, issue S2)
-- `fannie_sample/`: a few loans in the Fannie Mae layout, plus one corrupted file the data-quality checks must stop (issue D3)
+- `loansight_fixture.duckdb` and `serving/current.json`: the serving file and its pointer (issue S2), described below. The `.duckdb` holds real Fannie Mae loans, and this repo is public, so it isn't in Git: [DVC](https://dvc.org) keeps it in a private S3 remote, and Git has only `loansight_fixture.duckdb.dvc`, a small file with its MD5 and size. `current.json` holds no loan data and is in Git.
+- `inputs/`: what the serving fixture is built from (2.31 GB), also kept by DVC; Git has only `inputs.dvc`. Pulled by `make fixture`, described under [Rebuild it](#rebuild-it)
+- `fannie_sample/`: a few made-up loans in the Fannie Mae layout, plus one corrupted file the data-quality checks must stop (issue D3). In Git.
+
+## Serving file fixture
+
+Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. The API's default `LOANSIGHT_SERVING_POINTER` is `tests/fixtures/serving/current.json`.
+
+### Get it
+
+You need AWS credentials that can read the `damg7245-codeofduty3` bucket (sign in with `aws login`), and the repo tools from `make setup`, which include DVC.
+
+```bash
+make fixture-pull
+```
+
+It downloads the `.duckdb` that `loansight_fixture.duckdb.dvc` names from the DVC remote `s3://damg7245-codeofduty3/loansight/dvc/` (3.4 MB). Run it again after you pull a commit that changes the `.dvc` file. Without the file, `common/tests/test_fixture.py` skips with a message that says to run this target.
+
+In S3 the remote looks like `files/md5/1e/aa7f8b…`: DVC names each file by its MD5, so the folder has no file names. The `.dvc` file in Git is what says which object is the fixture. The remote is private: the bucket's policy makes only `lantern/` public (another project's files), so don't put LoanSight files there. Fannie Mae data isn't ours to publish.
+
+CI pulls the fixture the same way before it runs the `common` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS with the role in the repo variable `AWS_CI_ROLE_ARN` (GitHub OIDC, issue I1). Until that variable exists, CI skips the pull and the fixture tests.
+
+### Rebuild it
+
+Run this after any change to `common/loansight_common/schemas.py`. You need AWS credentials that can read and write the `damg7245-codeofduty3` bucket.
+
+```bash
+make fixture
+```
+
+It pulls the inputs into `inputs/` with `dvc pull` (2.31 GB the first time; later only files that changed), builds the fixture, then runs `dvc add` and `dvc push` to put the new file in the remote. Commit the changed `loansight_fixture.duckdb.dvc` and `serving/current.json` together; anyone who pulls the commit and runs `make fixture-pull` gets the new file. The Makefile passes your AWS CLI sign-in to DVC with `aws configure export-credentials`, because DVC can't read an `aws login` session by itself.
+
+`inputs.dvc` names the inputs, 26 files and 2.31 GB:
+
+| Input | What it is |
+|---|---|
+| `{yyyy}Q{q}_sample.parquet` | The 20% sample, one file per acquisition quarter from 2019 Q1 to 2024 Q4, in the raw Fannie Mae layout (columns `f1` … `f114`) |
+| `hmda_msa/hmda_msa_{year}.csv` | HMDA metro counts for 2024 and 2025, from `make fixture-hmda` |
+
+To build from a local copy without S3, run the build script directly (`--sample-dir` defaults to `inputs/`):
+
+```bash
+common/.venv/bin/python tests/fixtures/build_fixture.py --sample-dir /path/to/sample
+```
+
+[`build_fixture.py`](build_fixture.py) reads the sample with DuckDB (about 5 seconds on a laptop), writes both files, and runs `check_serving`, the same contract check the real file must pass. It stops with an error if the check fails or the file is over 4 MB. `common/tests/test_fixture.py` runs the check again in CI.
+
+### Refresh the inputs
+
+To pull HMDA counts for new years, edit the years in the `fixture-hmda` target, then run it. On 2026-12-10 it streamed about 5 GB from the CFPB Data Browser in about 20 minutes and kept two 19 KB files:
+
+```bash
+make fixture-hmda
+```
+
+[`pull_hmda.py`](pull_hmda.py) downloads each state's HMDA CSV (conventional home-purchase and refinance records), counts applications per metro, and deletes the CSV. It saves each state's counts in `~/.cache/loansight/hmda_parts/` as it goes, so a rerun skips the states already done; they stay out of `inputs/` so DVC doesn't track them.
+
+After any change to `inputs/` (new HMDA years, a new sample), push it so the rest of the team gets the same files, then commit the changed `inputs.dvc`:
+
+```bash
+make fixture-inputs-push
+```
+
+### What's in it
+
+Built on 2026-12-10 from the 20% sample (data through June 2026). The file is 3.42 MB.
+
+| Release | Outcomes | Active loans | Payment-trouble list | Hidden-risk list | New to the hidden list |
+|---|---|---|---|---|---|
+| 2025-06 | `complete` | 3,903 | 858 | 122 | 53 |
+| 2025-12 | `so_far` (6 months) | 3,737 | 868 | 115 | 51 |
+| 2026-06 (live) | `so_far` (0 months) | 3,595 | 845 | 110 | 41 |
+
+`loan_index` has 4,299 loans: the 4,000 active in June 2025, plus 299 that left the book before then (prepaid, defaulted or another exit), for Find a loan. `loan_history` has 61,429 loan-months.
+
+The three releases aren't consecutive quarters. Three consecutive quarters ending at the live release can't include one whose 12-month outcomes are complete. The fixture also computes March 2025, September 2025 and March 2026, so `previous_list`, `change_since_previous` and `list_movement` refer to the quarter before each served release, as they will in the real file.
+
+### Metro codes changed in 2025
+
+Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during the second half of 2025, one metro at a time: Cleveland 17460 became 17410 in September 2025, and Atlanta 12060 split into 12054 and 31924 in December 2025. 53 old codes changed, and 5 old metros became non-metro (`00000`). HMDA 2024 and 2025 use the new codes. `build_fixture.py` maps old codes to new ones from the loans in the sample (each loan's code in June 2025 and in June 2026), and gives an old code the band of its new metros' counts added together. The 2025-06 release carries old codes; the 2026-06 release carries new ones.
+
+### What's real and what isn't
+
+| Part | Real? | How it's made |
+|---|---|---|
+| Loans and monthly history | Yes | 20% sample, picked by MD5 of the loan ID, so a rebuild picks the same loans |
+| Snapshot features, outcomes, rules R1–R4 and R9, tiers, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4 |
+| Which loans | **Not a random sample** | Of the loans active in June 2025, 1,500 that were 30+ days late or in forbearance in some month from June 2024 to June 2026 and 2,500 that never were, plus 300 that left the book before June 2025. Payment trouble is oversampled so both lists have rows |
+| Hidden-risk list size | **Not production** | Top 4% of clean loans (production: 0.5%), so the 50-loan review queue can fill |
+| `pd_raw`, `pd_calibrated`, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs, not the R2 model |
+| `model_registry` | **No** | One placeholder row per served release; every metric is made up, and `decision_reason` says so |
+| HMDA bands in `fairness_report` | Yes | HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06) metro counts, cut into thirds of metros by minority share and by share of applicants over 62, as `hmda_context` defines them. 369 of the 374 fixture metros get a band; the other 5 became non-metro in 2025 |
+| `code_labels` | Yes | Labels for the codes in the Fannie Mae glossary |
+
+Don't quote numbers from this file as results.
