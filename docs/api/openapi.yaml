@@ -990,8 +990,9 @@ components:
         holdout_top_rate_current: {type: [number, 'null']}
         holdout_top_rate_points: {type: number}
         holdout_pr_auc: {type: number}
-        calib_mean_pred: {type: number}
-        calib_actual: {type: number}
+        calib_mean_pred_raw: {type: number, description: Mean predicted probability on the held-out release before calibration}
+        calib_mean_pred: {type: number, description: 'Mean predicted probability on the held-out release after calibration; Platt scaling is fit there, so it is close to `calib_actual` by construction'}
+        calib_actual: {type: number, description: Actual default rate on the held-out release}
         promoted: {type: boolean}
         decision: {type: string, enum: [promoted, kept_current, fallback_risk_points]}
         decision_reason: {type: string}
