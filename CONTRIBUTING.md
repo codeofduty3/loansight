@@ -70,7 +70,7 @@ Every unwritten section in `docs/` starts with a `_TODO (issue)_` line that name
 5. Give every number its source and date (the run, release or query it came from). Never copy the example row's values.
 6. Tick the `Docs:` item in the PR description.
 
-[Writing a docs section](docs/README.md#writing-a-docs-section) sets out what each kind of section needs and how to check that it's done. A PR that changes code without updating its section isn't finished.
+[Writing a docs section](docs/README.md#writing-a-docs-section) sets out what each kind of section needs and how to check that it's done. The docs on `staging` describe the code as built, not the plan. If your change makes any other doc wrong (another issue's section, `docs/model.md`, a component README, `docs/api/openapi.yaml`), fix it in the same PR. A PR that changes code without updating its docs isn't finished.
 
 ## Adding a component
 

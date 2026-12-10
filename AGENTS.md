@@ -30,7 +30,14 @@ When sources disagree, follow this order: the issue, then `docs/` and `docs/api/
 
 ## 3. Write the docs
 
-Docs are part of the work, not a follow-up. For each `Docs:` item in the issue:
+Docs are part of the work, not a follow-up. The docs on `staging` must describe the code as it was actually built: the real names, steps, settings and numbers, not the plan you started from. They reach `staging` in the same PR as the code.
+
+Two kinds of docs change:
+
+- **The sections the issue owns** (its `Docs:` items): write them with the steps below.
+- **Any other doc your change makes wrong:** fix it in the same PR. That includes a section another issue owns, a page that's already written (`docs/model.md`, a table in `docs/data.md`), a component `README.md`, or `docs/api/openapi.yaml`. Search `docs/` and the READMEs for the names you added, renamed or removed.
+
+For each `Docs:` item in the issue:
 
 1. Open the section it links to. Unwritten sections start with a `_TODO (issue)_` line and a placeholder table: the columns we want and one example row in _[italics]_.
 2. Follow [Writing a docs section](docs/README.md#writing-a-docs-section): what the section needs, the format for its kind (table, procedure, result or component), the style rules, and the done test.
@@ -64,5 +71,6 @@ make test-<component>
 
 - [ ] Every checklist item in the issue is done or explained in the PR
 - [ ] Every `Docs:` section is written, with no `_TODO_` or example row left in it
+- [ ] The docs describe what you built, not the plan, and no other doc still describes the old behavior
 - [ ] Contract files, code and docs agree
 - [ ] `make lint links test-repo` and the component's tests pass
