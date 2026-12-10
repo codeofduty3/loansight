@@ -1,6 +1,6 @@
 # Data
 
-**Owner:** Julio · **Written in issues:** D1–D6 · **Status:** sources, bronze, silver and gold written (D4, #16); serving file (S2, D7) and HMDA context (D6) still planned
+**Owner:** Julio · **Written in issues:** D1–D6 · **Status:** sources, bronze, silver and gold written (D4, #16); serving file schema written (S2), `export_serving` (D7) and HMDA context (D6) still planned
 
 Where the data comes from, how it moves through bronze, silver and gold, and the checks that stop a bad run.
 
@@ -184,11 +184,11 @@ The 12-month outcome of every loan in the t′ snapshot, recomputed at each late
 
 ## Serving file
 
-**Planned (S2 and D7, not built yet).** `export_serving` writes one DuckDB file, `loansight.duckdb`, at the end of each release run. The API instance downloads it, and every app page reads from it. It holds only what the pages need, for every served release (March 2022 to the live release): the lists, the loans on them, and summary tables, an estimated 1–2 GB. Every other active loan stays in the gold tables in S3, which the API reads directly when it has to (1–3 seconds). The design is [proposal 5.4, "Serving tables"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) and [5.5](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-5-llm-integration.md#what-data-the-agents-can-see). This section lists every column on its own row, and the changes made since the proposal.
+**Schema defined (S2); `export_serving` not built yet (D7).** The tables and columns below are defined in [`common/loansight_common/schemas.py`](../common/loansight_common/schemas.py) (`SERVING_TABLES`), and `check_duckdb` checks a serving file against them: every table and column present with its type, no nulls where a column can't be null, only the allowed values, and unique keys. `check_serving` runs that check on the file `serving/current.json` points to, after checking the pointer and the file's size and SHA-256. The fixture ([`tests/fixtures/`](../tests/fixtures/README.md), built by `make fixture`) and the real file go through the same check. `export_serving` will write one DuckDB file, `loansight.duckdb`, at the end of each release run. The API instance downloads it, and every app page reads from it. It holds only what the pages need, for every served release (March 2022 to the live release): the lists, the loans on them, and summary tables, an estimated 1–2 GB. Every other active loan stays in the gold tables in S3, which the API reads directly when it has to (1–3 seconds). The design is [proposal 5.4, "Serving tables"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) and [5.5](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-5-llm-integration.md#what-data-the-agents-can-see). This section lists every column on its own row, and the changes made since the proposal.
 
 Not in the serving file: `hmda_context` (fairness only, never next to a loan row) and review decisions (SQLite on the API instance, which the agents can't read).
 
-Types: `string`, `int`, `decimal`, `bool`, `date` (a month, stored as its first day) and `code` (a Fannie Mae code, shown as text through `code_labels`).
+Types, and the DuckDB type each is stored as: `string` (`VARCHAR`), `code` (a Fannie Mae code, shown as text through `code_labels`; `VARCHAR`), `int` (`BIGINT`), `decimal` (`DOUBLE`), `bool` (`BOOLEAN`), `date` (a month, stored as its first day; `DATE`) and `timestamp` (UTC; `TIMESTAMP WITH TIME ZONE`). Lists are `DATE[]`, `VARCHAR[]` and `BIGINT[]`; `top_drivers` is `STRUCT(feature VARCHAR, contribution DOUBLE)[]`.
 
 ### Tables
 
@@ -207,11 +207,13 @@ Types: `string`, `int`, `decimal`, `bool`, `date` (a month, stored as its first 
 
 ### Tables copied from gold
 
-Their columns are defined in [proposal 5.4, "Gold table design"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) until the Gold tables section above is written. Changes since the proposal:
+Their columns are defined in `schemas.py` (`GOLD_TABLES`), from [proposal 5.4, "Gold table design"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design); the Gold tables section above will list them. Changes since the proposal:
 
 - **`watchlist`:** no `in_review_queue` or `queue_rank` columns ([#67](https://github.com/codeofduty3/loansight/pull/67)). The API builds the 50-loan review queue on each request from the hidden-list loans whose `change_since_previous` is `new` or `switched_list`, in `rank` order, minus loans already reviewed in SQLite. `previous_list` and `previous_rank` are two columns.
-- **`model_registry`:** adds `calib_mean_pred_raw`, the mean predicted probability on the held-out release before calibration ([#69](https://github.com/codeofduty3/loansight/pull/69)). Paired columns in the proposal (`train_rows` and `train_loans`, `calib_a` and `calib_b`, `calib_mean_pred` and `calib_actual`) are separate columns.
+- **`model_registry`:** adds `calib_mean_pred_raw`, the mean predicted probability on the held-out release before calibration ([#69](https://github.com/codeofduty3/loansight/pull/69)). Paired columns in the proposal (`train_rows` and `train_loans`, `calib_a` and `calib_b`, `calib_mean_pred` and `calib_actual`) are separate columns. The proposal's `decision` ("with the reason") is two columns, `decision` (`promoted`, `kept_current` or `fallback_risk_points`) and `decision_reason`, as in `ModelVersion` in [`openapi.yaml`](api/openapi.yaml). `holdout_top_rate_current` is null when no model is in use yet.
 - **`fairness_report`:** `group_type` is `state`, `hmda_minority` or `hmda_age62`, with recall reported alongside precision (S2, R5). `release_month` and `list`, `active_loans` and `flagged_loans`, and `mean_pd` and `actual_rate` are separate columns.
+
+- **`loan_snapshots`** (gold only; its columns reach the app through `listed_loans`): adds `amortization_type` and `prepayment_penalty` (codes), which [`docs/model.md` 4.7](model.md#47-not-used-kept-in-gold-left-out-of-the-model) keeps for loan detail. Origination fields Fannie Mae can leave blank (`credit_score`, `num_borrowers`, `orig_ltv`, `orig_cltv`, `dti`, `first_time_homebuyer`, `special_eligibility`) and `current_upb` can be null.
 
 ### `listed_loans`
 
@@ -244,11 +246,11 @@ The monthly payment record behind the loan page's chart, which shows the 36 mont
 |---|---|---|
 | `loan_id` | string | Fannie Mae loan identifier |
 | `month` | date | Reporting month |
-| `months_delinquent` | int | Payments behind that month (0 = current), field 40 |
+| `months_delinquent` | int | Payments behind that month (0 = current), field 40; null in the month the loan leaves the book |
 | `in_forbearance` | bool | In forbearance that month (field 102 = `F`) |
 | `modified` | bool | Loan modified as of that month (field 42 = `Y`) |
 | `current_upb` | decimal | Unpaid balance that month, $ |
-| `current_interest_rate` | decimal | Interest rate that month, % |
+| `current_interest_rate` | decimal | Interest rate that month, %; null in the month the loan leaves the book |
 
 ### `portfolio_summary`
 
@@ -292,6 +294,36 @@ Every loan acquired from 2019 Q1 on, about 15 million rows and 0.2 GB. Find a lo
 | `last_release` | date | Last release where the loan is in `loan_snapshots` |
 | `final_outcome` | string | `active`, `defaulted`, `prepaid` or `other_exit`, as of the latest data |
 | `outcome_month` | date | Month of the default or exit; null while `active` |
+
+### `serving/current.json`
+
+Says which serving file is live. `export_serving` writes it last, after the file is uploaded, so a failed run leaves the API on the previous release. The API reads it every 15 minutes. Defined as `ServingPointer` in `schemas.py`, which rejects a file that breaks any rule below.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | int | `SCHEMA_VERSION` in `schemas.py` when the file was built (now 1); the API refuses any other |
+| `live_release` | string | The live release, `YYYY-MM` |
+| `served_releases` | list of strings | Every release in the file, oldest first with no repeats, ending with `live_release`. The real file serves every quarter from `2022-03`; gaps are allowed so the fixture can serve three releases that include one with complete outcomes |
+| `path` | string | The serving file, relative to the folder that holds `serving/` (the bucket root in S3, `tests/fixtures/` for the fixture), for example `serving/2026-06/loansight.duckdb` |
+| `sha256` | string | SHA-256 of the serving file, lowercase hex, so the API can check its download |
+| `size_bytes` | int | Size of the serving file in bytes |
+| `model_version` | string | Model in use at the live release (`model_registry.model_version`) |
+| `built_at` | timestamp | When `export_serving` finished, ISO 8601 with a time zone |
+
+```json
+{
+  "schema_version": 1,
+  "live_release": "2026-06",
+  "served_releases": ["2025-12", "2026-03", "2026-06"],
+  "path": "serving/2026-06/loansight.duckdb",
+  "sha256": "<64 hex characters>",
+  "size_bytes": 1500000000,
+  "model_version": "2026-06_r1",
+  "built_at": "2026-07-02T06:14:00+00:00"
+}
+```
+
+The values in this example are illustrations, not a real run.
 
 ## Data-quality checks
 
