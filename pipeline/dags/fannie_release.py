@@ -5,10 +5,16 @@ The design (proposal 5.3, DAG `fannie_release`): the API offers only the
 latest release, and every quarterly zip in it is rewritten at each release, so
 a run downloads every acquisition quarter from 2019 Q1 to the newest one.
 Silver then keeps only what is new (reconcile_months, inside the Spark job).
-Later issues add the gold tasks between silver and manifest.
+
+Triggered with the `release` param set to a quarter-end month (e.g. 2026-06),
+the run skips download and silver and only builds that release's gold tables
+(proposal 5.3, "Backfill": steps 2-4 run this way, one release at a time;
+D7 adds the risk and export tasks behind the same param). With the param
+empty — every scheduled run — the branch takes the normal watch path.
 
 Tasks
 -----
+choose_mode      Branch: `release` param set -> build_gold, else detect_release.
 detect_release   ShortCircuitOperator. Asks the source what release is live and
                  compares it with manifests/latest.json. Same release -> the run
                  ends here (about 12 weeks in 13).
@@ -32,6 +38,12 @@ write_manifest   manifests/{release}.json (per quarter: file, size, SHA-256,
                  manifests/latest.json at it.
 cleanup_local    Mapped per quarter, runs whatever happened (all_done), so the
                  disk does not fill with zips and extracted files.
+build_gold       Param runs only. spark_jobs/gold_fannie_mae.py for the given
+                 release month: gold/loan_snapshots/release=t, and refreshed
+                 gold/loan_outcomes for the four releases before t. Its dq_gold
+                 recomputes a sample with the common/ functions (docs/data.md).
+record_gold      Reads the gold metrics file, fails unless status is ok, and
+                 logs the snapshot and outcome counts.
 
 Runs daily until the weekly_run controller DAG exists to trigger it; the
 short circuit makes the idle runs free. One run at a time (max_active_runs=1).
@@ -46,7 +58,7 @@ from pathlib import Path
 
 import pendulum
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
-from airflow.sdk import Asset, dag, get_current_context, task
+from airflow.sdk import Asset, Param, dag, get_current_context, task
 
 from loansight import files, layout_gate, release, storage
 from loansight.airflow_common import DEFAULT_ARGS, SPARK_JOBS_DIR, spark_conf
@@ -61,6 +73,10 @@ FANNIE_SILVER = Asset(
     f"s3://{cfg.s3_bucket}/{cfg.silver_prefix}/fannie_performance",
     extra={"layer": "silver", "source": "fannie_mae"},
 )
+FANNIE_GOLD = Asset(
+    f"s3://{cfg.s3_bucket}/{cfg.gold_prefix}/loan_snapshots",
+    extra={"layer": "gold", "source": "fannie_mae"},
+)
 LAYOUTS = f"{SPARK_JOBS_DIR}/layouts.yaml"
 
 
@@ -72,6 +88,10 @@ def _metrics_path(release_id: str, quarter: str) -> Path:
     return _staging(release_id) / f"_silver_{quarter}.json"
 
 
+def _gold_metrics_path(release_month: str) -> Path:
+    return Path(cfg.shared_dir, "staging", "fannie_mae", f"_gold_{release_month}.json")
+
+
 @dag(
     dag_id=DAG_ID,
     schedule="@daily",
@@ -81,8 +101,21 @@ def _metrics_path(release_id: str, quarter: str) -> Path:
     default_args=DEFAULT_ARGS,
     tags=["loansight", "bronze", "silver", "fannie_mae"],
     doc_md=__doc__,
+    params={
+        "release": Param(
+            "",
+            type="string",
+            description="Quarter-end month (e.g. 2026-06): skip download and silver, "
+            "build only this release's gold tables (backfill steps 2-4).",
+        )
+    },
 )
 def fannie_release():
+    @task.branch
+    def choose_mode() -> str:
+        ctx = get_current_context()
+        return "build_gold" if ctx["params"]["release"] else "detect_release"
+
     @task.short_circuit
     def detect_release() -> dict | None:
         storage.check_bucket(cfg)
@@ -133,6 +166,20 @@ def fannie_release():
         files.remove(Path(record["local_zip"]))
         files.remove(_staging(detected["release"]) / record["quarter"])
 
+    @task(outlets=[FANNIE_GOLD])
+    def record_gold() -> dict:
+        ctx = get_current_context()
+        t = ctx["params"]["release"]
+        metrics = json.loads(_gold_metrics_path(t).read_text())
+        if metrics.get("status") != "ok":
+            raise RuntimeError(f"gold checks failed for {t}: {metrics}")
+        log.info(
+            "gold %s: %s snapshot rows; outcomes refreshed for %s",
+            t, metrics["snapshot_rows"], ", ".join(metrics["outcome_releases"]) or "no earlier release",
+        )  # fmt: skip
+        return metrics
+
+    mode = choose_mode()
     detected = detect_release()
     quarters = list_quarters(detected)
     records = download_zip.partial(detected=detected).expand(remote=quarters)
@@ -150,6 +197,29 @@ def fannie_release():
     ).expand(application_args=spark_args)
     manifest = write_manifest(detected, records)
     silver >> manifest >> cleanup_local.partial(detected=detected).expand(record=records)
+
+    gold = SparkSubmitOperator(
+        task_id="build_gold",
+        conn_id="spark_default",
+        application=f"{SPARK_JOBS_DIR}/gold_fannie_mae.py",
+        py_files=f"{SPARK_JOBS_DIR}/common.py",
+        name="gold_fannie_mae",
+        conf=spark_conf(),
+        retries=1,
+        execution_timeout=timedelta(hours=6),
+        application_args=[
+            "--silver",
+            cfg.silver_s3a(),
+            "--gold",
+            cfg.gold_s3a(),
+            "--release",
+            "{{ params.release }}",
+            "--metrics-out",
+            str(_gold_metrics_path("{{ params.release }}")),
+        ],
+    )
+    mode >> detected
+    mode >> gold >> record_gold()
 
 
 fannie_release()

@@ -151,3 +151,20 @@ def test_outcomes_refresh_as_windows_grow(lake):
     assert len(june) == 38
     assert june[loan(8)]["outcome"] == "defaulted"
     assert all(r["months_observed"] == 3 for r in june.values())
+
+
+def test_dag_wires_the_gold_branch():
+    """Triggered with the release param, the DAG skips the watch path and runs
+    build_gold -> record_gold; scheduled runs (param empty) take the watch path."""
+    pytest.importorskip("airflow")
+    sys.path.insert(0, str(ROOT / "dags"))
+    import fannie_release as dag_module
+
+    dag = dag_module.fannie_release()
+    assert dag.params["release"] == ""  # scheduled runs default to the watch path
+    gold = dag.get_task("build_gold")
+    assert gold.application.endswith("gold_fannie_mae.py")
+    assert "--release" in gold.application_args
+    assert {t.task_id for t in gold.upstream_list} == {"choose_mode"}
+    assert {t.task_id for t in gold.downstream_list} == {"record_gold"}
+    assert "choose_mode" in {t.task_id for t in dag.get_task("detect_release").upstream_list}

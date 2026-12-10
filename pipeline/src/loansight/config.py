@@ -64,6 +64,7 @@ class Settings:
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "loansight-data"))
     s3_prefix: str = field(default_factory=lambda: _env("S3_PREFIX", "bronze").strip("/"))
     silver_prefix: str = field(default_factory=lambda: _env("SILVER_PREFIX", "silver").strip("/"))
+    gold_prefix: str = field(default_factory=lambda: _env("GOLD_PREFIX", "gold").strip("/"))
     s3_endpoint_url: str = field(default_factory=lambda: _env("S3_ENDPOINT_URL"))
     aws_region: str = field(default_factory=lambda: _env("AWS_DEFAULT_REGION", "us-east-1"))
 
@@ -131,6 +132,10 @@ class Settings:
     def silver_s3a(self) -> str:
         """Root of the silver layer, e.g. s3a://bucket/silver (tables live under it)."""
         return f"s3a://{self.s3_bucket}/{self.silver_prefix}"
+
+    def gold_s3a(self) -> str:
+        """Root of the gold layer, e.g. s3a://bucket/gold (tables live under it)."""
+        return f"s3a://{self.s3_bucket}/{self.gold_prefix}"
 
 
 def get_settings() -> Settings:
