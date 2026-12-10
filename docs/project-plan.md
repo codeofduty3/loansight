@@ -187,13 +187,20 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [AI spec 3. Data contracts](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#3-data-contracts)
 - [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml)
 - [`tests/fixtures/README.md`](https://github.com/codeofduty3/loansight/blob/staging/tests/fixtures/README.md)
+- [`docs/data.md` Serving file](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#serving-file): every serving table, one column per row with type and meaning, and what changed since the proposal
 
 **Checklist**
 - [ ] `common/loansight_common/schemas.py`: column names and types for every gold and serving table, and the `serving/current.json` format
-- [ ] `make fixture`: a script that builds `tests/fixtures/loansight_fixture.duckdb` (a few thousand loans, 3 releases) and `tests/fixtures/serving/current.json`, under 5 MB
+- [ ] `make fixture`: a script that builds `tests/fixtures/loansight_fixture.duckdb` (a few thousand loans, 3 releases) and `tests/fixtures/serving/current.json`, under 5 MB. The fixture is built from real loans in the 20% sample, and this repo is public, so the `.duckdb` and its inputs aren't committed: DVC keeps them in the private remote `s3://damg7245-codeofduty3/loansight/dvc/`, and Git has only the `.dvc` pointer files and `current.json`. `make fixture-pull` downloads the fixture; Kahan and Julio have access through the IAM group `loansight-dvc-writers`
+- [ ] CI pulls the fixture with DVC before the `common` tests, signing in through GitHub OIDC as the read-only role `loansight-ci-dvc-read` (repo variable `AWS_CI_ROLE_ARN`, created by `infra/bootstrap/dvc_access.sh`). Without the file, the fixture tests skip locally and fail in CI
+- [ ] `fairness_report` HMDA bands come from real HMDA 2024 and 2025 metro counts (`make fixture-hmda`). Fannie Mae's `msa` moved to the 2023 OMB delineations in the second half of 2025, so a release before the change needs old metro codes mapped to new ones before it joins `hmda_context`; the fixture builds that map from the sample. Recorded in the HMDA context section of `docs/data.md`
 - [ ] `fairness_report.group_type`: `state`, `hmda_minority`, `hmda_age62` (bands from D6); update `docs/api/openapi.yaml` to match
+- [ ] `fairness_report.recall` (decimal, null until outcomes are complete): share of the group's defaults that were flagged. It isn't in proposal 5.4's column list but is in `FairnessReport` in `docs/api/openapi.yaml` and in `docs/evaluation.md`
+- [ ] `watchlist` has no `in_review_queue` or `queue_rank` columns ([#67](https://github.com/codeofduty3/loansight/issues/67)): the API builds the review queue per request from `list = hidden`, `change_since_previous` in (`new`, `switched_list`) and `rank`, minus loans reviewed in SQLite, so the queue can backfill. `in_review_queue` stays in the API responses, computed per request
 - [ ] Contract test: the fixture, and later the real serving file, pass the same schema check
 - [ ] Julio reviews the schemas; Kahan confirms the agents' tables are covered
+- [ ] One entry per column in `schemas.py`, each with its own type and description. Proposal 5.4 lists some columns together in one row with their types in order (for example `previous_list`, `previous_rank` | string, int is two columns, not one holding two values). Split them all: every table's `loan_id`, `release_month` keys; `watchlist` `previous_list`, `previous_rank`; `model_registry` `train_rows`, `train_loans`, `calib_a`, `calib_b`, `calib_mean_pred`, `calib_actual`, plus the new `calib_mean_pred_raw` ([#69](https://github.com/codeofduty3/loansight/issues/69)); `hmda_context` `msa`, `hmda_year`, `applications`, `originations`, `denials`; `fairness_report` `release_month`, `list`, `active_loans`, `flagged_loans`, `mean_pd`, `actual_rate`
+- [ ] Docs: keep the [Serving file](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#serving-file) section of `docs/data.md` in step with `schemas.py`: the same tables, columns, types and meanings.
 
 **Done when:** Kahan and Dany can build the API, the agents and the app against the fixture alone. This unblocks P1, P2, A2 and U1.
 
@@ -654,6 +661,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `s3.tf`, `ecr.tf`, `api.tf`, `github_oidc.tf`, `budget.tf` as in the proposal's table; state in `tfstate/`
 - [ ] Caddy with HTTPS for the production and staging subdomains; Session Manager, no SSH
+- [ ] Import the DVC access created by hand for S2 ([#12](https://github.com/codeofduty3/loansight/issues/12)) with [`infra/bootstrap/dvc_access.sh`](https://github.com/codeofduty3/loansight/blob/staging/infra/bootstrap/dvc_access.sh), listed under "Created by hand, to import" in `infra/README.md`: the GitHub OIDC provider and the role `loansight-ci-dvc-read` into `github_oidc.tf`, and the policy `LoansightDvcPush` and group `loansight-dvc-writers` into the IAM files; then delete the script. The bucket `damg7245-codeofduty3` isn't the data bucket in `s3.tf` and also holds another project's public `lantern/` folder, so don't manage its bucket policy
 - [ ] Docs: the AWS resources section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md)
 
 **Done when:** `terraform apply` creates everything from scratch, and `terraform plan` afterwards shows no changes.
