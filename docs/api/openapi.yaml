@@ -173,7 +173,7 @@ paths:
         - $ref: '#/components/parameters/Release'
         - name: status
           in: query
-          schema: {type: string, enum: [not_reviewed, approved, rejected, all], default: all}
+          schema: {type: string, enum: [not_reviewed, confirmed, dismissed, all], default: all}
       responses:
         '200':
           description: The queue, in `queue_rank` order
@@ -187,10 +187,12 @@ paths:
     post:
       tags: [Reviews]
       operationId: reviewLoan
-      summary: Approve or reject a loan in the review queue
+      summary: Confirm or dismiss the flag on a loan in the review queue
       description: |
         Only loans in that release's review queue can be reviewed. A review records the analyst's
         judgment of the flag; it does not change the loan, its score or the list.
+        `confirm`: the drivers make sense and the loan is worth watching.
+        `dismiss`: the drivers look wrong or misleading; a reason is required. Reasons are read when the model is retrained.
         A new decision on the same loan and release replaces the previous one, and both are kept in the history.
         The SQLite file is copied to S3 right after the decision is saved.
       parameters:
@@ -223,7 +225,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '422':
-          description: Invalid body, for example a rejection without a reason
+          description: Invalid body, for example a dismissal without a reason
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -650,14 +652,14 @@ components:
       required: [release, decision]
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        decision: {type: string, enum: [approve, reject]}
+        decision: {type: string, enum: [confirm, dismiss]}
         reason:
           type: string
           minLength: 10
           maxLength: 1000
-          description: Required when `decision` is `reject`
+          description: Required when `decision` is `dismiss`
       if:
-        properties: {decision: {const: reject}}
+        properties: {decision: {const: dismiss}}
       then:
         required: [reason]
 
@@ -667,7 +669,7 @@ components:
       properties:
         loan_id: {type: string}
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        decision: {type: string, enum: [approve, reject]}
+        decision: {type: string, enum: [confirm, dismiss]}
         reason: {type: [string, 'null']}
         reviewer: {type: string, format: email}
         decided_at: {type: string, format: date-time}

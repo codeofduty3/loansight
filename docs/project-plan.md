@@ -617,7 +617,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] Find a loan and the release selector on every page
-- [ ] Payment-trouble list; hidden-risk list with the review queue (a reason is required to reject); loan detail
+- [ ] Payment-trouble list; hidden-risk list with the review queue (confirm or dismiss each flag; a reason is required to dismiss); loan detail
 - [ ] Talks only to the API
 
 **Done when:** all three pages work against the API on the fixture, with an AppTest for each.

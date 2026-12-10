@@ -245,7 +245,7 @@ Duration: 3:00
 **Application.** A private Streamlit app. Every page has a release selector (replay March 2022 – June 2025, outcomes so far through March 2026, live June 2026) and a **Find a loan** box that opens any loan, on a list or not.
 
 1. **Payment-trouble list:** counts by tier, a movement table since the previous release (newly late, worse, recovered, defaulted, paid off), counts by state or other group; clicking a number lists those loans, with a CSV download.
-2. **Hidden-risk list:** the 50-loan review queue with probabilities, top drivers and approve or reject; the full watch list by group.
+2. **Hidden-risk list:** the 50-loan review queue with probabilities, top drivers and confirm or dismiss for each flag; the full watch list by group.
 3. **Loan detail:** why it was flagged (or where it stands if on neither list), details, 36 months of payments, history across releases and the Risk Explainer.
 4. **Portfolio dashboard**, 5. **Fairness view**, 6. **Ask LoanSight** (chat that shows the SQL behind each answer), 7. **Releases and model**.
 
