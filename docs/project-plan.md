@@ -65,7 +65,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 | Mon Dec 7 (tonight) | Move `data-engineering` in as `pipeline/` (S4) | Move `kahan/ai-service` in as `ai/` (S4) | ~~Repo, CI, protection (S1, S3, S5)~~ done · board (S1) |
 | Tue Dec 8 | Ingestion to the final design (D1) · measure one release (D2) | LiteLLM, drop `/score` (A1) · response shape and fallback (A3) | Serving contract and fixture (S2) · rules engine (R1) |
 | Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · 14-release dry run (R3) · API skeleton (P1) · Terraform (I1) |
-| Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–3 (U1) · `deploy.yml` (I3) |
+| Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–4 (U1) · `deploy.yml` (I3) |
 | Fri Dec 11 morning | Processing instance on AWS (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
 | Fri Dec 11 noon | **Feature freeze** | | |
 | Fri Dec 11 afternoon | End-to-end on staging and bug bash (T1, everyone) · promote to `main` (T2) · cost report (Z1, Kahan) · docs and README (Z2) · video (Z3) · final report (Z4) · **submit** | | |
@@ -607,7 +607,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 ## M6 App (Dany)
 
-### U1 App pages 1–3: lists and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
+### U1 App pages 1–4: lists, confirmed loans and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
 **Owner:** Dany · **Due:** Dec 10 · **Milestone:** M6 App · **Labels:** P0, area:app · **Depends on:** P1
 
 **Goal:** analysts can work both lists and open any loan.
@@ -625,7 +625,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Done when:** all four pages (the three above plus confirmed loans) work against the API on the fixture, with an AppTest for each.
 
-### U2 App pages 4–7: portfolio, fairness, Ask, releases ([#37](https://github.com/codeofduty3/loansight/issues/37))
+### U2 App pages 5–8: portfolio, fairness, Ask, releases ([#37](https://github.com/codeofduty3/loansight/issues/37))
 **Owner:** Dany · **Due:** Dec 11 (morning) · **Milestone:** M6 App · **Labels:** P1, area:app · **Depends on:** U1, P3, R4
 
 **Goal:** the rest of the app, including the design-check result.
@@ -637,7 +637,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check)
 
-**Done when:** all seven pages work on staging.
+**Done when:** all eight pages work on staging.
 
 ## M7 Deployment
 
