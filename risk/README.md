@@ -9,6 +9,7 @@
 | `design_check.py`: the 14-release check and decision rule 0 | R3, R4 | `gold/design_check` |
 | `watchlist.py`: both lists, the review queue, list movement | R5 | `gold/watchlist`, `gold/list_movement` |
 | `fairness.py` | R5 | `gold/fairness_report` |
+| `analysis/tier_order.py`: evidence for the order within a tier ([`docs/model.md` 6.1.1](../docs/model.md#611-evidence-for-the-tiers-and-their-order)); not part of the package | R1 | `analysis/tier_order_results.txt` |
 
 The Airflow tasks in `pipeline/` call these functions (issue D7). Keep them free of Airflow imports, so they run the same way in tests, in notebooks and in the DAG.
 

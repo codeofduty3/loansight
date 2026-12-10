@@ -358,10 +358,11 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] R1–R4, R9 and tiers 1–4 in `risk/loansight_risk/rules.py`, with `rules_version` and the `tier_reason` text
-- [ ] Order within a tier: most recent late payment, then lowest credit score
+- [ ] Order within a tier, per [`docs/model.md` 6.1](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#61-payment-trouble-list): tier 2 puts loans in forbearance first, tier 4 sorts by late months in the last 12 first, then most recent late payment and lowest credit score in every tier
+- [ ] The same order in `tests/fixtures/build_fixture.py` (rank), the `rank` description in `common/loansight_common/schemas.py` and and `docs/api/openapi.yaml`
 - [ ] Unit tests for each rule and tier boundary
 
-**Done when:** on the sample, the tier shares and default rates match notebook 09.
+**Done when:** on the sample, the tier shares and default rates match notebook 09, and the defaults in the top 10% of tiers 2 and 4 match [`docs/model.md` 6.1.1](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#611-evidence-for-the-tiers-and-their-order).
 
 ### R2 Retrain, calibration, champion check, scoring ([#21](https://github.com/codeofduty3/loansight/issues/21))
 **Owner:** Dany · **Due:** Dec 9 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R1

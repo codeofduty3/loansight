@@ -1,6 +1,6 @@
 # Model and the two lists
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** the design spec as submitted with the proposal (Dec 6, 2026); update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** the design spec as submitted with the proposal (Dec 6, 2026), with the order within a tier changed on Dec 10 (Section 6.1.1); update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
@@ -134,7 +134,7 @@ These stay in `loan_snapshots` and appear in the API's loan detail, but are not 
 
 ### 6.1 Payment-trouble list
 
-A loan has payment trouble (**rule R9**) if it is 30+ days late now, was late in any of the last 12 months, or is in forbearance now or was in the last 6 months. The list is ordered by tier, then by most recent late payment, then by lowest credit score:
+A loan has payment trouble (**rule R9**) if it is 30+ days late now, was late in any of the last 12 months, or is in forbearance now or was in the last 6 months. Each loan gets the first tier it meets:
 
 | Tier | Condition | Share of the list | Default in next 12 months (2024 test) |
 |---|---|---|---|
@@ -142,6 +142,63 @@ A loan has payment trouble (**rule R9**) if it is 30+ days late now, was late in
 | 2 | 30 days late now | 22% | 21% |
 | 3 | In forbearance now or in the last 6 months | 2% | 14% |
 | 4 | Current now, late in the last 12 months | 68% | 6% |
+
+**Order within a tier.** **Planned (R1, [#20](https://github.com/codeofduty3/loansight/issues/20), not built yet).** Each tier has its own sort key. Every key uses columns already in `gold.loan_snapshots`:
+
+| Tier | Sorted by, in order |
+|---|---|
+| 1 | Most recent late payment (`months_since_last_late`), then lowest `credit_score` |
+| 2 | In forbearance now first (`in_forbearance_now`), then most recent late payment, then lowest `credit_score` |
+| 3 | Most recent late payment, then lowest `credit_score` |
+| 4 | Most late months in the last 12 (`late_months_12m`), then most recent late payment, then lowest `credit_score` |
+
+| Proposal | Planned | Why |
+|---|---|---|
+| Every tier sorted by most recent late payment, then lowest credit score | Tier 2 puts loans in forbearance first; tier 4 sorts by late months in the last 12 first | Both splits hold in every year from 2021 to 2025. The top 10% of tier 4 then holds 32% more defaults, and the top 10% of tier 2 holds 20% more (Section 6.1.1) |
+
+#### 6.1.1 Evidence for the tiers and their order
+
+**Data:** the 18 quarter-end releases from March 2021 to June 2025, which are every release with a complete 12-month outcome in data through June 2026. Same 20% loan sample and definitions as notebook 09: 36,726,685 loan-releases and 226,514 defaults. Source: [`risk/analysis/tier_order.py`](../risk/analysis/tier_order.py), run on 2026-12-10; full output in [`tier_order_results.txt`](../risk/analysis/tier_order_results.txt). Its 2024 figures match the tier table above.
+
+**What separates risk inside a tier** (default rate in the next 12 months, %):
+
+| Group | 2021 | 2022 | 2023 | 2024 | 2025 | All 18 releases (95% interval) |
+|---|---|---|---|---|---|---|
+| Tier 2, in forbearance now | 23.4 | 31.6 | 41.1 | 43.3 | 43.7 | 33.1 (32.2–33.9) |
+| Tier 2, not in forbearance | 9.6 | 15.0 | 20.2 | 20.8 | 22.9 | 18.8 (18.6–18.9) |
+| Tier 4, 1 late month in the last 12 | 0.8 | 1.1 | 1.8 | 2.3 | 2.5 | 1.6 (1.6–1.7) |
+| Tier 4, 2 late months | 1.8 | 2.8 | 4.5 | 5.2 | 5.6 | 4.1 (3.9–4.2) |
+| Tier 4, 3 late months | 2.4 | 4.5 | 6.6 | 8.1 | 8.6 | 6.2 (6.1–6.4) |
+| Tier 4, 4+ late months | 3.7 | 6.9 | 12.8 | 15.1 | 15.7 | 11.7 (11.6–11.9) |
+
+Forbearance does not sort tier 1: loans in forbearance defaulted less often than the rest of tier 1 in 2021–2022 and more often in 2024–2025.
+
+**Defaults caught near the top of each tier**, current order against the planned one, each release ranked on its own and summed over the 18 releases:
+
+| Where | Current order | Planned order | Change | Change by year, 2021 → 2025 |
+|---|---|---|---|---|
+| Tier 2, top 10% | 5,590 | 6,713 | +20% | +26%, +27%, +19%, +18%, +14% |
+| Tier 2, top 25% | 13,634 | 14,842 | +9% | +24%, +12%, +7%, +7%, +5% |
+| Tier 4, top 10% | 9,194 | 12,094 | +32% | +19%, +17%, +33%, +37%, +36% |
+| Tier 4, top 25% | 17,848 | 21,658 | +21% | +25%, +15%, +20%, +25%, +20% |
+| Whole list, top 10% | 69,503 | 70,524 | +1.5% | |
+| Whole list, top 50% | 140,168 | 143,707 | +2.5% | |
+
+Tiers 1 and 3 keep their order, so their results do not change. The gain over the whole list is small because the tiers already put the riskiest loans first; the gain is for an analyst working down a tier.
+
+**Payment history R9 leaves out.** Loans with clean payment records can still have older trouble. None of it is risky enough to add to R9 (default rate in the next 12 months, all 18 releases):
+
+| Clean-record loans with | Loan-releases | Default rate | Decision |
+|---|---|---|---|
+| A repayment or trial plan now (field 102 = `R` or `T`) | 195 | 14.9% (10.6–20.5) | Not added: 29 defaults out of 226,514, and it needs a new `gold.loan_snapshots` column |
+| Modification (field 42 = `Y`) | 33,545 | 2.1% | Left to the model, which uses `modified` |
+| A repayment or trial plan 12–36 months ago | 41,105 | 2.3% | Left to the model |
+| Forbearance 6–11 months ago | 15,778 | 0.9% | Left to the model; keeps R9's 6-month forbearance window |
+| Forbearance 12–36 months ago | 236,988 | 1.4% | Left to the model |
+| Late 12–17 months ago | 342,708 | 1.1% | Left to the model |
+| None of the above in 3 years | 34,295,517 | 0.18% | 85% of the defaults R9 misses come from these loans |
+
+Sorting by a repayment or trial plan first would add under 100 defaults to the top 10% of any tier (`new + plan now first` in the results file), so it is not planned either.
 
 ### 6.2 Hidden-risk list
 
@@ -228,6 +285,8 @@ All comparisons give the model a list of the **same length** as the rule or rank
 | List size (K)? | Payment-trouble list: every R9 loan, in tier order. Hidden-risk list: top 0.5% of loans with clean payment records | Finding 4: the list is thin (1 in 37 default), so it stays short. Only 50 loans per release (the highest-ranked new ones) go to analyst review |
 | Cured loans? | Eligible again; their history shows in `ever_late` and `months_since_late` | Section 2 |
 | Forbearance as its own flag? | Yes: part of R9, and tier 3 | Finding 1 (R4) and Section 6.1 |
+| Order within a tier? | Its own key per tier: tier 2 puts loans in forbearance first; tier 4 sorts by late months in the last 12 first; then most recent late payment and lowest credit score | Section 6.1.1: holds in every year from 2021 to 2025 (decided 2026-12-10) |
+| Add repayment and trial plans (field 102 `R`, `T`) or older payment trouble to R9? | No | Section 6.1.1: a plan now is too rare to matter; the older trouble defaults at 0.9–2.3% and the model already uses it |
 | Newer vintages? Sample? | Every loan from 2019 Q1 onward, with new acquisition quarters added as published; no sampling | Team decision, December 2026; the 20% sample was a prototype budget choice |
 | One model or rules? | Rules for loans with payment trouble; model for loans with clean records | Findings 3 and 4; kept only if the design check passes |
 | Training window? | Rolling 8 releases, not growing | Finding 2: an unusual period carried into later years |
