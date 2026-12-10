@@ -10,5 +10,5 @@ Closes #
 - [ ] Targets `staging` (only `staging` or `hotfix/*` may target `main`)
 - [ ] No secrets, `.env` files, data files or model binaries
 - [ ] If the API, a table schema or `docs/api/openapi.yaml` changed, the others match and the affected owners are reviewers
-- [ ] Docs updated (the component README or the `docs/*.md` page this issue owns)
+- [ ] Docs updated: the `docs/*.md` section this issue owns, following [Writing a docs section](https://github.com/codeofduty3/loansight/blob/staging/docs/README.md#writing-a-docs-section) (or the component README)
 - [ ] For app changes: a screenshot below

@@ -56,7 +56,7 @@ On every PR into `staging` or `main`:
 - **Contracts change in one PR.** If you change `docs/api/openapi.yaml`, a schema in `common/`, or the serving file layout, change the code on both sides in the same PR and add the other owners as reviewers.
 - **No secrets, data or binaries in Git.** Use `.env` files (from each `.env.example`), Streamlit secrets, or GitHub environment secrets. Data, models and Terraform state go in S3.
 - **Tests come with the code.** Every component must have tests, and CI fails a component with none. Data code needs edge-case tests (forbearance, prepayment, cured loans, point-in-time).
-- **Docs come with the code.** Each issue names the `docs/*.md` page it updates.
+- **Docs come with the code.** Each issue names the `docs/*.md` section it fills in; write it in the same PR, following [Writing a docs section](docs/README.md#writing-a-docs-section).
 - **`research/` is read-only history.** If production code needs something from a notebook, move it into `common/` with tests.
 
 ## Adding a component
