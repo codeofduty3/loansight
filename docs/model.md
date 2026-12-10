@@ -145,7 +145,7 @@ A loan has payment trouble (**rule R9**) if it is 30+ days late now, was late in
 
 ### 6.2 Hidden-risk list
 
-Among loans that R9 does not flag, the **top 0.5% by calibrated model probability** in that release. In the 2024 test, 2.74% of those loans defaulted (1 in 37), against 1.28% for the risk-points ranking and a 0.24% base rate. With every loan that is about 55,000 loans per release, so it is a watch list; analysts review only a queue of the 50 highest-ranked loans new to the list each release.
+Among loans that R9 does not flag, the **top 0.5% by calibrated model probability** in that release. In the 2024 test, 2.74% of those loans defaulted (1 in 37), against 1.28% for the risk-points ranking and a 0.24% base rate. With every loan that is about 55,000 loans per release, so it is a watch list; analysts review only a queue of the 50 highest-ranked loans new to the list each release (including loans that moved over from the payment-trouble list) that have no review yet. Each loan an analyst confirms or dismisses leaves the queue and the next new loan takes its place; confirmed loans are tracked on their own page.
 
 **Risk points** (the simple ranking the model must beat): one point each for credit score under 660, DTI over 45% and LTV over 95%; most points first, then lowest credit score. If the model stops beating it, the list uses risk points instead (Section 8, rule 2).
 

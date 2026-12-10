@@ -359,7 +359,7 @@
 </td><td colspan="1" rowspan="1"><p>Retry with backoff, then the same model on OpenRouter, then a template explanation from the loan&#39;s facts (for chat, the query results without a narrative); a failed retrain keeps the previous model</p>
 </td></tr>
 </table>
-<p><strong>Human review.</strong> Each release, analysts approve or reject a queue of the 50 highest-ranked hidden-risk loans new to the list, with a reason required to reject. A review records the analyst&#39;s judgment; it does not change the loan, its score or the list. The payment-trouble list needs no approval: the rule decides membership. Queries above a cost threshold need confirmation, and low-confidence answers are labeled.</p>
+<p><strong>Human review.</strong> Each release, analysts confirm or dismiss the flags in a queue of the 50 highest-ranked hidden-risk loans new to the list, with a reason required to dismiss. A reviewed loan leaves the queue and the next new loan takes its place; confirmed loans are tracked on their own page with what happened to them since. A review records the analyst&#39;s judgment; it does not change the loan, its score or the list. The payment-trouble list needs no review: the rule decides membership. Queries above a cost threshold need confirmation, and low-confidence answers are labeled.</p>
 
 
       </google-codelab-step>
@@ -369,7 +369,7 @@
 <p><strong>Application.</strong> A private Streamlit app. Every page has a release selector (replay March 2022 – June 2025, outcomes so far through March 2026, live June 2026) and a <strong>Find a loan</strong> box that opens any loan, on a list or not.</p>
 <ol type="1">
 <li><strong>Payment-trouble list:</strong> counts by tier, a movement table since the previous release (newly late, worse, recovered, defaulted, paid off), counts by state or other group; clicking a number lists those loans, with a CSV download.</li>
-<li><strong>Hidden-risk list:</strong> the 50-loan review queue with probabilities, top drivers and approve or reject; the full watch list by group.</li>
+<li><strong>Hidden-risk list:</strong> the 50-loan review queue with probabilities, top drivers and confirm or dismiss for each flag; the full watch list by group.</li>
 <li><strong>Loan detail:</strong> why it was flagged (or where it stands if on neither list), details, 36 months of payments, history across releases and the Risk Explainer.</li>
 <li><strong>Portfolio dashboard</strong>, 5. <strong>Fairness view</strong>, 6. <strong>Ask LoanSight</strong> (chat that shows the SQL behind each answer), 7. <strong>Releases and model</strong>.</li>
 </ol>
