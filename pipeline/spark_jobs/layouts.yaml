@@ -47,6 +47,7 @@ layouts:
       msa: {pos: 32, type: msa}
       mi_pct: {pos: 34, type: rate}      # blank = no MI; gold treats blank as 0
       amortization_type: {pos: 35, type: string}
+      prepayment_penalty: {pos: 36, type: string}    # Y/N; kept in gold (model.md 4.7)
       special_eligibility: {pos: 79, type: string}   # e.g. HomeReady
       high_balance: {pos: 87, type: string}          # Y/N
     performance:                         # one row per loan-month

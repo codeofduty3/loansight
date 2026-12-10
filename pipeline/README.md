@@ -99,6 +99,9 @@ s3://<bucket>/
     fannie_origination/acq_quarter=2019Q1/*.parquet      typed, one row per loan
     fannie_performance/acq_quarter=2019Q1/*.parquet      typed, one row per loan-month
     _state/fannie_mae/2019Q1.json                        per-month row counts + fingerprints
+  gold/
+    loan_snapshots/release=2026-06/*.parquet             one row per eligible loan at the release
+    loan_outcomes/release=2026-03/*.parquet              its 12-month outcome, refreshed each release
   manifests/<release>.json                               per quarter: file, size, SHA-256,
   manifests/latest.json                                  row count, silver check results
 ```
@@ -117,7 +120,16 @@ under 1% of past rows rewrites the quarter, anything bigger, a missing past
 month, or an active loan vanishing without a zero-balance code stops the run —
 and `dq_silver` checks the written output (row count matches the file, one row
 per loan-month, nulls under their limits, values in range). Silver is written
-to a temporary path and moved into place only after the checks pass. Tasks
+to a temporary path and moved into place only after the checks pass.
+
+**Gold (proposal 5.4):** `spark_jobs/gold_fannie_mae.py` builds release t's
+`loan_snapshots` and refreshes `loan_outcomes` for the four releases before t
+(D7 wires it into the DAG). The label and feature definitions live in
+`../common/loansight_common/` — docker-compose mounts `../common` at
+`/opt/airflow/common` so the job can import them — and `dq_gold` recomputes a
+sample of written loans with those functions, reading only months up to t, so
+a run that passes has proven the point-in-time rule and that the Spark mirror
+matches the shared definition. Tables and columns: `../docs/data.md`. Tasks
 retry 3 times with exponential backoff (the Spark job once), and failures are
 logged by `on_failure_alert` in `src/loansight/airflow_common.py` (add Slack or
 email there).
@@ -129,7 +141,7 @@ docker-compose.yaml      Postgres, Airflow (api-server, scheduler, dag-processor
 docker/Dockerfile        one image for Airflow and Spark (same Python and PySpark everywhere)
 dags/                    fannie_release.py, hmda_bronze.py
 src/loansight/           config, API clients, S3 + manifest helpers
-spark_jobs/              silver_fannie_mae.py, bronze_hmda.py, layouts.yaml, common.py (S3 settings)
+spark_jobs/              silver_fannie_mae.py, gold_fannie_mae.py, bronze_hmda.py, layouts.yaml, common.py
 tests/                   unit tests + end-to-end test with mocked S3/APIs
 ```
 
@@ -142,7 +154,7 @@ is where files are unzipped before Spark reads them.
 ```bash
 pip install "apache-airflow==3.1.7" apache-airflow-providers-apache-spark pyspark boto3 moto responses pytest \
   --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.1.7/constraints-3.11.txt
-PYTHONPATH=src:spark_jobs pytest -q tests/test_units.py tests/test_fannie_release.py tests/test_silver_fannie.py
+PYTHONPATH=src:spark_jobs pytest -q tests/test_units.py tests/test_fannie_release.py tests/test_silver_fannie.py tests/test_gold_fannie.py
 PYTHONPATH=src python tests/e2e_local.py     # runs both DAGs against mocked S3 + APIs, Spark in local mode
 ```
 

@@ -34,7 +34,6 @@ spark-submit silver_fannie_mae.py --zip /opt/shared/landing/fannie_mae/<r>/2019Q
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import sys
 import zipfile
@@ -42,11 +41,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-from common import build_spark, local_uri, write_metrics
+from common import Fs, build_spark, local_uri, write_metrics
 
 EXIT_LAYOUT = 2
 EXIT_RECONCILE = 4
@@ -120,69 +119,6 @@ def next_month(m: str) -> str:
     y, mo = int(m[:4]), int(m[5:7])
     y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
     return f"{y:04d}-{mo:02d}"
-
-
-# ---------------------------------------------------------------- Hadoop FS --
-# The same code must work on s3a:// (the lake) and file:// (the integration
-# test), so all moves go through Hadoop's FileSystem instead of boto3/os.
-
-
-class Fs:
-    def __init__(self, spark: SparkSession, root_uri: str):
-        self.jvm = spark._jvm
-        self._path = self.jvm.org.apache.hadoop.fs.Path
-        self.fs = self._path(root_uri).getFileSystem(spark._jsc.hadoopConfiguration())
-
-    def path(self, uri: str):
-        return self._path(uri)
-
-    def exists(self, uri: str) -> bool:
-        return self.fs.exists(self.path(uri))
-
-    def delete(self, uri: str) -> None:
-        self.fs.delete(self.path(uri), True)
-
-    def replace(self, tmp_uri: str, live_uri: str) -> None:
-        """Move a finished tmp directory into place (the swap)."""
-        live = self.path(live_uri)
-        self.fs.delete(live, True)
-        self.fs.mkdirs(live.getParent())
-        if not self.fs.rename(self.path(tmp_uri), live):
-            raise RuntimeError(f"rename failed: {tmp_uri} -> {live_uri}")
-
-    def move_files_into(self, tmp_uri: str, live_uri: str) -> int:
-        """Append: move the tmp directory's data files into the live partition.
-        Spark part-file names contain a per-job UUID, so they never collide."""
-        live = self.path(live_uri)
-        self.fs.mkdirs(live)
-        moved = 0
-        for status in self.fs.listStatus(self.path(tmp_uri)):
-            name = status.getPath().getName()
-            if name.startswith("_"):  # _SUCCESS marker
-                continue
-            if not self.fs.rename(status.getPath(), self._path(live, name)):
-                raise RuntimeError(f"rename failed: {name} -> {live_uri}")
-            moved += 1
-        self.fs.delete(self.path(tmp_uri), True)
-        return moved
-
-    def read_json(self, uri: str) -> dict | None:
-        if not self.exists(uri):
-            return None
-        stream = self.fs.open(self.path(uri))
-        try:
-            text = self.jvm.org.apache.commons.io.IOUtils.toString(stream, "UTF-8")
-        finally:
-            stream.close()
-        return json.loads(text)
-
-    def write_json(self, uri: str, body: dict) -> None:
-        self.fs.mkdirs(self.path(uri).getParent())
-        out = self.fs.create(self.path(uri), True)
-        try:
-            out.write(bytearray(json.dumps(body, indent=2, default=str).encode()))
-        finally:
-            out.close()
 
 
 # ------------------------------------------------------------------- the job --

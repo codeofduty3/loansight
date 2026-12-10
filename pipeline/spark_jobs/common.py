@@ -1,4 +1,6 @@
-"""Shared Spark setup: SparkSession with S3 (s3a) settings taken from the environment."""
+"""Shared Spark-job helpers: the SparkSession (S3/s3a settings from the
+environment) and the Hadoop FileSystem wrapper the silver and gold jobs use
+for their write-to-temp-then-swap moves."""
 
 from __future__ import annotations
 
@@ -7,6 +9,67 @@ import os
 from pathlib import Path
 
 from pyspark.sql import SparkSession
+
+
+class Fs:
+    """Hadoop FileSystem operations that work the same on s3a:// (the lake)
+    and file:// (the integration tests), so jobs never need boto3/os."""
+
+    def __init__(self, spark: SparkSession, root_uri: str):
+        self.jvm = spark._jvm
+        self._path = self.jvm.org.apache.hadoop.fs.Path
+        self.fs = self._path(root_uri).getFileSystem(spark._jsc.hadoopConfiguration())
+
+    def path(self, uri: str):
+        return self._path(uri)
+
+    def exists(self, uri: str) -> bool:
+        return self.fs.exists(self.path(uri))
+
+    def delete(self, uri: str) -> None:
+        self.fs.delete(self.path(uri), True)
+
+    def replace(self, tmp_uri: str, live_uri: str) -> None:
+        """Move a finished tmp directory into place (the swap)."""
+        live = self.path(live_uri)
+        self.fs.delete(live, True)
+        self.fs.mkdirs(live.getParent())
+        if not self.fs.rename(self.path(tmp_uri), live):
+            raise RuntimeError(f"rename failed: {tmp_uri} -> {live_uri}")
+
+    def move_files_into(self, tmp_uri: str, live_uri: str) -> int:
+        """Append: move the tmp directory's data files into the live partition.
+        Spark part-file names contain a per-job UUID, so they never collide."""
+        live = self.path(live_uri)
+        self.fs.mkdirs(live)
+        moved = 0
+        for status in self.fs.listStatus(self.path(tmp_uri)):
+            name = status.getPath().getName()
+            if name.startswith("_"):  # _SUCCESS marker
+                continue
+            if not self.fs.rename(status.getPath(), self._path(live, name)):
+                raise RuntimeError(f"rename failed: {name} -> {live_uri}")
+            moved += 1
+        self.fs.delete(self.path(tmp_uri), True)
+        return moved
+
+    def read_json(self, uri: str) -> dict | None:
+        if not self.exists(uri):
+            return None
+        stream = self.fs.open(self.path(uri))
+        try:
+            text = self.jvm.org.apache.commons.io.IOUtils.toString(stream, "UTF-8")
+        finally:
+            stream.close()
+        return json.loads(text)
+
+    def write_json(self, uri: str, body: dict) -> None:
+        self.fs.mkdirs(self.path(uri).getParent())
+        out = self.fs.create(self.path(uri), True)
+        try:
+            out.write(bytearray(json.dumps(body, indent=2, default=str).encode()))
+        finally:
+            out.close()
 
 
 def build_spark(app_name: str) -> SparkSession:
