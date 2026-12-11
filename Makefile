@@ -7,7 +7,7 @@ AWS_ENV = eval "$$(aws configure export-credentials --format env 2>/dev/null)";
 COMPONENTS := common risk api app pipeline ai
 PRESENT := $(foreach c,$(COMPONENTS),$(if $(wildcard $(c)/pyproject.toml $(c)/requirements-dev.txt $(c)/requirements.txt),$(c)))
 
-.PHONY: help setup lint format links test test-repo $(addprefix test-,$(COMPONENTS)) fixture fixture-pull fixture-inputs-push fixture-hmda api app tf-check clean
+.PHONY: help setup lint format links test test-repo $(addprefix test-,$(COMPONENTS)) fixture fixture-pull fixture-inputs-push api app tf-check clean
 
 help:  ## List the targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -57,11 +57,6 @@ fixture-inputs-push: $(TOOLS)/bin/ruff  ## Push changed fixture inputs (a new sa
 	$(DVC) add $(FIXTURES)/inputs
 	$(AWS_ENV) $(DVC) push $(FIXTURES)/inputs.dvc
 	@echo "Commit $(FIXTURES)/inputs.dvc"
-
-fixture-hmda:  ## Pull the HMDA metro counts for the fairness bands into tests/fixtures/inputs/hmda_msa (a few GB streamed)
-	@[ -x common/.venv/bin/python ] || $(PY) -m venv common/.venv
-	common/.venv/bin/python -m pip install -q -e './common[dev]'
-	common/.venv/bin/python $(FIXTURES)/pull_hmda.py 2024 2025 --out $(FIXTURES)/inputs/hmda_msa
 
 api:  ## Run the API locally on :8000 (needs api/.env)
 	cd api && .venv/bin/uvicorn loansight_api.main:app --reload --port 8000

@@ -1,6 +1,6 @@
 # Data
 
-**Owner:** Julio · **Written in issues:** D1–D6 · **Status:** sources, bronze, silver and gold written (D4, #16); serving file schema written (S2), `export_serving` (D7) and HMDA context (D6) still planned
+**Owner:** Julio · **Written in issues:** D1–D6 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2), `export_serving` (D7) still planned
 
 Where the data comes from, how it moves through bronze, silver and gold, and the checks that stop a bad run.
 
@@ -13,7 +13,7 @@ Two sources, each watched by its own Airflow DAG ([`../pipeline/dags/`](../pipel
 | Source | What it is | How we get it | Refresh | Bronze path |
 |---|---|---|---|---|
 | Fannie Mae Single-Family Loan Performance | One zip per acquisition quarter (2019Q1 → newest): acquisition and monthly performance records, pipe-delimited, no header, 114 fields | `fannie_release` DAG: OAuth client-credentials token, then a fresh signed link per file (links expire in ~1 h); or a drop folder when there are no API credentials | Checked daily; every quarterly file is rewritten at each quarterly release | `bronze/fannie_mae/zip/{release}/{yyyyQq}.zip` |
-| HMDA (CFPB Data Browser) | One loan-application (LAR) CSV per state and year, our loan filters applied | `hmda_bronze` DAG: CSV endpoint per state, 4 downloads at a time | Checked hourly for revised 2019–2021 datasets and newly published years | `bronze/hmda/csv/year={y}/version={v}/state={ST}.csv` |
+| HMDA (CFPB Data Browser) | One loan-application (LAR) CSV per state and year, our loan filters applied | `hmda_bronze` DAG: CSV endpoint per state, 4 downloads at a time | Checked hourly for revised 2019–2025 datasets (`HMDA_YEARS`) and newly published years | `bronze/hmda/csv/year={y}/version={v}/state={ST}.csv` |
 
 **Differs from the proposal:**
 
@@ -41,7 +41,7 @@ Typed, checked, still one row per source record. Written by [`../pipeline/spark_
 | `silver/fannie_origination` | Loan (its earliest reporting month's values) | `fannie_release` (silver step) | `acq_quarter`; sorted by `loan_id` | [below](#silverfannie_origination) |
 | `silver/fannie_performance` | Loan × reporting month | `fannie_release` (silver step) | `acq_quarter`; sorted by `loan_id`, `period` | [below](#silverfannie_performance) |
 | `silver/_state/fannie_mae/{yyyyQq}.json` | Quarter (not a table): per-month row counts and fingerprints that `reconcile_months` compares against | `fannie_release` (silver step) | — | — |
-| `silver/hmda_clean` | **Planned (D6, #18, not built yet).** One row per application; keeps `applicant_age_above_62` for [HMDA context](#hmda-context) | `hmda_bronze` (D6) | — | D6 |
+| `silver/hmda_clean` | Application in the studied universe: conventional (`loan_type` 1) home-purchase or refinance (`loan_purpose` 1, 31, 32) with an outcome (`action_taken` 1–5); keeps `applicant_age_above_62` for [HMDA context](#hmda-context) | [`silver_hmda.py`](../pipeline/spark_jobs/silver_hmda.py) (`spark_silver` in `hmda_bronze`) | `hmda_year`; sorted by `state_code`, `msa` | [below](#silverhmda_clean) |
 
 Field numbers below are positions in Fannie Mae's November 2026 glossary ([model.md section 4](model.md) maps them in full).
 
@@ -100,6 +100,23 @@ Field numbers below are positions in Fannie Mae's November 2026 glossary ([model
 | All 114 fields typed into silver | The 13 performance and 25 origination columns above; the rest stay in bronze | Only these feed the gold tables and the app; bronze keeps everything for reprocessing |
 | One fixed layout | A layout registry (`layouts.yaml`) keyed by field count; glossary positions 111–114 dropped | The glossary has 118 positions for 114 fields, and 111–114 are empty or sparse in every file checked (D3, against the real 2019Q1 file of `r-2026Q2`) |
 
+### `silver/hmda_clean`
+
+One row per application in the studied universe (the filters in the table above); category columns keep HMDA's codes and labels exactly as published. The bronze download already filters to conventional loans (`loan_types=1` — the CSV endpoint takes at most two filters per request), so the purpose and outcome filters are applied here.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `hmda_year` | int | Activity year (partition) |
+| `state_code` | string | Two-letter state code |
+| `county_code` | string | Five-digit county FIPS |
+| `msa` | string | Metro code (`derived_msa-md`; `99999` = outside any metro) |
+| `action_taken` | code | `1` originated, `2` approved not accepted, `3` denied, `4` withdrawn, `5` closed incomplete |
+| `loan_purpose` | code | `1` home purchase, `31` refinance, `32` cash-out refinance |
+| `derived_race` | string | HMDA's derived race label, for example `White`, `Joint`, `Race Not Available` |
+| `derived_ethnicity` | string | HMDA's derived ethnicity label |
+| `applicant_age_above_62` | string | `Yes` / `No`, or `8888` / `NA` when no age was reported — kept exactly as published; what counts as known is decided in [HMDA context](#hmda-context) |
+| `_hmda_version` | string | The bronze version fingerprint the row came from |
+
 ## Gold tables
 
 What the model trains on and the app reads. The label, eligibility and feature **definitions live in [`../common/loansight_common/`](../common/loansight_common/)** (`labels.py`, `features.py`): plain Python that notebooks, the API and tests import. The Spark job [`../pipeline/spark_jobs/gold_fannie_mae.py`](../pipeline/spark_jobs/gold_fannie_mae.py) mirrors them at scale, and its `dq_gold` step recomputes a sample of written loans with the common functions, reading only months up to the release — so the Spark mirror cannot drift from the definition, and the point-in-time rule (a snapshot uses months ≤ t only) is checked on every run. The rules themselves are [model.md](model.md) sections 2–5; D7 (#19) wires the job into the `fannie_release` DAG.
@@ -111,7 +128,7 @@ One run builds release t's snapshot and refreshes `loan_outcomes` for the four r
 | `gold/loan_snapshots/release={t}` | Eligible loan × release: a row exists at t, the loan has not exited (`zero_balance_code` null) and is not in default at t; a cured loan is eligible again | `build_snapshot` in `gold_fannie_mae.py` | `silver/fannie_performance` (months t−35 … t), `silver/fannie_origination` | Julio |
 | `gold/loan_outcomes/release={t'}` | Loan snapshotted at t′: what happened in months t′+1 … t′+12, `so_far` until the window closes | `build_outcomes` in `gold_fannie_mae.py` | `silver/fannie_performance`, the t′ snapshot's loan ids | Julio |
 | `gold/watchlist`, `gold/list_movement`, `gold/loan_flags`, `gold/fairness_report`, `gold/model_registry` | **Planned (S3/R1–R5, not built yet).** The risk and reporting tables; columns per [Serving file](#serving-file) and proposal 5.4 | risk jobs (D7 wires them) | `loan_snapshots`, `loan_outcomes`, model scores | Dany |
-| `gold/hmda_context` | **Planned (D6, #18, not built yet.)** Metro × HMDA year, see [HMDA context](#hmda-context) | D6 | `silver/hmda_clean` | Julio |
+| `gold/hmda_context/hmda_year={y}` | Metro × HMDA year, see [HMDA context](#hmda-context) | [`gold_hmda.py`](../pipeline/spark_jobs/gold_hmda.py) (`spark_gold` in `hmda_bronze`) | `silver/hmda_clean` | Julio |
 
 ### `gold/loan_snapshots`
 
@@ -345,6 +362,8 @@ Every check that can stop a run, in the order it runs. A failed check leaves the
 | `reconcile_months` | Silver | Every already-loaded month still matches silver: per-month row counts and order-independent fingerprints (sum of `xxhash64` over the typed row). Appends only new months; past-row changes ≤ 1% rewrite the quarter; a bigger change, a vanished month, or an active loan disappearing without a `zero_balance_code` stops the run | Yes (exit 4) | `silver/_state/fannie_mae/{yyyyQq}.json` and the manifest |
 | `dq_silver` | Silver | Written row count matches the file, one row per loan-month, nulls under their limits (`credit_score_borrower`, `dti` ≤ 1%), values in range (credit score 300–850, LTV 1–200, DTI 0–65, rate 0–15%, UPB > 0; ranges from notebook 02) | Yes (exit 5) | the quarter's silver section in the manifest |
 | HMDA checks | Bronze | Required LAR columns present (exit 2); rows > 0 and every row's `activity_year` matches the requested year (exit 3) | Yes | `bronze/_manifests/hmda/{y}.json` |
+| `hmda_clean` checks | Silver | Required columns present (exit 2); rows remain after the universe filters, every row's year matches, no null `msa` (exit 5); written rows match the kept count (exit 4) | Yes | `bronze/_manifests/hmda_context/{y}.json` |
+| `hmda_context` checks | Gold | Metros > 0; per-metro counts add up (`originations` + `denials` ≤ `applications`, metro counts + outside-metro = silver rows) and every share is in [0, 1]; when at least 3 metros have a share, each band (`low` / `middle` / `high`) is non-empty | Yes (exit 5) | `bronze/_manifests/hmda_context/{y}.json` |
 | `dq_gold` | Gold | No duplicate `loan_id` in the snapshot; then a deterministic sample of written rows (default 200, `--sample-n`) is recomputed with the `common/` functions from silver months ≤ t and must match every column exactly — one check proving both the point-in-time rule and that the Spark mirror matches the shared definition | Yes (exit 5) | `_gold_{t}.json` metrics (into the manifest when D7 wires the DAG) |
 
 ## Corrections and layout changes
@@ -362,20 +381,28 @@ Fannie Mae rewrites every quarterly file at each release, so the pipeline re-dow
 
 ## HMDA context
 
-**Planned (D6, not built yet).** `gold/hmda_context` has one row per metro × HMDA year, for the fairness check only. It is never joined to a loan row and is not in the serving file.
+`gold/hmda_context/hmda_year={y}` has one row per metro × HMDA year, for the fairness check only. It is never joined to a loan row and is not in the serving file. [`gold_hmda.py`](../pipeline/spark_jobs/gold_hmda.py) aggregates it from `silver/hmda_clean` (applications outside any metro, `msa` 99999, are left out), and it is THE definition of the fairness context: the serving fixture reads this table instead of recomputing it ([`tests/fixtures/build_fixture.py`](../tests/fixtures/build_fixture.py), which replaced the S2 stopgap `pull_hmda.py` in D6). Each year's checks and band cuts are recorded in `bronze/_manifests/hmda_context/{y}.json`.
 
 **Metro codes changed in 2025 (found in S2, 2026-12-10).** Fannie Mae's `msa` (field 32) moved to the 2023 OMB delineations during the second half of 2025, one metro at a time. Cleveland 17460 became 17410 in September 2025, and Atlanta 12060 split into 12054 and 31924 in December 2025. In the 20% sample, 53 old codes changed and 5 became `00000`. HMDA 2024 and later use the new codes, so a release before the change needs a map from old codes to new ones before it can join `hmda_context`. The fixture builds that map from loans seen under both codes ([`tests/fixtures/README.md`](../tests/fixtures/README.md#metro-codes-changed-in-2025)). `portfolio_summary` and `fairness_report` rows for a metro also change code between releases.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `msa`, `hmda_year` | string, int | Keys |
-| `applications`, `originations`, `denials` | int | Conventional home-purchase and refinance applications |
+| `msa` | string | Metro code (key, with `hmda_year`) |
+| `hmda_year` | int | HMDA activity year (key; partition) |
+| `applications` | int | Conventional home-purchase and refinance applications (`action_taken` 1–5) |
+| `originations` | int | Of those, originated (`action_taken` 1) |
+| `denials` | int | Of those, denied (`action_taken` 3) |
 | `denial_rate` | decimal | `denials` / `applications` (shown for context; not a band) |
-| `minority_share` | decimal | Share of applications from minority applicants |
-| `minority_band` | string | `low`, `middle` or `high`: thirds of metros by `minority_share` in that year |
-| `age_known` | int | Applications with a known age (`applicant_age_above_62` is `Yes` or `No`; applicant age `8888` is left out) |
-| `age62_share` | decimal | Applications with `applicant_age_above_62 = 'Yes'` / `age_known` |
-| `age62_band` | string | `low`, `middle` or `high`: thirds of metros by `age62_share` in that year |
+| `race_known` | int | Applications whose `derived_race` is not `Race Not Available` or `Free Form Text Only` |
+| `minority` | int | Of the applications with a known race: `derived_ethnicity` `Hispanic or Latino`, or any race other than `White` (`Joint` counts). Counting only known races keeps `minority_share` within [0, 1] (the S2 stopgap also counted Hispanic applications with no race, which pushed a few heavily Hispanic metros past 1) |
+| `minority_share` | decimal | `minority` / `race_known`; null when no application has a known race |
+| `minority_band` | string | `low`, `middle` or `high`: thirds of the year's metros by `minority_share`, split at the exact 1/3 and 2/3 percentiles; null when the share is null |
+| `age_known` | int | Applications with a known age (`applicant_age_above_62` is `Yes` or `No`; `8888` / `NA` are left out) |
+| `age62` | int | Applications with `applicant_age_above_62 = 'Yes'` |
+| `age62_share` | decimal | `age62` / `age_known`; null when no application has a known age |
+| `age62_band` | string | `low`, `middle` or `high`: thirds of metros by `age62_share` in that year, like `minority_band` |
 
-**Differs from proposal 5.4:** the three age columns are new. 62 is the age Regulation B (ECOA) uses for "elderly" applicants, and HMDA records it as its own yes/no field, so `silver/hmda_clean` keeps `applicant_age_above_62`. It comes from the full HMDA application file: the Data Browser aggregations endpoint splits age only into bands (`ageapplicant`: 55–64, 65–74 and so on) that don't break at 62. The CSV endpoint takes at most two filters per request (checked 2026-12-10).
+The count columns (`race_known`, `minority`, `age_known`, `age62`) stay in the table so a reader can re-derive any share, and so the fixture can band an old Fannie Mae metro code by adding its new metros' counts together ([Metro codes changed in 2025](#hmda-context)).
+
+**Differs from proposal 5.4:** the age columns and the four count columns are new (the proposal's table had only the shares and bands). 62 is the age Regulation B (ECOA) uses for "elderly" applicants, and HMDA records it as its own yes/no field, so `silver/hmda_clean` keeps `applicant_age_above_62`. It comes from the full HMDA application file: the Data Browser aggregations endpoint splits age only into bands (`ageapplicant`: 55–64, 65–74 and so on) that don't break at 62. The CSV endpoint takes at most two filters per request (checked 2026-12-10).
 

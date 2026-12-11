@@ -14,7 +14,7 @@ What is real and what is not:
 - Real: the loans, their monthly history, the snapshot features, outcomes, payment-trouble
   rules and tiers, list movement and portfolio counts, all computed from the sample with the
   definitions in ``docs/data.md`` and proposal 5.4; and the HMDA minority and age-62 bands in
-  ``fairness_report``, from HMDA metro counts pulled by ``pull_hmda.py`` into ``--hmda-dir``.
+  ``fairness_report``, read from the pipeline's ``gold/hmda_context`` export in ``--hmda-dir``.
 - Not real: the hidden-risk scores come from ``COEFFICIENTS`` below, a fixed formula, not the
   R2 model, and the ``model_registry`` metrics are placeholders. The loans are not a random sample either: loans with payment trouble
   are oversampled so both lists have rows, and the hidden list is the top ``HIDDEN_SHARE`` of
@@ -460,21 +460,26 @@ def metro_crosswalk(con: duckdb.DuckDBPyConnection, files: str) -> None:
 
 
 def load_hmda(con: duckdb.DuckDBPyConnection, hmda_dir: Path) -> None:
-    """Minority and age-62 bands per metro and HMDA year: thirds of metros by share, as in hmda_context.
+    """Metro bands per HMDA year, read from the pipeline's ``gold/hmda_context`` export (D6, #18).
 
-    Bands are cut over HMDA's own metros. An old Fannie Mae code gets the band of its new
-    metros' counts added together, cut at the same thresholds.
+    The counts, shares and bands are computed once, by ``pipeline/spark_jobs/gold_hmda.py``;
+    here they are only read, so the fixture and production share one definition. The only
+    thing still computed is the band of an old Fannie Mae code: its new metros' counts
+    added together, cut at the year's thresholds re-derived from the same table.
     """
     years = sorted({parse_release(r).year - 1 for r in SERVED})
-    paths = [hmda_dir / f"hmda_msa_{y}.csv" for y in years]
-    missing = [str(p) for p in paths if not p.is_file()]
+    missing = [str(hmda_dir / f"hmda_year={y}") for y in years if not (hmda_dir / f"hmda_year={y}").is_dir()]
     if missing:
-        raise SystemExit(f"missing HMDA counts {missing}; run: make fixture-hmda")
+        raise SystemExit(
+            f"missing gold/hmda_context partitions {missing}; export them from the lake "
+            "(tests/fixtures/README.md, 'HMDA context')"
+        )
     con.execute(f"""
         CREATE TABLE hmda_metro AS
-        SELECT hmda_year, msa, minority / nullif(race_known, 0) AS minority_share,
-               age62 / nullif(age_known, 0) AS age62_share, race_known, minority, age_known, age62
-        FROM read_csv({[str(p) for p in paths]}, types = {{'msa': 'VARCHAR'}})
+        SELECT hmda_year, msa, minority_share, age62_share, minority_band, age62_band,
+               race_known, minority, age_known, age62
+        FROM read_parquet('{hmda_dir}/**/*.parquet', hive_partitioning = true)
+        WHERE hmda_year IN ({", ".join(str(y) for y in years)})
     """)
     con.execute("""
         CREATE TABLE hmda_cuts AS
@@ -485,22 +490,23 @@ def load_hmda(con: duckdb.DuckDBPyConnection, hmda_dir: Path) -> None:
     """)
     con.execute("""
         CREATE TABLE hmda_bands AS
-        WITH shares AS (
-            SELECT hmda_year, msa, minority_share, age62_share FROM hmda_metro
-            UNION ALL
-            SELECT h.hmda_year, x.old_msa, sum(h.minority) / nullif(sum(h.race_known), 0),
-                   sum(h.age62) / nullif(sum(h.age_known), 0)
+        SELECT hmda_year, msa, minority_band, age62_band FROM hmda_metro
+        WHERE minority_band IS NOT NULL AND age62_band IS NOT NULL
+        UNION ALL
+        SELECT m.hmda_year, m.msa,
+               CASE WHEN m.minority_share < c.m_cut[1] THEN 'low'
+                    WHEN m.minority_share < c.m_cut[2] THEN 'middle' ELSE 'high' END,
+               CASE WHEN m.age62_share < c.a_cut[1] THEN 'low'
+                    WHEN m.age62_share < c.a_cut[2] THEN 'middle' ELSE 'high' END
+        FROM (
+            SELECT h.hmda_year, x.old_msa AS msa,
+                   sum(h.minority) / nullif(sum(h.race_known), 0) AS minority_share,
+                   sum(h.age62) / nullif(sum(h.age_known), 0) AS age62_share
             FROM metro_crosswalk x JOIN hmda_metro h ON h.msa = x.new_msa
             WHERE x.old_msa NOT IN (SELECT msa FROM hmda_metro)
             GROUP BY 1, 2
-        )
-        SELECT s.hmda_year, s.msa,
-               CASE WHEN s.minority_share < c.m_cut[1] THEN 'low'
-                    WHEN s.minority_share < c.m_cut[2] THEN 'middle' ELSE 'high' END AS minority_band,
-               CASE WHEN s.age62_share < c.a_cut[1] THEN 'low'
-                    WHEN s.age62_share < c.a_cut[2] THEN 'middle' ELSE 'high' END AS age62_band
-        FROM shares s JOIN hmda_cuts c USING (hmda_year)
-        WHERE s.minority_share IS NOT NULL AND s.age62_share IS NOT NULL
+        ) m JOIN hmda_cuts c USING (hmda_year)
+        WHERE m.minority_share IS NOT NULL AND m.age62_share IS NOT NULL
     """)
     unmatched = con.execute("""
         SELECT DISTINCT s.msa FROM loan_snapshots s
@@ -747,10 +753,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample-dir", type=Path, default=HERE / "inputs")
     parser.add_argument(
-        "--hmda-dir", type=Path, help="hmda_msa_{year}.csv files (default: SAMPLE_DIR/hmda_msa)"
+        "--hmda-dir",
+        type=Path,
+        help="gold/hmda_context export, hmda_year={y}/ partitions (default: SAMPLE_DIR/hmda_context)",
     )
     args = parser.parse_args()
-    hmda_dir = args.hmda_dir or args.sample_dir / "hmda_msa"
+    hmda_dir = args.hmda_dir or args.sample_dir / "hmda_context"
     files = sorted(args.sample_dir.glob("20[0-9][0-9]Q[1-4]_sample.parquet"))
     if not files:
         print(
