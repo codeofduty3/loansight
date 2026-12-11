@@ -59,7 +59,7 @@ def run(scenario: str, silver: Path, release: str = "r-test", **extra) -> tuple[
     if "zip_path" in extra:
         argv += ["--zip", str(extra["zip_path"]), "--work-dir", str(extra["work_dir"])]
     else:
-        argv += ["--input-dir", str(FIXTURES / scenario)]
+        argv += ["--input-dir", str(extra.get("input_dir", FIXTURES / scenario))]
     code = silver_fannie_mae.main(argv)
     return code, json.loads(metrics.read_text())
 
@@ -184,6 +184,35 @@ def test_out_of_range_value_stops_without_touching_silver(tmp_path):
     assert "credit_score_borrower" in m["error"]
     assert not (silver / "fannie_performance").exists()
     assert not (silver / "_state").exists()
+
+
+def test_young_quarter_may_lack_credit_scores(tmp_path):
+    """Fannie Mae withholds borrower credit score for the newest acquisition
+    quarters (seen in release 2026Q2: 100% null for 2026Q2 loans), so the
+    null limit only applies from two quarters after acquisition on."""
+    assert silver_fannie_mae.quarter_age("2026Q1", "r-2026Q2") == 1
+    assert silver_fannie_mae.quarter_age("2019Q1", "r-test") == 99  # fixtures stay strict
+
+    young = tmp_path / "young"
+    young.mkdir()
+    rows = []
+    for line in (FIXTURES / "r1" / f"{Q}.csv").read_text().splitlines():
+        fields = line.split("|")
+        fields[23] = ""  # credit_score_borrower, pos 24 in layouts.yaml
+        rows.append("|".join(fields))
+    (young / f"{Q}.csv").write_text("\n".join(rows) + "\n")
+
+    # 2019Q1 at release 2019Q1: scores not disclosed yet, the load must pass
+    silver = tmp_path / "silver"
+    code, m = run("young", silver, release="r-2019Q1", input_dir=young)
+    assert code == 0, m
+    assert m["dq"]["null_pct_credit_score_borrower"] == 100.0
+    assert orig(silver).filter("credit_score_borrower is null").count() == 40
+
+    # the same file two quarters later is a broken file, not a young quarter
+    code, m = run("young", tmp_path / "silver2", release="r-2019Q3", input_dir=young)
+    assert code == silver_fannie_mae.EXIT_DQ
+    assert "credit_score_borrower is null" in m["error"]
 
 
 def test_duplicate_loan_month_stops_without_touching_silver(tmp_path):

@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** stub, filled in as the work lands
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5); the rest filled in as the work lands
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -48,11 +48,45 @@ _TODO (D7, #19): What happens when a new release is published, and how to check 
 
 ## Backfill
 
-_TODO (D5, #17): How to run the backfill, how long it took and what it cost. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+One-time load of the full history (proposal 5.3, "Backfill"). The Fannie Mae
+API only offers the latest release, so step 1 is a normal
+[`fannie_release`](../pipeline/dags/fannie_release.py) run: it downloads all
+30 quarterly zips of the live release and loads silver. Step 2 triggers the
+same DAG once per historical quarter-end with the `release` param set, which
+branches past detect/download/silver and builds only that release's gold
+tables, oldest first so each run finds the outcome windows it refreshes.
+Durations are from the first backfill (release r-2026Q2, run Dec 10–11 2026
+on the dev stack: Docker on WSL2, 12 GB RAM, MinIO standing in for S3).
 
 | Step | Command | Duration | Check |
 |---|---|---|---|
-| _[1]_ | _[Trigger `fannie_release` with `release=2019-03`]_ | _[40 min]_ | _[`gold/loan_snapshots/release=2019-03/` exists]_ |
+| 1 | Delete `manifests/latest.json` so detect sees the release as new, then `airflow dags trigger fannie_release` | ~45 min of downloads, then 10–57 min per quarter's silver load, two at a time (~6.5 h for 30 quarters) | `manifests/r-2026Q2.json`: every quarter `status: ok`; perf rows summed to 752,361,905 = the bronze count |
+| 2 | For each quarter-end `t` from `2019-03` to the silver state's `last_month`: `airflow dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'`, waiting for each run to succeed before the next | 2 min (2019-03) to 9 min (2026-06), growing with history; 3.5 h for 30 releases | `_gold_<t>.json` `status: ok`; `gold/loan_snapshots/release=<t>/` exists (2026-06: 11,682,161 rows) |
+
+Lessons from the first backfill, for whoever runs the next one:
+
+- The two largest quarters (2021Q1, 2021Q2, the refinance peak) were
+  OOM-killed whenever their silver jobs ran concurrently on 12 GB; cleared
+  and re-run one at a time they passed (57 and 50 min). Not expected on the
+  EC2 processing instance (64 GB).
+- When silver tasks fail for good, `cleanup_local` (trigger rule `all_done`)
+  deletes every downloaded zip, including quarters that never loaded.
+  Recovery is to clear those quarters' `download_zip`, `gate_layout` and
+  `spark_to_silver` task instances in the same run: only they re-run, and
+  each download gets a fresh signed link.
+- Trigger with an explicit run id (`-r`): the id printed by
+  `airflow dags trigger` wraps across lines in the table output, so parsing
+  it back out of the text is unreliable.
+- The newest two quarters carry mostly-null borrower credit scores (Fannie
+  Mae's disclosure lag); `dq_silver` knows this and only enforces the
+  credit-score null limit from two quarters after acquisition
+  ([Data-quality checks](data.md#data-quality-checks)).
+
+Where it differs from the proposal:
+
+| Proposal | As built | Why |
+|---|---|---|
+| Backfill steps 2–4 build gold, risk scores and the serving export per release | The `release` param runs only `build_gold`; risk and export are D7 (#19) | The risk tasks and `export_serving` did not exist yet when the backfill ran; D7 wires them behind the same param |
 
 ## Rerunning a failed task
 

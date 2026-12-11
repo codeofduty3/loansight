@@ -123,8 +123,10 @@ per loan-month, nulls under their limits, values in range). Silver is written
 to a temporary path and moved into place only after the checks pass.
 
 **Gold (proposal 5.4):** `spark_jobs/gold_fannie_mae.py` builds release t's
-`loan_snapshots` and refreshes `loan_outcomes` for the four releases before t
-(D7 wires it into the DAG). The label and feature definitions live in
+`loan_snapshots` and refreshes `loan_outcomes` for the four releases before t.
+Triggering `fannie_release` with the `release` param set to a quarter-end
+month (e.g. `{"release": "2026-06"}`) runs only this build — that is how the
+backfill replays history, one release per run (docs/operations.md, Backfill). The label and feature definitions live in
 `../common/loansight_common/` — docker-compose mounts `../common` at
 `/opt/airflow/common` so the job can import them — and `dq_gold` recomputes a
 sample of written loans with those functions, reading only months up to t, so
