@@ -8,7 +8,7 @@ Built by scripts, not by hand, so they can be regenerated when the schema change
 
 ## Serving file fixture
 
-Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. The API's default `LOANSIGHT_SERVING_POINTER` is `tests/fixtures/serving/current.json`.
+Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. The API's and the AI service's default `LOANSIGHT_SERVING_POINTER` is `tests/fixtures/serving/current.json`; `ai/tests/test_fixture.py` runs the MCP tools and agents on it.
 
 ### Get it
 

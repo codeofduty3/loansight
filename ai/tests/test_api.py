@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 
 from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api.routes import create_app
-from loansight_ai.api.service import AIService
+from loansight_ai.api.service import AIService, mcp_env
 from loansight_ai.mcp_server.service import DataService
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
+from tests.serving_fake import HIDDEN_1, LIVE, MODEL_VERSION
 from tests.test_agents import ANALYST, GOOD_SQL, citing_explanation
 
 
@@ -38,7 +39,7 @@ def test_score_endpoint_is_gone(client):
 
 
 def test_ask_contract(client):
-    r = client.post("/ask", json={"question": "What is the default rate by quarter?"})
+    r = client.post("/ask", json={"question": "How many active loans are there by state?"})
     body = r.json()
     assert r.status_code == 200
     assert body["status"] == "answered"
@@ -54,23 +55,17 @@ def test_ask_refusal(client):
     assert body["sql"] is None
 
 
-def _riskiest_loan(settings) -> str:
-    service = DataService(settings, embedder=HashEmbedder())
-    return service.run_sql("SELECT loan_id FROM loan_scores ORDER BY pd_calibrated DESC LIMIT 1")["rows"][0][
-        0
-    ]
-
-
-def test_explain_contract(client, settings):
-    r = client.post("/explain", json={"loan_id": _riskiest_loan(settings)})
+def test_explain_contract(client):
+    r = client.post("/explain", json={"loan_id": HIDDEN_1})
     body = r.json()
     assert r.status_code == 200
     assert r.headers["X-Trace-Id"]
     assert body["status"] == "answered"
-    assert body["score"]["risk_decile"] == 10
-    assert body["score"]["model_version"] == "test-model"
-    assert len(body["score"]["drivers"]) == 3
-    assert body["score"]["disclaimer"].startswith("Analytics only")
+    assert body["flag"]["list"] == "hidden"
+    assert body["flag"]["release"] == LIVE
+    assert [d["label"] for d in body["flag"]["drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
+    assert body["flag"]["disclaimer"].startswith("Analytics only")
+    assert body["data_version"]
     assert body["explanation"]["summary"]
     assert all(c["url"].startswith("https://selling-guide.fanniemae.com") for c in body["citations"])
 
@@ -85,7 +80,7 @@ def test_explain_takes_a_loan_id_only(client):
 def test_health_and_graph(client):
     h = client.get("/health").json()
     assert h["mcp"] == "ok"
-    assert h["model_version"]
+    assert (h["model_version"], h["live_release"]) == (MODEL_VERSION, LIVE)
     assert h["guidance_corpus"] == "test"
     assert "plan_sql" in client.get("/ai/graph").text
 
@@ -93,9 +88,7 @@ def test_health_and_graph(client):
 def test_real_mcp_subprocess_end_to_end(settings):
     """Spawns `python -m loansight_ai.mcp_server` over stdio, exactly as in production."""
     llm = FakeLLM({"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
-    data = MCPDataClient(
-        env={"LOANSIGHT_VAR_DIR": str(settings.var_dir), "LOANSIGHT_RAG_DIR": str(settings.rag_dir)}
-    )
+    data = MCPDataClient(env=mcp_env(settings))
     svc = AIService(settings, llm=llm, data=data)
     with TestClient(create_app(svc)) as c:
         assert set(data.tools) == {
@@ -106,7 +99,7 @@ def test_real_mcp_subprocess_end_to_end(settings):
             "schema_overview",
             "run_sql",
         }  # the six tools of proposal 5.5; no score_loan
-        body = c.post("/ask", json={"question": "default rate by quarter"}).json()
+        body = c.post("/ask", json={"question": "active loans by state"}).json()
         assert body["status"] == "answered"
         assert body["row_count"] == 2
         assert c.get("/health").json()["mcp"] == "ok"

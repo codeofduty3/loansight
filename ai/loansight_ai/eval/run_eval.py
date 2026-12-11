@@ -123,7 +123,7 @@ async def main_async(which: str, delay_s: float) -> dict:
         report = await (run_golden(svc, delay_s) if which == "golden" else run_redteam(svc, delay_s))
     finally:
         await svc.close()
-    report["data_version"] = svc.snapshot_pointer()["data_version"]
+    report["data_version"] = svc.snapshot_pointer().sha256
     report["run_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     out = s.logs_dir / f"eval_{which}_{datetime.now(UTC):%Y%m%d%H%M%S}.json"
     out.write_text(json.dumps(report, indent=2, default=str))

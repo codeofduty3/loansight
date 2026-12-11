@@ -119,15 +119,16 @@ jobs:
             ${{ matrix.component }}/requirements*.txt
             common/pyproject.toml
       # The serving fixture is real loan data, kept in the DVC remote (tests/fixtures/README.md).
+      # common checks its contract; ai runs the MCP tools and agents on it.
       # Until the repo variable AWS_CI_ROLE_ARN exists (I1), these steps skip and the fixture tests skip too.
       - name: Sign in to AWS for the fixture
-        if: matrix.component == 'common' && vars.AWS_CI_ROLE_ARN != ''
+        if: contains(fromJSON('["common", "ai"]'), matrix.component) && vars.AWS_CI_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
       - name: Pull the serving fixture
-        if: matrix.component == 'common' && vars.AWS_CI_ROLE_ARN != ''
+        if: contains(fromJSON('["common", "ai"]'), matrix.component) && vars.AWS_CI_ROLE_ARN != ''
         run: |
           pip install -q "$(grep -E '^dvc\[s3\]==' requirements-dev.txt)"
           dvc pull tests/fixtures/loansight_fixture.duckdb.dvc

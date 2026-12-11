@@ -27,7 +27,7 @@ from loansight_ai.schemas import (
     Citation,
     ExplainRequest,
     ExplainResponse,
-    LoanScore,
+    LoanFlag,
     RiskExplanation,
 )
 
@@ -113,7 +113,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
 # ------------------------------------------------------------------------------ /explain
 @router.post("/explain", response_model=ExplainResponse, tags=["ai"])
 async def explain(body: ExplainRequest, request: Request, response: Response) -> ExplainResponse:
-    """Risk Explainer: the loan's stored score and drivers, explained with Selling Guide citations."""
+    """Risk Explainer: why a listed loan is on its list, explained with guide citations."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
     try:
@@ -122,8 +122,8 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         ms = _log("/explain", tid, t0, status="error", error="timeout")
         return ExplainResponse(trace_id=tid, status="error", answer="The request timed out.", latency_ms=ms)
 
-    sc = s.get("score")
-    score_model = LoanScore.model_validate(sc) if sc else None
+    fl = s.get("flag")
+    flag = LoanFlag.model_validate(fl) if fl else None
     ex = RiskExplanation.model_validate(s["explanation"]) if s.get("explanation") else None
     cited = {c for d in (ex.drivers if ex else []) for c in d.citation_ids}
     citations = [
@@ -138,12 +138,13 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         trace_id=tid,
         status=s.get("status", "error"),
         answer=s.get("answer", ""),
-        score=score_model,
+        flag=flag,
         loan=s.get("loan"),
         explanation=ex,
         citations=citations,
         grounded=s.get("grounded"),
         fallback_used=s.get("fallback_used", False),
+        data_version=s.get("data_version"),
         warnings=s.get("warnings", []),
         usage=svc.usage(tid),
         latency_ms=ms,
@@ -158,11 +159,12 @@ async def health(request: Request) -> dict[str, Any]:
     try:
         ptr = svc.snapshot_pointer()
         out |= {
-            "data_version": ptr["data_version"],
-            "model_version": ptr["model_version"],
-            "quarters": ptr.get("quarters"),
+            "data_version": ptr.sha256,
+            "model_version": ptr.model_version,
+            "live_release": ptr.live_release,
+            "served_releases": ptr.served_releases,
         }
-    except (OSError, KeyError, ValueError) as e:  # pointer missing, unreadable or incomplete
+    except (OSError, ValueError) as e:  # pointer missing, unreadable or invalid
         out |= {"status": "degraded", "snapshot_error": str(e)}
     tables = await svc.data.call("list_tables")
     out["mcp"] = "ok" if tables.get("ok") else f"error: {tables.get('error_code')}"

@@ -10,7 +10,7 @@
            │                                       │
            │                                       │
            └─(entry=explain)─────────────────────────────────┐ │
-                                                load_loan ◄──┘─┘ (MCP get_loan: stored score + drivers)
+                                                load_loan ◄──┘─┘ (MCP get_loan: list, tier or score + drivers)
                                                       │
                                                   retrieve  (MCP search_guidance, per-driver topics)
                                                       │
@@ -20,8 +20,8 @@
 
 The LLM proposes at three kinds of node (route, plan_sql, narrate/explain), always through the LiteLLM
 gateway. Everything else is deterministic: SQL validation and execution (MCP server), retrieval (index),
-grounding / citation / decision-language checks (guardrails). Scores and drivers come from the pipeline;
-the agents never score a loan. Every failure has a defined fallback.
+grounding / citation / decision-language checks (guardrails). Flags, tiers, scores and drivers come
+from the pipeline's serving file; the agents never score or flag a loan. Every failure has a defined fallback.
 """
 
 from __future__ import annotations
@@ -36,23 +36,26 @@ from langgraph.graph import END, START, StateGraph
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import DataClient
 from loansight_ai.config import Settings
-from loansight_ai.contracts import LABEL_WINDOW_MONTHS
 from loansight_ai.guardrails.input_guard import check_input
 from loansight_ai.guardrails.output_guard import check_output
 from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
 from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
+from loansight_common.labels import OUTCOME_WINDOW_MONTHS
 
 log = logging.getLogger(__name__)
 
 MAX_SQL_ATTEMPTS = 3
 MAX_REWRITES = 1
 # Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
-DOMAIN_FACTS = f"{LABEL_WINDOW_MONTHS}-month default window; 90+ days delinquent"
+DOMAIN_FACTS = f"{OUTCOME_WINDOW_MONTHS}-month default window; 90+ days delinquent"
 LOAN_ID_RE = re.compile(r"\b\d{12}\b")
 # Agent names logged with every LLM call (llm_calls.agent)
 ROUTER, ANALYST, EXPLAINER = "router", "portfolio_analyst", "risk_explainer"
 # Loan facts shown to the explainer LLM and used as grounding evidence
 LOAN_FACTS = (
+    "loan_id",
+    "acquisition_quarter",
+    "property_state",
     "credit_score",
     "orig_ltv",
     "dti",
@@ -61,8 +64,17 @@ LOAN_FACTS = (
     "loan_purpose",
     "occupancy_status",
     "property_type",
-    "property_state",
-    "acquisition_quarter",
+    "loan_age",
+    "current_upb",
+    "current_interest_rate",
+    "months_delinquent_now",
+    "late_months_12m",
+    "months_since_last_late",
+    "in_forbearance_now",
+    "forbearance_6m",
+    "modified",
+    "outcome",
+    "outcome_status",
 )
 
 # Driver -> (retrieval topics, query phrase). Value-specific phrases for categorical drivers.
@@ -83,7 +95,7 @@ DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
         {"I": "investment property occupancy requirements", "S": "second home occupancy requirements"},
     ),
     "property_type": (["property_type"], {"MH": "manufactured housing loan eligibility"}),
-    "special_eligibility_program": (["special_program"], {"H": "HomeReady mortgage eligibility"}),
+    "special_eligibility": (["special_program"], {"H": "HomeReady mortgage eligibility"}),
     "first_time_homebuyer": (["first_time_homebuyer"], {"Y": "first-time homebuyer requirements"}),
 }
 
@@ -109,7 +121,7 @@ class AgentState(TypedDict, total=False):
     facts: dict | None
     loan_id: str | None
     loan: dict | None
-    score: dict | None
+    flag: dict | None
     passages: list[dict]
     explanation: dict | None
     explain_problems: list[str]
@@ -129,7 +141,7 @@ class LoanSightAgents:
         self.s = settings
         self.llm = llm
         self.data = data
-        self._schema: tuple[str, str] | None = None  # (data_version, schema text)
+        self._schema: tuple[str, str, str] | None = None  # (data_version, live_release, schema text)
         self.graph = self._build()
 
     # ================================================================== public API
@@ -184,8 +196,8 @@ class LoanSightAgents:
                 "next": END,
                 "route": "out_of_scope",
                 "status": "refused",
-                "answer": "I can answer questions about the LoanSight loan portfolio (default rates, risk "
-                "deciles, drivers, comparisons) and explain the risk of a specific loan by its loan ID. "
+                "answer": "I can answer questions about the LoanSight loan portfolio (the two lists, tiers, "
+                "default rates, comparisons) and explain why a specific loan is listed, by its loan ID. "
                 "That request is outside what I can help with.",
             }
         if d.confidence < self.s.router_min_confidence:
@@ -196,18 +208,20 @@ class LoanSightAgents:
         return {"next": nxt, "route": d.route, "warnings": state_w}
 
     # ================================================================== Portfolio Analyst
-    async def _schema_text(self) -> tuple[str, str]:
+    async def _schema_text(self) -> tuple[str, str, str]:
         if self._schema is None:
             ov = await self.data.call("schema_overview")
-            self._schema = (ov["data_version"], prompts.schema_text(ov))
+            if not ov.get("ok"):
+                raise RuntimeError(f"schema_overview failed: {ov.get('error_code')}: {ov.get('error')}")
+            self._schema = (ov["data_version"], ov["live_release"], prompts.schema_text(ov))
         return self._schema
 
     async def plan_sql(self, state: AgentState) -> AgentState:
-        data_version, schema = await self._schema_text()
+        data_version, live_release, schema = await self._schema_text()
         try:
             plan = await self.llm.complete_json(
                 "llm-large",
-                prompts.analyst_system(schema),
+                prompts.analyst_system(schema, live_release),
                 prompts.analyst_user(state["question"], state.get("sql_failures")),
                 SQLPlan,
                 agent=ANALYST,
@@ -319,7 +333,7 @@ class LoanSightAgents:
 
     # ================================================================== Risk Explainer
     async def load_loan(self, state: AgentState) -> AgentState:
-        """The loan's facts, stored score and stored top drivers (MCP get_loan). No scoring here."""
+        """The loan's facts and why it is listed (MCP get_loan, from the serving file). No scoring here."""
         loan_id = state.get("loan_id")
         if not loan_id:
             return {
@@ -330,23 +344,36 @@ class LoanSightAgents:
             }
         res = await self.data.call("get_loan", loan_id=loan_id, trace_id=state["trace_id"])
         if not res.get("ok"):
+            known = res.get("error_code") in ("not_found", "not_listed", "release_not_served")
             return {
                 "next": END,
-                "status": "clarify" if res.get("error_code") == "not_found" else "error",
+                "status": "clarify" if known else "error",
                 "answer": res.get("error", "loan lookup failed"),
             }
-        loan = res["loan"]
-        score = {
-            "pd_calibrated": loan["pd_calibrated"],
-            "risk_decile": loan["risk_decile"],
-            "model_version": loan["model_version"],
+        loan, listing = res["loan"], res.get("listing") or {}
+        flag = {
+            "release": res["release"],
+            "list": listing.get("list"),
+            "rank": listing.get("rank"),
+            "reason": listing.get("reason"),
+            "tier": loan.get("tier"),
+            "tier_reason": loan.get("tier_reason"),
+            "scorer": loan.get("scorer"),
+            "pd_calibrated": loan.get("pd_calibrated"),
             "drivers": res["drivers"],
         }
-        facts = {k: loan.get(k) for k in LOAN_FACTS}
-        return {"next": "retrieve", "loan": loan, "score": score, "facts": facts}
+        code_text = res.get("code_text", {})
+        facts = {k: (f"{code_text[k]} ({loan[k]})" if k in code_text else loan.get(k)) for k in LOAN_FACTS}
+        return {
+            "next": "retrieve",
+            "loan": loan,
+            "flag": flag,
+            "facts": facts,
+            "data_version": res.get("data_version"),
+        }
 
     async def retrieve(self, state: AgentState) -> AgentState:
-        drivers = state["score"]["drivers"][:4]
+        drivers = state["flag"]["drivers"][:4]
         calls = []
         for d in drivers:
             spec = DRIVER_TOPICS.get(d["feature"])
@@ -379,15 +406,15 @@ class LoanSightAgents:
         return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
 
     async def explain_node(self, state: AgentState) -> AgentState:
-        sc = state["score"]
+        fl = state["flag"]
         try:
             ex = await self.llm.complete_json(
                 "llm-large",
                 prompts.EXPLAIN_SYSTEM,
                 prompts.explain_user(
                     state["facts"],
-                    sc,
-                    sc["drivers"],
+                    fl,
+                    fl["drivers"],
                     state.get("passages", []),
                     state.get("explain_problems"),
                 ),
@@ -404,12 +431,12 @@ class LoanSightAgents:
     async def check_explanation(self, state: AgentState) -> AgentState:
         ex = RiskExplanation.model_validate(state["explanation"])
         text = " ".join([ex.summary, *(d.explanation for d in ex.drivers), ex.caveats or ""])
-        sc = state["score"]
+        fl = state["flag"]
         passages = state.get("passages", [])
         evidence = [
             state["facts"],
-            {k: sc.get(k) for k in ("pd_calibrated", "risk_decile")},
-            sc["drivers"],
+            {k: fl.get(k) for k in prompts.FLAG_FIELDS},
+            fl["drivers"],
             [p["text"] for p in passages],
             DOMAIN_FACTS,
         ]
@@ -426,23 +453,35 @@ class LoanSightAgents:
         return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(chk.problems))}
 
     def _template_explanation(self, state: AgentState) -> AgentState:
-        """Deterministic explanation built only from the loan's stored score and drivers (grounded by
+        """Deterministic explanation built only from the loan's flag and stored drivers (grounded by
         construction)."""
-        sc = state["score"]
+        fl = state["flag"]
         drivers = []
-        for d in sc["drivers"][:3]:
-            verb = "raises" if d["direction"] == "increases_risk" else "lowers"
-            drivers.append(
-                {
-                    "feature": d["feature"],
-                    "citation_ids": [],
-                    "explanation": f"{d['label'].capitalize()} of {d['value']} {verb} the estimated risk.",
-                }
+        if fl["list"] == "trouble":
+            summary = (
+                f"Loan {state['loan_id']} is on the payment-trouble list at release {fl['release']}, "
+                f"tier {fl['tier']} of 4: {fl['tier_reason'] or fl['reason']}."
             )
-        summary = (
-            f"Estimated {LABEL_WINDOW_MONTHS}-month default probability is {_pct(sc['pd_calibrated'])} "
-            f"(risk decile {sc['risk_decile']} of 10)."
-        )
+        else:
+            for d in fl["drivers"][:3]:
+                verb = "raises" if d["direction"] == "increases_risk" else "lowers"
+                drivers.append(
+                    {
+                        "feature": d["feature"],
+                        "citation_ids": [],
+                        "explanation": f"{d['label']} {verb} the estimated probability of default.",
+                    }
+                )
+            risk = (
+                f"its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
+                f"{_pct(fl['pd_calibrated'])}"
+                if fl["scorer"] == "model"
+                else "it is ranked by risk points because the model lost the champion check"
+            )
+            summary = (
+                f"Loan {state['loan_id']} is on the hidden-risk list at release {fl['release']} "
+                f"(rank {fl['rank']}): {risk}."
+            )
         ex = RiskExplanation(
             summary=summary,
             drivers=drivers,

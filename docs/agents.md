@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** stub, filled in as the work lands
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; the other sections are filled in as the work lands
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -32,17 +32,69 @@ _TODO (A5, #29): How a question becomes SQL and an answer, then its settings. Re
 
 ## MCP tools
 
-_TODO (A2)._ The prototype's `score_loan` tool, which scored a what-if loan profile, was removed in A1, as
-proposal 5.5 says: every score comes from the pipeline and is stored with its model version. `get_loan` now
-returns the loan's stored score and its top 3 stored drivers (`driver_{1,2,3}_feature` and `_logodds` in
-`loan_scores`) and recomputes nothing. With it went the `/score` endpoint, `ai/loansight_ai/models/`, and the
-router path that read a hypothetical loan from free text: the Risk Explainer now works on a loan ID only.
+The MCP server `loansight-data` is the only way the agents read data. The AI service starts it as a stdio
+subprocess and keeps one session open. It has six read-only tools over the serving file, plus the guidance
+index. Code: [`ai/loansight_ai/mcp_server/`](../ai/loansight_ai/mcp_server/) (`server.py` the tools,
+`service.py` what each one does, `engine.py` the DuckDB connection, `catalog.py` which tables the agents
+see).
 
-_TODO (A2, #26), the table: Every MCP tool the agents can call. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+**Where the data comes from.** The server reads `serving/current.json` with `ServingPointer` from
+[`common/`](../common/loansight_common/schemas.py) and opens the file it names, as described in
+[Serving file](data.md#serving-file). Before it uses a file, the file's size and SHA-256 must match the
+pointer and every serving table must have its columns. The SHA-256 is the `data_version` that every tool
+returns and that scopes the LLM response cache, so cached answers end when the data changes. The server
+checks the pointer on every call. When the SHA-256 changes it opens the new file and swaps; queries already
+running on the old file finish first.
+
+**Which tables.** Every table in the serving file. When `LOANSIGHT_GOLD_ROOT` is set, the server also exposes
+three full gold tables, `loan_snapshots`, `loan_outcomes` and `loan_scores`, as views over their Parquet
+files. These cover questions about every active loan, not only listed ones. The names and columns come from
+`SERVING_TABLES` and `GOLD_TABLES` in `common/`, and nothing else is hard-coded. `hmda_context` is never
+visible. Review decisions are in SQLite on the API instance, outside the serving file, so no tool can read
+them, and `watchlist` carries a note saying the review queue is not in the data.
+
+**Two safety layers for `run_sql`.**
+1. The sqlglot validator: one `SELECT`, only allowlisted tables, no table functions or file paths, and a
+   `LIMIT` of at most 200.
+2. The connection: opened read-only, with extension autoloading off. External access is off except the gold
+   root, configuration is locked, memory is capped at 256 MB with 2 threads, and each query has a
+   10-second timeout. Every call is written to `var/logs/tool_calls.jsonl` with its trace ID.
 
 | Tool | Inputs | Returns | Reads |
 |---|---|---|---|
-| _[`get_loan`]_ | _[`loan_id`, `release`]_ | _[Stored score, top 3 drivers, flags]_ | _[`listed_loans`, or gold in S3]_ |
+| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`list`, `rank`, `reason`, change since the previous release); its top 3 drivers, each with its value and a label such as `DTI 49%` (hidden-risk list; none for the payment-trouble list); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
+| `run_sql` | `sql` | `columns`, `rows` (at most 200), `row_count`, `truncated`, `sql_executed`, `data_version`; or `error_code` and `error` for the agent to fix | Any allowed table |
+| `list_tables` | none | Each table with its source (`serving` or `gold`), grain, description and row count (none for gold), plus `live_release`, `served_releases`, `model_version`, `data_version` | `common/` schemas; row counts from the serving file |
+| `describe_table` | `table` | Each column's DuckDB type, meaning, whether it can be null, and its allowed values (for a code column, each code with its text) | `common/` schemas, `code_labels` |
+| `schema_overview` | none | Every table and column in one call; the Portfolio Analyst builds its schema prompt from it once per `data_version` | `common/` schemas, `code_labels` |
+| `search_guidance` | `query`, `k` (default 4, at most 8), `topics` (optional) | The closest guide passages: `chunk_id`, `doc`, `section_id`, `title`, `url`, `text`, `score` | The guidance index ([Guidance index](#guidance-index-rag)) |
+
+| Setting | Value | Why |
+|---|---|---|
+| `LOANSIGHT_SERVING_POINTER` | `tests/fixtures/serving/current.json` (the S2 fixture); `/app/var/serving/current.json` in the Docker image | The same default as the API's pointer, so both read the same file |
+| `LOANSIGHT_GOLD_ROOT` | Not set | A local folder holding `<table>/release=YYYY-MM/*.parquet`; reading gold straight from S3 needs I1 |
+| `sql_max_rows` | 200 | The `truncated` limit in `openapi.yaml` and proposal 5.5 |
+| `sql_timeout_s` | 10 | Proposal 5.5 |
+| Payment history in `get_loan` | 36 months up to the release | The loan page's chart ([`loan_history`](data.md#loan_history)) |
+
+The prototype's `score_loan` tool, which scored a what-if loan profile, was removed in A1, as proposal 5.5
+says: every score comes from the pipeline and is stored with its model version. With it went the `/score`
+endpoint, `ai/loansight_ai/models/` and the router path that read a hypothetical loan from free text. The
+Risk Explainer works on a loan ID only. A2 removed the prototype's own data builders
+(`ai/loansight_ai/data/`, `contracts.py`), its snapshot tables (`loan_features`, `vintage_summary`,
+`table_catalog`, `data_dictionary`) and its pointer format. The tests now build a small serving file from
+the `common/` schemas that passes `check_duckdb` ([`ai/tests/serving_fake.py`](../ai/tests/serving_fake.py)),
+and [`ai/tests/test_fixture.py`](../ai/tests/test_fixture.py) runs the tools and agents on the S2 fixture
+whenever the fixture has been pulled.
+
+| Proposal 5.5 | As built | Why |
+|---|---|---|
+| `get_loan` for a loan on neither list reads its rows from gold in S3 and its history from silver | Returns `not_listed` with the loan's `loan_index` row (its outcome and last release) | `/explain` answers 404 for a loan on neither list (`openapi.yaml`), and the API instance has no S3 access until I1 |
+| DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set; S3 is not wired yet | No S3 bucket access or IAM role for the API yet (I1); `httpfs` would also have to be installed in the image, since extension installs are off |
+| `run_sql` checks the estimated row count with `EXPLAIN` | Not yet | Part of A5 (`needs_confirmation`, `estimated_rows` in `/ask`) |
+| `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
+| `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%` and a direction | `Driver.label` in `openapi.yaml`; the serving file stores no label. The wording matches the fixture's `watchlist.reason` |
+| `describe_table` shows example values for coded columns | Shows every code with its text from `code_labels`, and the allowed values of enumerated columns | The full code list is short and keeps the analyst from guessing codes |
 
 ## Guidance index (RAG)
 
