@@ -12,7 +12,7 @@ Fannie Mae layout (columns ``f1`` … ``f114``), in ``--sample-dir`` (default ``
 What is real and what is not:
 
 - Real: the loans, their monthly history, the snapshot features, outcomes, payment-trouble
-  rules and tiers, list movement and portfolio counts, all computed from the sample with the
+  rules and tiers (from ``risk/loansight_risk/rules.py``), list movement and portfolio counts, all computed from the sample with the
   definitions in ``docs/data.md`` and proposal 5.4; and the HMDA minority and age-62 bands in
   ``fairness_report``, from HMDA metro counts pulled by ``pull_hmda.py`` into ``--hmda-dir``.
 - Not real: the hidden-risk scores come from ``COEFFICIENTS`` below, a fixed formula, not the
@@ -35,6 +35,11 @@ from loansight_common.releases import format_release, parse_release, previous_re
 from loansight_common.schemas import SERVING_TABLES, ServingPointer, check_duckdb
 
 HERE = Path(__file__).resolve().parent
+# The rules and the order within a tier come from risk/loansight_risk/rules.py, the one definition.
+# Imported from the source tree so the fixture build doesn't need the risk package's dependencies.
+sys.path.insert(0, str(HERE.parents[1] / "risk"))
+from loansight_risk import rules  # noqa: E402
+
 OUT_DB = HERE / "loansight_fixture.duckdb"
 OUT_POINTER = HERE / "serving" / "current.json"
 
@@ -294,31 +299,8 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
         FROM w
     """)
 
-    # loan_flags: R1–R4, R9 and the tier.
-    con.execute("""
-        CREATE TABLE loan_flags AS
-        WITH f AS (
-            SELECT loan_id, release_month,
-                   months_delinquent_now >= 1 AS r1_30dpd,
-                   months_delinquent_now >= 2 AS r2_60dpd,
-                   late_months_12m >= 1 AS r3_late_12m,
-                   forbearance_6m AS r4_forbearance_6m,
-                   months_delinquent_now, late_months_12m, in_forbearance_now
-            FROM loan_snapshots
-        )
-        SELECT loan_id, release_month, r1_30dpd, r2_60dpd, r3_late_12m, r4_forbearance_6m,
-               r1_30dpd OR r3_late_12m OR r4_forbearance_6m AS payment_trouble,
-               CASE WHEN r2_60dpd THEN 1 WHEN r1_30dpd THEN 2 WHEN r4_forbearance_6m THEN 3
-                    WHEN r3_late_12m THEN 4 END AS tier,
-               CASE WHEN r2_60dpd THEN (months_delinquent_now * 30) || ' days late now'
-                    WHEN r1_30dpd THEN '30 days late now; late ' || late_months_12m || ' of the last 12 months'
-                    WHEN r4_forbearance_6m AND in_forbearance_now THEN 'In forbearance now'
-                    WHEN r4_forbearance_6m THEN 'In forbearance in the last 6 months'
-                    WHEN r3_late_12m THEN 'Current now; late ' || late_months_12m || ' of the last 12 months'
-               END AS tier_reason,
-               'fixture' AS rules_version
-        FROM f
-    """)
+    # loan_flags: R1–R4, R9, the tier and its reason, from rules.py.
+    con.execute(f"CREATE TABLE loan_flags AS {rules.loan_flags_sql('loan_snapshots')}")
 
     # loan_scores: the fixed formula on standardized inputs, for loans with clean payment records.
     feats = list(COEFFICIENTS)
@@ -373,12 +355,10 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(f"""
         CREATE TABLE watchlist_now AS
         SELECT s.loan_id, s.release_month, 'trouble' AS list,
-               row_number() OVER (PARTITION BY s.release_month
-                                  ORDER BY f.tier, s.months_since_last_late, s.credit_score NULLS LAST, s.loan_id)
-                   AS rank,
-               f.tier, NULL::DOUBLE AS pd_calibrated, f.tier_reason AS reason
-        FROM loan_snapshots s JOIN loan_flags f USING (loan_id, release_month)
-        WHERE f.payment_trouble
+               r.rank, f.tier, NULL::DOUBLE AS pd_calibrated, f.tier_reason AS reason
+        FROM loan_snapshots s
+        JOIN ({rules.trouble_ranks_sql("loan_snapshots")}) r USING (loan_id, release_month)
+        JOIN loan_flags f USING (loan_id, release_month)
         UNION ALL
         SELECT s.loan_id, s.release_month, 'hidden', sc.rank_in_clean, NULL, sc.pd_calibrated,
                {reason_case} END

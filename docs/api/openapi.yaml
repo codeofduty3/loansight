@@ -72,7 +72,9 @@ paths:
       summary: Loans on one list, filtered, 100 per page (or all as CSV)
       description: |
         Used after the analyst picks a tier, group or movement cell on a list page.
-        Ordered by `rank`: the trouble list by tier, then most recent late payment, then lowest credit score;
+        Ordered by `rank`: the trouble list by tier; within tier 1, most months behind first; within tier 2,
+        loans in forbearance first, then most late months in the last 12; within tier 4, most late months in
+        the last 12 first; then most recent late payment and lowest credit score;
         the hidden list by model rank (or risk points when the model lost the champion check).
       parameters:
         - $ref: '#/components/parameters/Release'
