@@ -34,6 +34,7 @@ spark-submit silver_fannie_mae.py --zip /opt/shared/landing/fannie_mae/<r>/2019Q
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
 import zipfile
@@ -57,6 +58,11 @@ EXIT_DQ = 5
 # file through. Ranges are the notebook's: score 300-850, LTV 1-200, DTI 0-65,
 # rate 0-15%, UPB > 0.
 NULL_LIMITS_PCT = {"credit_score_borrower": 1.0, "dti": 1.0}
+# The audit covered mature quarters only: Fannie Mae withholds borrower credit
+# score for the newest acquisitions (seen in release 2026Q2: 100% null for
+# 2026Q2 loans, 38% for 2026Q1, under 1% from 2025Q4 back), so that null limit
+# only applies once a quarter is this many quarters older than its release.
+CREDIT_SCORE_DISCLOSED_AFTER_QUARTERS = 2
 RANGES = {
     "credit_score_borrower": (300, 850),
     "orig_ltv": (1, 200),
@@ -119,6 +125,16 @@ def next_month(m: str) -> str:
     y, mo = int(m[:4]), int(m[5:7])
     y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
     return f"{y:04d}-{mo:02d}"
+
+
+def quarter_age(quarter: str, release: str) -> int:
+    """Quarters between an acquisition quarter (2026Q1) and its release id
+    (r-2026Q2). A release id in any other form (test fixtures) counts as
+    infinitely old, so every DQ limit applies."""
+    m = re.fullmatch(r"r-(\d{4})Q([1-4])", release)
+    if not m:
+        return 99
+    return (int(m.group(1)) * 4 + int(m.group(2))) - (int(quarter[:4]) * 4 + int(quarter[-1]))
 
 
 # ------------------------------------------------------------------- the job --
@@ -367,9 +383,14 @@ def main(argv: list[str] | None = None) -> int:
             distinct_loans = perf.select("loan_id").distinct().count()
             if n_loans != distinct_loans:
                 problems.append(f"origination has {n_loans} rows for {distinct_loans} loans")
+            not_yet_disclosed = (
+                quarter_age(args.quarter, args.release) < CREDIT_SCORE_DISCLOSED_AFTER_QUARTERS
+            )
             for col, limit in NULL_LIMITS_PCT.items():
                 pct = 100.0 * check_orig.filter(F.col(col).isNull()).count() / max(n_loans, 1)
                 dq[f"null_pct_{col}"] = round(pct, 4)
+                if col == "credit_score_borrower" and not_yet_disclosed:
+                    continue
                 if pct > limit:
                     problems.append(f"{col} is null in {pct:.2f}% of loans (limit {limit}%)")
             for col, (lo, hi) in RANGES.items():
