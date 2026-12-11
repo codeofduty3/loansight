@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_ROOT.parent  # ai/
+REPO_ROOT = PROJECT_ROOT.parent
 
 
 class Settings(BaseSettings):
@@ -26,18 +27,24 @@ class Settings(BaseSettings):
         populate_by_name=True,  # Settings(groq_api_key=...) works in tests, not only the env name
     )
 
-    # ---- storage layout (local paths for the PoC; S3 prefixes in deployment) ----
-    var_dir: Path = PROJECT_ROOT / "var"
-    raw_dir: Path = Path.home() / "fannie_raw"  # *_sample.parquet written by sample_quarters.sh
-    # Shared across data sets (real vs synthetic): guidance index and embedding-model cache.
-    rag_dir: Path = PROJECT_ROOT / "var" / "rag"
-    hf_cache_dir: Path = PROJECT_ROOT / "var" / "hf_cache"
+    # ---- storage layout ----
+    var_dir: Path = PROJECT_ROOT / "var"  # logs and llm_calls
+    rag_dir: Path = PROJECT_ROOT / "var" / "rag"  # guidance index
+    hf_cache_dir: Path = PROJECT_ROOT / "var" / "hf_cache"  # embedding-model cache
 
-    # ---- serving snapshot / DuckDB limits ----
+    # ---- serving file (issue S2) ----
+    # serving/current.json; its `path` is relative to the folder that holds serving/. The default is
+    # the S2 fixture (`make fixture-pull`), the same default as the API's LOANSIGHT_SERVING_POINTER.
+    serving_pointer: Path = REPO_ROOT / "tests" / "fixtures" / "serving" / "current.json"
+    # Folder holding gold/<table>/release=YYYY-MM/*.parquet. When set, loan_snapshots, loan_outcomes and
+    # loan_scores are queryable as well (proposal 5.5). Local paths only for now; reading S3 needs I1.
+    gold_root: Path | None = None
+
+    # ---- DuckDB limits ----
     duckdb_memory_limit: str = "256MB"
     duckdb_threads: int = 2
     sql_timeout_s: float = 10.0
-    sql_max_rows: int = 1000
+    sql_max_rows: int = 200  # proposal 5.5 and openapi.yaml: LIMIT ≤ 200 on Portfolio Analyst SQL
     sql_rows_to_llm: int = 50
 
     # ---- LLM (LiteLLM Router) ----
@@ -61,14 +68,6 @@ class Settings(BaseSettings):
     router_min_confidence: float = 0.6
 
     # derived paths ---------------------------------------------------------------
-    @property
-    def gold_dir(self) -> Path:
-        return self.var_dir / "gold"
-
-    @property
-    def serving_dir(self) -> Path:
-        return self.var_dir / "serving"
-
     @property
     def logs_dir(self) -> Path:
         return self.var_dir / "logs"

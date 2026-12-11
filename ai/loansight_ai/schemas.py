@@ -8,22 +8,30 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Driver(BaseModel):
-    """One of a loan's top drivers, as stored with its score by the pipeline."""
+    """One of a loan's top drivers, as stored in ``top_drivers`` by the pipeline."""
 
     feature: str
-    label: str
+    label: str = Field(description="Plain words, for example 'DTI 49%'")
     value: Any
-    contribution_logodds: float
+    contribution: float = Field(
+        description="Coefficient × standardized value; positive raises the probability"
+    )
     direction: Literal["increases_risk", "decreases_risk"]
 
 
-class LoanScore(BaseModel):
-    """A loan's stored score. Every score comes from the pipeline run; the AI layer never scores."""
+class LoanFlag(BaseModel):
+    """Why a loan is listed, from the serving file: the tier for the payment-trouble list, the stored
+    probability and drivers for the hidden-risk list. The AI layer never scores or flags."""
 
-    model_version: str
-    pd_calibrated: float
-    risk_decile: int = Field(description="1 = lowest risk, 10 = highest")
-    drivers: list[Driver]
+    release: str
+    list: Literal["trouble", "hidden"]
+    rank: int
+    reason: str
+    tier: int | None = None
+    tier_reason: str | None = None
+    scorer: Literal["model", "risk_points"] | None = None
+    pd_calibrated: float | None = None
+    drivers: list[Driver] = Field(default_factory=list)
     disclaimer: str = "Analytics only; not a credit decision."
 
 
@@ -127,12 +135,13 @@ class ExplainResponse(BaseModel):
     trace_id: str
     status: Status
     answer: str
-    score: LoanScore | None = None
+    flag: LoanFlag | None = None
     loan: dict[str, Any] | None = None
     explanation: RiskExplanation | None = None
     citations: list[Citation] = Field(default_factory=list)
     grounded: bool | None = None
     fallback_used: bool = False
+    data_version: str | None = None
     warnings: list[str] = Field(default_factory=list)
     usage: dict[str, Any] = Field(default_factory=dict)
     latency_ms: float = 0.0

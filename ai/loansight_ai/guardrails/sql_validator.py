@@ -99,7 +99,7 @@ def _function_name(node: exp.Expression) -> str:
         return type(node).__name__
 
 
-def validate_sql(sql: str, allowed_tables: set[str] | frozenset[str], max_rows: int = 1000) -> ValidatedSQL:
+def validate_sql(sql: str, allowed_tables: set[str] | frozenset[str], max_rows: int = 200) -> ValidatedSQL:
     if not sql or not sql.strip():
         raise SQLValidationError("empty", "SQL is empty")
     if len(sql) > MAX_SQL_CHARS:

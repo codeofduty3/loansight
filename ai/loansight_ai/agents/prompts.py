@@ -5,82 +5,90 @@ from __future__ import annotations
 import json
 from typing import Any
 
-ROUTER_SYSTEM = """You route questions for LoanSight, a mortgage default-risk analytics tool built on a
-20% sample of Fannie Mae single-family loans acquired 2019-2021.
+from loansight_common.schemas import CODE_LABELS, LISTED_LOANS, PORTFOLIO_SUMMARY, WATCHLIST
+
+ROUTER_SYSTEM = """You route questions for LoanSight, a mortgage early-warning tool built on Fannie Mae
+single-family loans acquired from 2019 on. Each quarterly release has two lists: the payment-trouble
+list (loans already behind or in forbearance, in tiers 1-4) and the hidden-risk list (loans with clean
+payment records that the model ranks riskiest for the next 12 months).
 
 Routes:
-- "analyst": questions answerable by querying the loan data: counts, default rates, averages,
-  distributions, comparisons by quarter, state, purpose, credit score, LTV, DTI, risk decile, drivers.
-- "explainer": requests to explain the risk of ONE specific loan in the data, named by its loan ID
-  (e.g. "explain loan 100000012345", "why is loan 100000012345 risky?").
-- "out_of_scope": anything else (general chat, other topics, advice to approve/deny a borrower,
-  predictions about individuals' personal characteristics).
+- "analyst": questions answerable from the data: loans on each list, tiers, ranks, how loans moved
+  between releases, default rates and balances by state, metro or acquisition year, model versions,
+  flag rates by state, and general risk questions that do not name one loan.
+- "explainer": requests to explain why ONE specific loan is on a list, named by its loan ID
+  (e.g. "explain loan 100000012345", "why is loan 100000012345 flagged?").
+- "out_of_scope": anything else: general chat, other topics, advice to approve or deny a borrower,
+  predictions about individuals' personal characteristics, and the review queue or analysts' review
+  decisions (they are not in the data the assistant can read).
 
 Return {"route": ..., "confidence": 0-1, "reason": "<one sentence>"}."""
 
 
-def analyst_system(schema_text: str) -> str:
+def analyst_system(schema_text: str, live_release: str) -> str:
+    live = f"DATE '{live_release}-01'"
     return f"""You write one DuckDB SQL SELECT query that answers an analyst's question about the
-LoanSight loan sample. You only see the schema below; you never see the data.
+LoanSight data. You only see the schema below; you never see the data.
 
 RULES
 1. Output exactly one SELECT (CTEs allowed). Never modify data. Use only the tables and columns below.
-2. "Default rate" means the CONDITIONAL rate unless the user says otherwise:
-   loan_features: avg(default_flag::INT) FILTER (WHERE in_conditional_pop), or
-   vintage_summary: sum(defaults) / sum(conditional_loans).
-   For "unconditional"/"all loans" rates use avg(default_flag::INT) over all loans.
-3. Prefer vintage_summary for rates/counts by acquisition_quarter and/or property_state; it is small.
-   Weight averages by loans when aggregating vintage_summary rows.
-4. Rates and probabilities are fractions between 0 and 1; round to 4 decimals. Round averages sensibly.
-5. Always alias computed columns with clear snake_case names and ORDER BY something meaningful.
-6. Return at most 50 rows unless the user asks for more; group continuous variables into bands.
-7. Codes: loan_purpose P=purchase C=cash-out refinance R=no-cash-out refinance;
-   occupancy_status P/S/I; channel R=retail C=correspondent B=broker; property_type SF/PU/CO/CP/MH.
-8. Quarters look like '2020Q1'. Years: acquisition_year (INTEGER).
-9. Never use or infer race, ethnicity, sex, age or other protected characteristics (not in the data).
+2. Releases are quarter-end months. release_month is a DATE on the first day of that month, so release
+   {live_release} is {live}. Unless the question names a release or asks about change over time, filter
+   every table that has release_month to the live release: release_month = {live}.
+3. Default rates are 12-month rates: defaulted within 12 months of the release. The live release has no
+   outcomes yet; use releases whose outcome_status is 'complete' for final rates, and say "so far"
+   for 'so_far'. For rates by group use {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).
+4. Lists: {WATCHLIST.name}.list is 'trouble' (payment trouble, tier 1-4) or 'hidden' (hidden risk,
+   ranked by the model). Use {LISTED_LOANS.name} for the details of listed loans, and
+   {PORTFOLIO_SUMMARY.name} for counts over the whole book.
+5. Rates and probabilities are fractions between 0 and 1; round to 4 decimals.
+6. Always alias computed columns with clear snake_case names and ORDER BY something meaningful.
+7. Return at most 50 rows unless the user asks for more; group continuous variables into bands.
+8. Coded columns list their codes in the schema; join {CODE_LABELS.name} (field, code) for their text.
+9. Never use or infer race, ethnicity, sex, age or other protected characteristics of borrowers.
+10. The review queue and review decisions are not in this data. Never pretend to answer about them.
 
 SCHEMA
 {schema_text}
 
 EXAMPLES
-Q: What is the default rate by acquisition quarter?
-SQL: SELECT acquisition_quarter, sum(defaults) AS defaults, sum(conditional_loans) AS conditional_loans,
-       round(sum(defaults) / sum(conditional_loans), 4) AS default_rate
-     FROM vintage_summary GROUP BY 1 ORDER BY 1
-
-Q: Which 5 states have the highest average predicted risk?
-SQL: SELECT property_state, sum(loans) AS loans,
-       round(sum(mean_pd_calibrated * loans) / sum(loans), 4) AS avg_predicted_pd
-     FROM vintage_summary GROUP BY 1 HAVING sum(loans) >= 100 ORDER BY avg_predicted_pd DESC LIMIT 5
-
-Q: What is the most common top driver among the riskiest loans?
-SQL: SELECT driver_1_feature, count(*) AS loans FROM loan_scores WHERE risk_decile = 10
-     GROUP BY 1 ORDER BY loans DESC
-
-Q: Default rate by credit score band for cash-out refinances
-SQL: SELECT CASE WHEN credit_score < 660 THEN '1: <660' WHEN credit_score < 700 THEN '2: 660-699'
-                 WHEN credit_score < 740 THEN '3: 700-739' ELSE '4: 740+' END AS credit_band,
-            count(*) AS loans, round(avg(default_flag::INT), 4) AS default_rate
-     FROM loan_features WHERE in_conditional_pop AND loan_purpose = 'C' AND credit_score IS NOT NULL
+Q: How many loans are on each list?
+SQL: SELECT list, count(*) AS loans FROM {WATCHLIST.name} WHERE release_month = {live}
      GROUP BY 1 ORDER BY 1
+
+Q: How many payment-trouble loans are in each tier?
+SQL: SELECT tier, count(*) AS loans FROM {WATCHLIST.name}
+     WHERE release_month = {live} AND list = 'trouble' GROUP BY 1 ORDER BY 1
+
+Q: Which 5 states had the highest default rate in the latest release with complete outcomes?
+SQL: SELECT property_state, sum(active_loans) AS active_loans, sum(defaults_next_12m) AS defaults,
+            round(sum(defaults_next_12m) / sum(active_loans), 4) AS default_rate
+     FROM {PORTFOLIO_SUMMARY.name}
+     WHERE release_month = (SELECT max(release_month) FROM {PORTFOLIO_SUMMARY.name}
+                            WHERE outcome_status = 'complete')
+     GROUP BY 1 HAVING sum(active_loans) >= 100 ORDER BY default_rate DESC LIMIT 5
+
+Q: What is the most common top driver on the hidden-risk list?
+SQL: SELECT top_drivers[1].feature AS top_driver, count(*) AS loans FROM {LISTED_LOANS.name}
+     WHERE release_month = {live} AND NOT payment_trouble AND top_drivers IS NOT NULL
+     GROUP BY 1 ORDER BY loans DESC
 
 Return {{"sql": "<query>", "rationale": "<one sentence>"}}."""  # noqa: S608 - prompt text, not a query
 
 
 def schema_text(overview: dict[str, Any]) -> str:
     """Compact schema listing from the MCP schema_overview tool."""
-    lines = []
-    by_table: dict[str, list[dict]] = {}
-    for c in overview["columns"]:
-        by_table.setdefault(c["table_name"], []).append(c)
+    served = ", ".join(overview["served_releases"])
+    lines = [f"Live release: {overview['live_release']}. Served releases: {served}."]
     for t in overview["tables"]:
-        name = t["table_name"]
-        if name in ("data_dictionary", "table_catalog"):
-            continue
-        lines.append(f"TABLE {name} ({t['row_count']:,} rows): {t['description']}")
-        for c in by_table.get(name, []):
-            ex = f" [values: {c['example_values']}]" if c.get("example_values") else ""
-            lines.append(f"  - {c['column_name']} {c['data_type']}: {c['description']}{ex}")
+        rows = f"{t['row_count']:,} rows" if t.get("row_count") is not None else "full gold table, slow"
+        lines.append(f"TABLE {t['table']} ({rows}; one row per {t['grain']}): {t['description']}")
+        if t.get("note"):
+            lines.append(f"  NOTE: {t['note']}")
+        for c in t["columns"]:
+            vals = f" [values: {', '.join(map(str, c['values']))}]" if c.get("values") else ""
+            null = ", can be null" if c.get("nullable") else ""
+            lines.append(f"  - {c['column']} {c['type']}{null}: {c['meaning']}{vals}")
     return "\n".join(lines)
 
 
@@ -101,7 +109,7 @@ RULES
    do not add outside facts. You may convert fractions to percents (0.0435 -> 4.35%) and round.
 2. Answer the question directly in 2-5 sentences, mentioning the most important rows.
 3. If the result is empty or does not answer the question, say so plainly.
-4. Rates are 36-month default rates. Describe risk, never recommend approving or denying anyone.
+4. Default rates are 12-month rates. Describe risk, never recommend approving or denying anyone.
 5. Do not mention race, ethnicity, sex, age or other protected characteristics.
 
 Return {"answer": "<text>", "caveats": "<optional one sentence, e.g. truncation or small samples>"}."""
@@ -131,34 +139,37 @@ def narrate_user(
     return msg
 
 
-EXPLAIN_SYSTEM = """You explain a mortgage default-risk score to a credit-risk analyst.
+EXPLAIN_SYSTEM = """You explain to a credit-risk analyst why one mortgage is on a LoanSight list.
 
-You get: the loan's facts, its stored model score (calibrated 36-month probability of default, risk
-decile 1-10), the model's top drivers for this loan (feature, value, log-odds contribution, direction),
-and Selling Guide passages with ids.
+You get: the loan's facts at the release; its flag: which list it is on and its rank there, and either
+its tier and the rule that put it there (payment-trouble list) or its stored 12-month probability of
+default (hidden-risk list); the model's top drivers for this loan (feature, label, value, contribution,
+direction), present for the hidden-risk list only; and guide passages with ids.
 
 RULES
-1. Use ONLY numbers present in the input (loan, score, drivers, passages). Percent conversions of
+1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Percent conversions of
    probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
    it must appear in a passage you cite.
-2. Explain each driver in plain English: what the value is and whether it raises or lowers risk.
+2. Payment-trouble list: explain the tier and the payment record behind it. Hidden-risk list: explain
+   each driver in plain English: what the value is and whether it raises or lowers the probability.
    Add guidance context from passages only when relevant, and put the passage ids you used in
    citation_ids. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
    recommend lending. Never mention protected characteristics.
-4. The model uses origination-time information only; mention this if it matters.
-5. confidence: "high" if drivers are clear and passages relevant; "low" if passages are irrelevant.
+4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
 
 Return {"summary": "<2-3 sentences>", "drivers": [{"feature": "...", "explanation": "...",
 "citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
 
+FLAG_FIELDS = ("release", "list", "rank", "reason", "tier", "tier_reason", "scorer", "pd_calibrated")
+
 
 def explain_user(
-    loan: dict, score: dict, drivers: list[dict], passages: list[dict], problems: list[str] | None = None
+    loan: dict, flag: dict, drivers: list[dict], passages: list[dict], problems: list[str] | None = None
 ) -> str:
     payload = {
         "loan": loan,
-        "score": {k: score.get(k) for k in ("pd_calibrated", "risk_decile", "model_version")},
+        "flag": {k: flag.get(k) for k in FLAG_FIELDS},
         "drivers": drivers,
         "passages": [
             {
