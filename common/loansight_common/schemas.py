@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 FIRST_SERVED_RELEASE = "2022-03"
@@ -141,15 +141,15 @@ STR, CODE, INT, DEC, BOOL, DATE = (
 )
 
 # Enumerations shared by several tables (they match docs/api/openapi.yaml).
-LISTS = ("trouble", "hidden")
 TIERS = (1, 2, 3, 4)
-SCORERS = ("model", "risk_points")
+ORDER_SOURCES = ("rule", "model")
+SCOPES = ("list", "queue")
 OUTCOMES = ("defaulted", "prepaid", "other_exit", "active")
 OUTCOME_STATUSES = ("so_far", "complete")
-CHANGES = ("new", "moved_up", "moved_down", "same", "switched_list")
+CHANGES = ("new", "moved_up", "moved_down", "same")
 FROM_STATUSES = ("not_listed", "tier_1", "tier_2", "tier_3", "tier_4")
 TO_STATUSES = ("tier_1", "tier_2", "tier_3", "tier_4", "off_list", "defaulted", "exited")
-DECISIONS = ("promoted", "kept_current", "fallback_risk_points")
+DECISIONS = ("promoted", "kept_current")
 GROUP_TYPES = ("state", "hmda_minority", "hmda_age62")
 BANDS = ("low", "middle", "high")
 
@@ -273,8 +273,7 @@ _FLAG_COLUMNS = (
     _col(
         "payment_trouble",
         BOOL,
-        "Rule R9 (R1 or R3 or R4) fired: true puts the loan on the payment-trouble list, "
-        "false means a clean payment record, which the model scores",
+        "Rule R9 (R1 or R3 or R4) fired: true puts the loan on the payment-trouble list",
     ),
     _col("tier", INT, "1–4 for payment-trouble loans; null otherwise", null=True, values=TIERS),
     _col("tier_reason", STR, "Why the loan is in its tier, in plain words; null otherwise", null=True),
@@ -295,79 +294,77 @@ _TOP_DRIVERS_DOC = "The three largest coefficient × standardized value terms; p
 LOAN_SCORES = Table(
     "loan_scores",
     "gold",
-    "loan with a clean payment record × release",
+    "payment-trouble loan × release",
     (
         LOAN_ID,
         RELEASE_MONTH,
         _col("model_version", STR, "Model that scored the row (matches model_registry)"),
-        _col("scorer", STR, "model, or risk_points when the model lost the champion check", values=SCORERS),
+        _col("pd_raw", DEC, "Model probability before calibration"),
+        _col("pd_calibrated", DEC, "Probability of default in the next 12 months after calibration"),
         _col(
-            "pd_raw", DEC, "Model probability before calibration; null when scorer is risk_points", null=True
-        ),
-        _col(
-            "pd_calibrated",
-            DEC,
-            "Probability of default in the next 12 months after calibration; null when scorer is risk_points",
-            null=True,
-        ),
-        _col(
-            "risk_points",
+            "rank_in_tier",
             INT,
-            "0–3: one point each for credit score < 660, DTI > 45%, LTV > 95%",
-            values=range(4),
+            "Rank by pd_calibrated within the loan's tier, highest first (1 = riskiest; ties by loan_id)",
         ),
-        _col(
-            "rank_in_clean", INT, "Rank among the release's loans with clean payment records (1 = riskiest)"
-        ),
-        _col("percentile", DEC, "rank_in_clean as a share of those loans"),
-        _col(
-            "top_drivers", ColType.DRIVERS, _TOP_DRIVERS_DOC + "; null when scorer is risk_points", null=True
-        ),
+        _col("top_drivers", ColType.DRIVERS, _TOP_DRIVERS_DOC),
     ),
     key=LOAN_KEY,
     partitioned_by="release_month",
-    description="The hidden-risk score for every loan with a clean payment record",
+    description=(
+        "The model's probability for every payment-trouble (R9) loan. It orders a tier only when "
+        "that tier's order check picks the model"
+    ),
 )
 
 WATCHLIST = Table(
     "watchlist",
     "gold",
-    "loan on either list × release",
+    "payment-trouble loan × release",
     (
         LOAN_ID,
         RELEASE_MONTH,
         _col(
-            "list",
-            STR,
-            "trouble (every payment-trouble loan) or hidden (top 0.5% of rank_in_clean)",
-            values=LISTS,
-        ),
-        _col(
             "rank",
             INT,
-            "Order in the list: trouble by tier, then (tier 1) most months behind first, (tier 2) in "
-            "forbearance first then most late months in the last 12, or (tier 4) most late months in the "
-            "last 12 first, then most recent late payment and lowest credit score "
-            "(risk/loansight_risk/rules.py); hidden by rank_in_clean",
+            "Order in the list: by tier, then by rank_in_tier (1 = riskiest loan in tier 1)",
         ),
-        _col("tier", INT, "Trouble list only; null for hidden", null=True, values=TIERS),
-        _col("pd_calibrated", DEC, "Hidden list only, when scorer is model; null otherwise", null=True),
+        _col("tier", INT, "1–4", values=TIERS),
         _col(
-            "reason",
+            "rank_in_tier",
+            INT,
+            "Order within the tier: by the r2 rule order (risk/loansight_risk/rules.py) when order_source "
+            "is rule, by pd_calibrated highest first when it is model; ties by loan_id",
+        ),
+        _col(
+            "order_source",
             STR,
-            "tier_reason for the trouble list; the top driver in plain words for the hidden list",
+            "What ordered the loan's tier at this release: rule, or model when the tier's order check "
+            "picked the model (the same for every loan in the tier)",
+            values=ORDER_SOURCES,
         ),
         _col(
-            "previous_list", STR, "List at the previous release; null if on neither", null=True, values=LISTS
+            "pd_calibrated",
+            DEC,
+            "Probability of default in the next 12 months; null when no model scored the release",
+            null=True,
         ),
-        _col("previous_rank", INT, "Rank at the previous release; null if on neither list", null=True),
-        _col("change_since_previous", STR, "Change since the previous release", values=CHANGES),
+        _col("reason", STR, "tier_reason: why the loan is in its tier, in plain words"),
+        _col(
+            "previous_tier",
+            INT,
+            "Tier at the previous release; null if not on the list",
+            null=True,
+            values=TIERS,
+        ),
+        _col("previous_rank", INT, "Rank at the previous release; null if not on the list", null=True),
+        _col("change_since_previous", STR, "Change in rank since the previous release", values=CHANGES),
     ),
-    key=(*LOAN_KEY, "list"),
+    key=LOAN_KEY,
     partitioned_by="release_month",
     description=(
-        "The two lists the analysts see. The review queue is not stored: the API builds it per request "
-        "from list = hidden, change_since_previous in (new, switched_list) and rank, minus reviewed loans"
+        "The payment-trouble list the analysts see. The review queue is not stored: the API builds it "
+        "per request, in each tier the review_queue_size (50) loans with the lowest rank_in_tier and no "
+        "review for the release"
     ),
 )
 
@@ -396,32 +393,46 @@ MODEL_REGISTRY = Table(
         _col("trained_at", ColType.TIMESTAMP, "When the fit ran, UTC"),
         _col("train_releases", ColType.DATES, "The eight training releases"),
         _col("holdout_release", DATE, "Release used for calibration and the champion check"),
-        _col("train_rows", INT, "Rows in the 1-in-8 training sample"),
-        _col("train_loans", INT, "Loans in the 1-in-8 training sample"),
-        _col("c_value", DEC, "Regularization strength chosen"),
+        _col("train_rows", INT, "Payment-trouble loan-releases in the eight training releases"),
+        _col("train_loans", INT, "Distinct loans among those rows"),
+        _col("c_value", DEC, "Regularization strength chosen (best PR-AUC on held-out tiers 1, 2 and 4)"),
         _col("feature_list", ColType.STRINGS, "Inputs used, including the category levels seen in training"),
         _col("calib_a", DEC, "Platt calibration slope"),
         _col("calib_b", DEC, "Platt calibration intercept"),
         _col(
-            "holdout_top_rate_model",
-            DEC,
-            "Default rate in the top 0.5% by this model on the held-out release",
+            "holdout_top_defaults_model",
+            INT,
+            "Defaults in this model's top 10% of each of tiers 1, 2 and 4 on the held-out release, summed",
         ),
         _col(
-            "holdout_top_rate_current",
-            DEC,
+            "holdout_top_defaults_current",
+            INT,
             "The same for the model in use; null when there is none yet",
             null=True,
         ),
-        _col("holdout_top_rate_points", DEC, "The same for the risk-points ranking"),
-        _col("holdout_pr_auc", DEC, "PR-AUC on the held-out release"),
+        _col("holdout_pr_auc", DEC, "PR-AUC on the held-out release's loans in tiers 1, 2 and 4"),
         _col(
             "calib_mean_pred_raw",
             DEC,
-            "Mean predicted probability on the held-out release before calibration",
+            "Mean predicted probability on the held-out release's payment-trouble loans before calibration",
         ),
-        _col("calib_mean_pred", DEC, "Mean predicted probability on the held-out release after calibration"),
-        _col("calib_actual", DEC, "Actual default rate on the held-out release"),
+        _col(
+            "calib_mean_pred",
+            DEC,
+            "Mean predicted probability on the held-out release's payment-trouble loans after calibration",
+        ),
+        _col("calib_actual", DEC, "Actual default rate of the held-out release's payment-trouble loans"),
+        _col(
+            "order_defaults_model",
+            ColType.INTS,
+            "Order check: defaults in the first 50 of tiers 1, 2, 3 and 4 by the model in use on the "
+            "held-out release, in that order",
+        ),
+        _col(
+            "order_defaults_rule",
+            ColType.INTS,
+            "The same for the r2 rule order",
+        ),
         _col("promoted", BOOL, "Replaced the model in use"),
         _col("decision", STR, "Outcome of the champion check", values=DECISIONS),
         _col("decision_reason", STR, "Why, in plain words"),
@@ -458,15 +469,21 @@ HMDA_CONTEXT = Table(
 FAIRNESS_REPORT = Table(
     "fairness_report",
     "gold",
-    "release × list × group",
+    "release × scope × group",
     (
         _col("release_month", DATE, "Release"),
-        _col("list", STR, "List the row describes", values=LISTS),
+        _col(
+            "scope",
+            STR,
+            "list: every payment-trouble loan; queue: the first 50 of each tier by rank_in_tier "
+            "(the review queues before any review)",
+            values=SCOPES,
+        ),
         _col("group_type", STR, "How loans are grouped", values=GROUP_TYPES),
         _col("group_value", STR, "State code for state; low, middle or high for the HMDA bands"),
         _col("hmda_year", INT, "HMDA year used for the band; null for state", null=True),
         _col("active_loans", INT, "Loans in the group"),
-        _col("flagged_loans", INT, "Loans in the group on the list"),
+        _col("flagged_loans", INT, "Loans in the group in the scope"),
         _col("flag_rate", DEC, "flagged_loans / active_loans"),
         _col(
             "precision",
@@ -480,13 +497,27 @@ FAIRNESS_REPORT = Table(
             "Share of the group's defaults that were flagged; null until outcomes are complete",
             null=True,
         ),
-        _col("mean_pd", DEC, "Hidden list only: mean predicted probability; null for trouble", null=True),
-        _col("actual_rate", DEC, "Hidden list only: actual default rate; null for trouble", null=True),
+        _col(
+            "mean_pd",
+            DEC,
+            "Mean pd_calibrated of the flagged loans; null when no model scored the release",
+            null=True,
+        ),
+        _col(
+            "actual_rate",
+            DEC,
+            "Actual default rate of the flagged loans, to compare with mean_pd; "
+            "null until outcomes are complete",
+            null=True,
+        ),
         _col("outcome_status", STR, "Whether the 12-month outcomes are complete", values=OUTCOME_STATUSES),
     ),
-    key=("release_month", "list", "group_type", "group_value"),
+    key=("release_month", "scope", "group_type", "group_value"),
     partitioned_by="release_month",
-    description="How the lists fall across states and HMDA metro bands. Aggregates only; never a model input",
+    description=(
+        "How the list and the review queues fall across states and HMDA metro bands. "
+        "Aggregates only; never a model input"
+    ),
 )
 
 GOLD_TABLES: dict[str, Table] = {
@@ -518,30 +549,22 @@ _SNAPSHOT_KEYS = set(LOAN_KEY)
 LISTED_LOANS = Table(
     "listed_loans",
     "serving",
-    "loan × release, loans on either list",
+    "payment-trouble loan × release",
     (
         LOAN_ID,
         RELEASE_MONTH,
         *(c for c in LOAN_SNAPSHOTS.columns if c.name not in _SNAPSHOT_KEYS),
         *_FLAG_COLUMNS,
         _col(
-            "scorer",
-            STR,
-            "model, or risk_points when the model lost the champion check; null for the payment-trouble list",
-            null=True,
-            values=SCORERS,
-        ),
-        _col(
             "pd_calibrated",
             DEC,
-            "Probability of default in the next 12 months; null for the payment-trouble list "
-            "and when scorer is risk_points",
+            "Probability of default in the next 12 months; null when no model scored the release",
             null=True,
         ),
         _col(
             "top_drivers",
             ColType.DRIVERS,
-            _TOP_DRIVERS_DOC + "; null for the payment-trouble list",
+            _TOP_DRIVERS_DOC + "; null when no model scored the release",
             null=True,
         ),
         _col(
@@ -559,7 +582,7 @@ LISTED_LOANS = Table(
         ),
     ),
     key=LOAN_KEY,
-    description="Everything the loan-detail page shows for a listed loan, in one row",
+    description="Everything the loan-detail page shows for a loan on the list, in one row",
 )
 
 LOAN_HISTORY = Table(
@@ -587,7 +610,7 @@ LOAN_HISTORY = Table(
     ),
     key=("loan_id", "month"),
     description=(
-        "Monthly payment record for every loan on either list at any served release, "
+        "Monthly payment record for every loan on the list at any served release, "
         "from 36 months before its first listing to the latest release, stored once per month"
     ),
 )
@@ -604,7 +627,6 @@ PORTFOLIO_SUMMARY = Table(
         _col("active_loans", INT, "Active loans in the group at the release"),
         _col("total_upb", DEC, "Their total unpaid balance, $"),
         _col("trouble_loans", INT, "Loans on the payment-trouble list"),
-        _col("hidden_loans", INT, "Loans on the hidden-risk list"),
         _col("loans_by_tier", ColType.INTS, "Payment-trouble loans in tiers 1, 2, 3 and 4, in that order"),
         _col(
             "defaults_next_12m",
@@ -616,7 +638,11 @@ PORTFOLIO_SUMMARY = Table(
         _col("default_rate", DEC, "defaults_next_12m / active_loans; null for the live release", null=True),
         _col("outcome_status", STR, "Whether the 12-month outcomes are complete", values=OUTCOME_STATUSES),
         _col(
-            "pd_p50", DEC, "Median pd_calibrated of the group's loans with clean payment records", null=True
+            "pd_p50",
+            DEC,
+            "Median pd_calibrated of the group's payment-trouble loans; null when there are none "
+            "or no model scored the release",
+            null=True,
         ),
         _col("pd_p90", DEC, "90th percentile of the same", null=True),
         _col("pd_p99", DEC, "99th percentile of the same", null=True),

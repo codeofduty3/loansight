@@ -20,6 +20,6 @@ except Exception as exc:  # the page must still render when the API is down
     st.warning(f"API not reachable yet: {exc}")
 
 st.markdown(
-    "Pages arrive in issues U1 and U2: payment-trouble list, hidden-risk list, loan detail, "
+    "Pages arrive in issues U1 and U2: payment-trouble list and review queues, loan detail, "
     "portfolio, fairness, Ask LoanSight, and releases and model."
 )

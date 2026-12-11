@@ -67,17 +67,19 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-10 from the 20% sample (data through June 2026). The file is 3.42 MB.
+Built on 2026-12-11 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
 
-| Release | Outcomes | Active loans | Payment-trouble list | Hidden-risk list | New to the hidden list |
-|---|---|---|---|---|---|
-| 2025-06 | `complete` | 3,903 | 858 | 122 | 53 |
-| 2025-12 | `so_far` (6 months) | 3,737 | 868 | 115 | 51 |
-| 2026-06 (live) | `so_far` (0 months) | 3,595 | 845 | 110 | 41 |
+| Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
+|---|---|---|---|---|---|---|---|---|
+| 2025-06 | `complete` | 4,251 | 1,083 | 110 | 211 | 71 | 691 | 200 |
+| 2025-12 | `so_far` (6 months) | 4,075 | 1,118 | 170 | 243 | 71 | 634 | 251 |
+| 2026-06 (live) | `so_far` (0 months) | 3,904 | 1,057 | 105 | 237 | 64 | 651 | 189 |
 
-`loan_index` has 4,299 loans: the 4,000 active in June 2025, plus 299 that left the book before then (prepaid, defaulted or another exit), for Find a loan. `loan_history` has 61,429 loan-months.
+Every tier has at least 50 loans in every release, so each tier's 50-loan review queue can fill. Tier 1 is in the rule order and tiers 2–4 in the model order (`order_source`), so the app and API see both.
 
-The three releases aren't consecutive quarters. Three consecutive quarters ending at the live release can't include one whose 12-month outcomes are complete. The fixture also computes March 2025, September 2025 and March 2026, so `previous_list`, `change_since_previous` and `list_movement` refer to the quarter before each served release, as they will in the real file.
+`loan_index` has 4,699 loans: the 4,400 active in June 2025, plus 299 that left the book before then (prepaid, defaulted or another exit), for Find a loan. `loan_history` has 73,891 loan-months.
+
+The three releases aren't consecutive quarters. Three consecutive quarters ending at the live release can't include one whose 12-month outcomes are complete. The fixture also computes March 2025, September 2025 and March 2026, so `previous_tier`, `previous_rank`, `change_since_previous` and `list_movement` refer to the quarter before each served release, as they will in the real file.
 
 ### Metro codes changed in 2025
 
@@ -88,10 +90,10 @@ Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during th
 | Part | Real? | How it's made |
 |---|---|---|
 | Loans and monthly history | Yes | 20% sample, picked by MD5 of the loan ID, so a rebuild picks the same loans |
-| Snapshot features, outcomes, rules R1–R4 and R9, tiers, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4; the rules, tiers, `tier_reason` and the trouble list's order come from [`risk/loansight_risk/rules.py`](../../risk/loansight_risk/rules.py) |
-| Which loans | **Not a random sample** | Of the loans active in June 2025, 1,500 that were 30+ days late or in forbearance in some month from June 2024 to June 2026 and 2,500 that never were, plus 300 that left the book before June 2025. Payment trouble is oversampled so both lists have rows |
-| Hidden-risk list size | **Not production** | Top 4% of clean loans (production: 0.5%), so the 50-loan review queue can fill |
-| `pd_raw`, `pd_calibrated`, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs, not the R2 model |
+| Snapshot features, outcomes, rules R1–R4 and R9, tiers, the rule order within a tier, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4; the rules, tiers, `tier_reason` and the rule order come from [`risk/loansight_risk/rules.py`](../../risk/loansight_risk/rules.py) |
+| Which loans | **Not a random sample** | Of the loans active in June 2025, 1,500 that were 30+ days late or in forbearance in some month from June 2024 to June 2026, 400 more that were in forbearance in that time, and 2,500 that never had trouble, plus 300 that left the book before June 2025. Payment trouble is oversampled, and forbearance more, so every tier's review queue can fill |
+| `pd_raw`, `pd_calibrated`, `rank_in_tier` by probability, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs of the payment-trouble loans, not the R2 model |
+| `order_source` | **No** | Fixed in `ORDER_SOURCE` in `build_fixture.py` (tier 1 rule, tiers 2–4 model), not an order check |
 | `model_registry` | **No** | One placeholder row per served release; every metric is made up, and `decision_reason` says so |
 | HMDA bands in `fairness_report` | Yes | HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06) metro counts, cut into thirds of metros by minority share and by share of applicants over 62, as `hmda_context` defines them. 369 of the 374 fixture metros get a band; the other 5 became non-metro in 2025 |
 | `code_labels` | Yes | Labels for the codes in the Fannie Mae glossary |

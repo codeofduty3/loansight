@@ -5,9 +5,9 @@
 | Module | Issue | Writes |
 |---|---|---|
 | `rules.py`: R1–R4, R9, tiers 1–4, `tier_reason` and the order within a tier ([`docs/model.md` 6.1](../docs/model.md#61-payment-trouble-list)); `loan_flags()` and `trouble_ranks()` take a DataFrame or a table name | R1 | `gold/loan_flags`; the trouble list's `rank` |
-| `model.py`, `retrain.py`: logistic regression, calibration, champion check, scoring | R2 | `models/{version}/`, `model_registry`, `gold/loan_scores` |
+| `model.py`, `retrain.py`: logistic regression on payment-trouble loans, calibration, champion check, order check, scoring | R2 | `models/{version}/`, `model_registry`, `gold/loan_scores` |
 | `design_check.py`: the 14-release check and decision rule 0 | R3, R4 | `gold/design_check` |
-| `watchlist.py`: both lists, the review queue, list movement | R5 | `gold/watchlist`, `gold/list_movement` |
+| `watchlist.py`: the payment-trouble list with each tier in its order, list movement (the API builds the review queues) | R5 | `gold/watchlist`, `gold/list_movement` |
 | `fairness.py` | R5 | `gold/fairness_report` |
 | `analysis/tier_order.py`: evidence for the order within a tier ([`docs/model.md` 6.1.1](../docs/model.md#611-evidence-for-the-tiers-and-their-order)); not part of the package | R1 | `analysis/tier_order_results.txt` |
 | `analysis/queue_v2_r2/`: the model (`L_trouble_v2`) against the r2 order at analyst queue sizes, by tier and training period ([README](analysis/queue_v2_r2/README.md)); not part of the package | R1, R3 | `analysis/queue_v2_r2/tier_summary.md` |

@@ -216,10 +216,16 @@ def test_fixture_flags_and_ranks_match_the_rules():
     )
     pd.testing.assert_frame_equal(want.reset_index(drop=True), have.reset_index(drop=True))
 
+    # Tiers in the rule order hold the rules' order; the list is in tier order either way.
     trouble = listed[listed.payment_trouble]
-    want_rank = rules.trouble_ranks(trouble)[["loan_id", "release_month", "rank"]]
-    have_rank = con.execute(
-        "SELECT loan_id, release_month, rank FROM watchlist "
-        "WHERE list = 'trouble' ORDER BY release_month, rank"
+    want_rank = rules.trouble_ranks(trouble)
+    want_rank["rank_in_tier"] = want_rank.groupby(["release_month", "tier"])["rank"].rank(method="first")
+    watchlist = con.execute(
+        "SELECT loan_id, release_month, tier, rank_in_tier, order_source FROM watchlist"
     ).df()
-    pd.testing.assert_frame_equal(want_rank, have_rank, check_dtype=False)
+    rule_tiers = watchlist[watchlist.order_source == "rule"]
+    assert len(rule_tiers) > 0
+    merged = rule_tiers.merge(want_rank, on=["loan_id", "release_month"], suffixes=("", "_rule"))
+    assert len(merged) == len(rule_tiers)
+    assert (merged.tier == merged.tier_rule).all()
+    assert (merged.rank_in_tier == merged.rank_in_tier_rule).all()
