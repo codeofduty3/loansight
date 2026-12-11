@@ -213,7 +213,8 @@ def load_history(con: duckdb.DuckDBPyConnection, files: str) -> None:
                TRY_STRPTIME(f45, '%m%Y')::DATE AS zb_date,
                f79 AS special_eligibility,
                f87 = 'Y' AS high_balance,
-               coalesce(f102 = 'F', false) AS forb
+               coalesce(f102 = 'F', false) AS forb,
+               nullif(trim(f6), '') AS servicer
         FROM read_parquet('{files}', filename = true)
         WHERE f2 IN (SELECT loan_id FROM chosen) AND f3 IS NOT NULL
     """)
@@ -254,6 +255,26 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
                 AND h.month <= a.release_month AND h.month > a.release_month - INTERVAL 36 MONTH
             GROUP BY a.loan_id, a.release_month
         ),
+        -- L_trouble_v2 inputs (common/loansight_common/features.py): months t-36 .. t, where
+        -- t-36 only serves as the month before a cure in t-35.
+        reach AS (
+            SELECT a.loan_id, a.release_month, h.month, coalesce(h.dq, 0) AS dq, h.forb,
+                   lag(h.dq) OVER (PARTITION BY a.loan_id, a.release_month ORDER BY h.month) AS prev_dq
+            FROM at_t a
+            JOIN hist2 h ON h.loan_id = a.loan_id
+                AND h.month <= a.release_month AND h.month >= a.release_month - INTERVAL 36 MONTH
+        ),
+        v2 AS (
+            SELECT loan_id, release_month,
+                   max(month) FILTER (WHERE dq = 0 AND month > release_month - INTERVAL 36 MONTH) AS last_current,
+                   least(6, coalesce(max(dq) FILTER (WHERE month > release_month - INTERVAL 12 MONTH), 0))
+                       AS worst_dq_12m,
+                   count(*) FILTER (WHERE dq = 0 AND prev_dq >= 1 AND month > release_month - INTERVAL 36 MONTH)
+                       AS cures_36m,
+                   count(*) FILTER (WHERE forb AND month > release_month - INTERVAL 12 MONTH) AS forb_months_12m
+            FROM reach
+            GROUP BY loan_id, release_month
+        ),
         ever_mod AS (
             SELECT a.loan_id, a.release_month, bool_or(h.mod_flag) AS modified
             FROM at_t a JOIN hist2 h ON h.loan_id = a.loan_id AND h.month <= a.release_month
@@ -278,9 +299,15 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
                m.modified,
                a.loan_age, a.current_interest_rate,
                a.current_interest_rate - a.orig_interest_rate AS rate_change,
-               a.current_upb
+               a.current_upb,
+               CASE WHEN coalesce(a.dq, 0) >= 1
+                    THEN least(36, coalesce(date_diff('month', v.last_current, a.release_month), 36))
+                    ELSE 0 END AS consec_late,
+               v.worst_dq_12m, v.cures_36m, v.forb_months_12m,
+               a.servicer
         FROM at_t a
         JOIN window_stats w USING (loan_id, release_month)
+        JOIN v2 v USING (loan_id, release_month)
         JOIN ever_mod m USING (loan_id, release_month)
     """)
 

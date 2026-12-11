@@ -81,6 +81,7 @@ Field numbers below are positions in Fannie Mae's November 2026 glossary ([model
 |---|---|---|
 | `loan_id` | string | Fannie Mae loan identifier (field 2) |
 | `period` | date | Reporting month (3) |
+| `servicer_name` | string | Servicer that month; `Other` for small servicers; null when blank (6) |
 | `loan_age` | int | Months since origination (16) |
 | `remaining_months` | int | Months to maturity (17) |
 | `current_interest_rate` | decimal | Rate that month, % (9) |
@@ -97,7 +98,7 @@ Field numbers below are positions in Fannie Mae's November 2026 glossary ([model
 
 | Proposal | As built | Why |
 |---|---|---|
-| All 114 fields typed into silver | The 13 performance and 25 origination columns above; the rest stay in bronze | Only these feed the gold tables and the app; bronze keeps everything for reprocessing |
+| All 114 fields typed into silver | The 14 performance and 25 origination columns above; the rest stay in bronze | Only these feed the gold tables and the app; bronze keeps everything for reprocessing. `servicer_name` joined on Dec 11, 2026 for `L_trouble_v2`'s servicer input |
 | One fixed layout | A layout registry (`layouts.yaml`) keyed by field count; glossary positions 111–114 dropped | The glossary has 118 positions for 114 fields, and 111–114 are empty or sparse in every file checked (D3, against the real 2019Q1 file of `r-2026Q2`) |
 
 ## Gold tables
@@ -115,7 +116,7 @@ One run builds release t's snapshot and refreshes `loan_outcomes` for the four r
 
 ### `gold/loan_snapshots`
 
-Everything the model and the app may know about a loan at release t, and nothing later. Column order is `SNAPSHOT_COLUMNS` in [`features.py`](../common/loansight_common/features.py). Behavior windows look back 36 months (t−35 … t, including t); `months_since_*` cap at 36 when the event never happened in the window. The five rows marked **Planned (D4)** are inputs of the payment-trouble model `L_trouble_v2` ([model.md 4.2.1](model.md#421-the-six-l_trouble_v2-changes)), added by the one-list design of Dec 11, 2026; they are defined as tested in [`within_tier_v2_r2.py`](../risk/analysis/queue_v2_r2/within_tier_v2_r2.py) and are not in `SNAPSHOT_COLUMNS` or `schemas.py` yet.
+Everything the model and the app may know about a loan at release t, and nothing later. Column order is `SNAPSHOT_COLUMNS` in [`features.py`](../common/loansight_common/features.py). Behavior windows look back 36 months (t−35 … t, including t); `months_since_*` cap at 36 when the event never happened in the window. The last five columns are inputs of the payment-trouble model `L_trouble_v2` ([model.md 4.2.1](model.md#421-the-six-l_trouble_v2-changes)), added for the one-list design of Dec 11, 2026, with the definitions tested in [`within_tier_v2_r2.py`](../risk/analysis/queue_v2_r2/within_tier_v2_r2.py). One reaches a month further back: `cures_36m` counts a cure in month t−35 when month t−36 was late.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -158,11 +159,11 @@ Everything the model and the app may know about a loan at release t, and nothing
 | `current_interest_rate` | decimal | Rate at t, % |
 | `rate_change` | decimal | `current_interest_rate` − `orig_interest_rate` |
 | `current_upb` | decimal | Balance at t, $ |
-| `consec_late` | int | **Planned (D4).** Months late in a row at t: months since the last current month (field 40 = 0) when 30+ days late at t, capped at 36; 0 when current |
-| `worst_dq_12m` | int | **Planned (D4).** Highest field 40 in t−11 … t, capped at 6; 0 when never late |
-| `cures_36m` | int | **Planned (D4).** Months in the 36-month window that are current right after a late month |
-| `forb_months_12m` | int | **Planned (D4).** Months with `borrower_assistance = 'F'` in t−11 … t |
-| `servicer` | string | **Planned (D4).** Servicer name at t (field 6); null when blank |
+| `consec_late` | int | Months late in a row at t: months since the last current month (field 40 = 0) when 30+ days late at t, capped at 36; 0 when current |
+| `worst_dq_12m` | int | Highest field 40 in t−11 … t, capped at 6; 0 when never late |
+| `cures_36m` | int | Months in t−35 … t that are current right after a record 30+ days late (the record before t−35 is t−36) |
+| `forb_months_12m` | int | Months with `borrower_assistance = 'F'` in t−11 … t |
+| `servicer` | string | `servicer_name` at t (field 6); null when blank |
 
 ### `gold/loan_outcomes`
 
@@ -316,7 +317,7 @@ Says which serving file is live. `export_serving` writes it last, after the file
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | int | `SCHEMA_VERSION` in `schemas.py` when the file was built (now 2); the API refuses any other |
+| `schema_version` | int | `SCHEMA_VERSION` in `schemas.py` when the file was built (now 3: version 2 was the one-list contract, 3 added the five `L_trouble_v2` snapshot columns to `listed_loans`); the API refuses any other |
 | `live_release` | string | The live release, `YYYY-MM` |
 | `served_releases` | list of strings | Every release in the file, oldest first with no repeats, ending with `live_release`. The real file serves every quarter from `2022-03`; gaps are allowed so the fixture can serve three releases that include one with complete outcomes |
 | `path` | string | The serving file, relative to the folder that holds `serving/` (the bucket root in S3, `tests/fixtures/` for the fixture), for example `serving/2026-06/loansight.duckdb` |
@@ -327,7 +328,7 @@ Says which serving file is live. `export_serving` writes it last, after the file
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "live_release": "2026-06",
   "served_releases": ["2025-12", "2026-03", "2026-06"],
   "path": "serving/2026-06/loansight.duckdb",
@@ -362,6 +363,7 @@ Fannie Mae rewrites every quarterly file at each release, so the pipeline re-dow
 | Past months restated, ≤ 1% of past rows | Fingerprint mismatch, changed-row count under the limit | Rewrites that quarter's silver from the new file (temporary path, then swap) and records `mode=rewrite` | `test_small_correction_rewrites_the_quarter` |
 | Bigger restatement, a vanished month, or an active loan gone without a `zero_balance_code` | Same comparison | Stops the run (exit 4) with the reason in the manifest; a person decides | `test_too_many_changed_rows_stop_the_run` |
 | Restated months change past labels | A person confirms the rewrite was right, then reruns gold | `--corrected-releases 2024-03,2024-06` on `gold_fannie_mae.py` rebuilds those releases' `loan_outcomes` on top of the usual four | — |
+| A field added to silver (`layouts.yaml` gains a column, as `servicer_name` did) | The quarter's `_state` file lists different `columns` from the layout's, or none (states written before Dec 11, 2026) | Rewrites the whole quarter from the file and records `mode=relayout`; every past month must still be in the file. Gold refuses to run while any quarter lacks the column, so rebuild every quarter's silver first (the D5 backfill, both steps) | `test_new_layout_column_rewrites_the_quarter` |
 | New file layout (field count changes) | `gate_layout` finds rows whose field count matches no registered layout | Stops before anything is extracted, until the new layout is mapped in `layouts.yaml` | The registered `114-glossary-2026-11` layout maps the November 2026 glossary's 118 positions |
 | HMDA republishes a year | The year's aggregation fingerprint changes | The year loads again under a new `version={v}`; the old version stays in bronze | — |
 

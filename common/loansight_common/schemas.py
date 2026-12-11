@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 FIRST_SERVED_RELEASE = "2022-03"
@@ -229,6 +229,21 @@ LOAN_SNAPSHOTS = Table(
         _col("current_interest_rate", DEC, "Interest rate in the release month, %"),
         _col("rate_change", DEC, "Current minus original rate, percentage points"),
         _col("current_upb", DEC, "Unpaid balance in the release month, $" + _BLANK, null=True),
+        # L_trouble_v2 inputs (docs/model.md 4.2.1), months up to the release.
+        _col(
+            "consec_late",
+            INT,
+            "Months late in a row: months since the last current month when 30+ days late now, "
+            "capped at 36; 0 when current",
+        ),
+        _col("worst_dq_12m", INT, "Most months behind in the last 12 months, capped at 6; 0 when never late"),
+        _col(
+            "cures_36m",
+            INT,
+            "Months in the last 36 that are current right after a month 30+ days late",
+        ),
+        _col("forb_months_12m", INT, "Months in forbearance in the last 12 months"),
+        _col("servicer", STR, "Servicer name in the release month (field 6)" + _BLANK, null=True),
     ),
     key=LOAN_KEY,
     partitioned_by="release_month",

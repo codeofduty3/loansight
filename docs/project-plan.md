@@ -274,7 +274,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `common/loansight_common/labels.py` and `features.py`, matching notebooks 03 and 07–09
 - [ ] `gold/loan_snapshots/release=t` and `gold/loan_outcomes` (`so_far` / `complete`)
-- [ ] Added Dec 11, 2026 (one-list design): five new `gold/loan_snapshots` columns for `L_trouble_v2`, marked **Planned (D4)** in the [`gold/loan_snapshots` table in `docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#goldloan_snapshots): `consec_late`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `servicer`; in `features.py`, `schemas.py` and the Spark job, and the fixture rebuilt. R2 needs them to train in the pipeline
+- [x] Added Dec 11, 2026 (one-list design): five new `gold/loan_snapshots` columns for `L_trouble_v2`, listed in the [`gold/loan_snapshots` table in `docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#goldloan_snapshots): `consec_late`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `servicer`; in `features.py`, `schemas.py` and the Spark job, and the fixture rebuilt. R2 needs them to train in the pipeline. `servicer` also needed field 6 in silver (`servicer_name`), so silver is rebuilt once (D5's backfill, both steps)
 - [ ] `dq_gold`: rebuild a sample with later months blanked, and the features must match; one row per loan per release
 - [ ] Unit tests for the forbearance, prepayment and cured-loan edge cases
 - [ ] Docs: [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md) (sources, layers, gold tables, checks)
