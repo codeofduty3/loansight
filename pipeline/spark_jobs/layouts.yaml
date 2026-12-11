@@ -51,6 +51,7 @@ layouts:
       special_eligibility: {pos: 79, type: string}   # e.g. HomeReady
       high_balance: {pos: 87, type: string}          # Y/N
     performance:                         # one row per loan-month
+      servicer_name: {pos: 6, type: string}          # blank -> null; "Other" for small servicers
       loan_age: {pos: 16, type: int}
       remaining_months: {pos: 17, type: int}
       current_interest_rate: {pos: 9, type: rate}

@@ -98,7 +98,7 @@ As tested in issue #22, round 2 ([`within_tier_v2_r2.py`](../risk/analysis/queue
 | 5. LTV today | Original LTV times the scheduled balance share of a fixed-rate loan at its age (fields 20, 8, 13, 16); no house prices | Computed from existing columns |
 | 6. Servicer | Servicer in the release month (field 6), one-hot, only servicers seen in training | **New** `loan_snapshots` column |
 
-The five new columns are point-in-time like the rest of 4.2 and need a `gold.loan_snapshots` change (issue D4's table) before the pipeline can train this model. In the test they were built from the raw monthly records.
+The five new columns are in `gold.loan_snapshots` (`consec_late`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `servicer`; [`data.md`](data.md#goldloan_snapshots)), point-in-time like the rest of 4.2. [`features.py`](../common/loansight_common/features.py) defines them; the gold job, the serving fixture and this test's SQL give the same values (checked on Dec 11, 2026: 0 differences on 300 loan-releases of the fixture). `servicer` needed field 6 in silver (`servicer_name`), so every quarter's silver is rewritten once before gold is rebuilt with them.
 
 **Preprocessing (scikit-learn pipeline):** median imputation → standardization → logistic regression.
 
