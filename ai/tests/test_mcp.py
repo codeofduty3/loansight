@@ -16,12 +16,12 @@ from loansight_common.schemas import SERVING_TABLES, ServingPointer
 from tests.fakes import HashEmbedder, build_environment
 from tests.serving_fake import (
     EXITED,
-    HIDDEN_1,
-    HIDDEN_2,
     LIVE,
+    MODEL_1,
     MODEL_VERSION,
     RELEASES,
     TROUBLE_1,
+    TROUBLE_2,
     UNLISTED,
     build_serving,
 )
@@ -73,7 +73,11 @@ def test_describe_table_lists_codes_and_allowed_values(env):
     _, svc = env
     cols = {c["column"]: c for c in svc.describe_table("LISTED_LOANS")["columns"]}
     assert "C = Cash-out refinance" in cols["loan_purpose"]["values"]
-    assert cols["scorer"]["values"] == ["model", "risk_points"]
+    assert "scorer" not in cols
+    assert {c["column"]: c for c in svc.describe_table("watchlist")["columns"]}["order_source"]["values"] == [
+        "rule",
+        "model",
+    ]
     assert cols["top_drivers"]["type"] == "STRUCT(feature VARCHAR, contribution DOUBLE)[]"
     assert cols["pd_calibrated"]["nullable"] is True
     bad = svc.describe_table("loan_features")
@@ -89,12 +93,14 @@ def test_schema_overview_matches_common(env):
 
 
 # ------------------------------------------------------------------------------ get_loan
-def test_get_loan_hidden_list(env):
+def test_get_loan_in_a_model_ordered_tier(env):
     _, svc = env
-    r = svc.get_loan(HIDDEN_1)
+    r = svc.get_loan(MODEL_1)
     assert r["ok"]
     assert r["release"] == LIVE
-    assert r["listing"]["list"] == "hidden"
+    lst = r["listing"]
+    assert (lst["tier"], lst["rank_in_tier"], lst["order_source"], lst["rank"]) == (4, 1, "model", 3)
+    assert "list" not in lst
     assert r["loan"]["pd_calibrated"] == 0.0312
     assert "top_drivers" not in r["loan"]
     d = r["drivers"][0]
@@ -111,27 +117,26 @@ def test_get_loan_hidden_list(env):
     assert r["history"][-1]["month"] == f"{LIVE}-01"
 
 
-def test_get_loan_trouble_list(env):
+def test_get_loan_in_a_rule_ordered_tier(env):
     _, svc = env
     r = svc.get_loan(TROUBLE_1)
-    assert r["listing"]["list"] == "trouble"
+    assert (r["listing"]["order_source"], r["listing"]["rank_in_tier"]) == ("rule", 1)
     assert (r["loan"]["tier"], r["loan"]["tier_reason"]) == (1, "60+ days late now")
     assert r["drivers"] == []
     assert r["history"][-1]["months_delinquent"] == 3
 
 
-def test_get_loan_risk_points_has_no_probability(env):
+def test_get_loan_without_a_probability(env):
     _, svc = env
-    r = svc.get_loan(HIDDEN_2)
-    assert r["loan"]["scorer"] == "risk_points"
+    r = svc.get_loan(TROUBLE_2)
     assert r["loan"]["pd_calibrated"] is None
     assert r["drivers"] == []
 
 
 def test_get_loan_by_release(env):
     _, svc = env
-    assert svc.get_loan(HIDDEN_1, release=RELEASES[0])["loan"]["outcome_status"] == "complete"
-    r = svc.get_loan(HIDDEN_1, release="2024-12")
+    assert svc.get_loan(MODEL_1, release=RELEASES[0])["loan"]["outcome_status"] == "complete"
+    r = svc.get_loan(MODEL_1, release="2024-12")
     assert r["error_code"] == "release_not_served"
 
 
@@ -146,7 +151,7 @@ def test_get_loan_not_listed_and_not_found(env):
 
 def test_tool_calls_are_audited(env):
     settings, svc = env
-    svc.get_loan(HIDDEN_1, trace_id="trace-audit")
+    svc.get_loan(MODEL_1, trace_id="trace-audit")
     log = (settings.logs_dir / "tool_calls.jsonl").read_text()
     assert '"trace_id": "trace-audit"' in log
 
@@ -155,11 +160,11 @@ def test_tool_calls_are_audited(env):
 def test_run_sql_on_serving_tables(env):
     _, svc = env
     r = svc.run_sql(
-        f"SELECT list, count(*) AS loans FROM watchlist WHERE release_month = DATE '{LIVE}-01' "
-        "GROUP BY 1 ORDER BY 1"
+        f"SELECT tier, any_value(order_source), count(*) AS loans FROM watchlist "
+        f"WHERE release_month = DATE '{LIVE}-01' GROUP BY 1 ORDER BY 1"
     )
     assert r["ok"], r
-    assert r["rows"] == [["hidden", 2], ["trouble", 2]]
+    assert r["rows"] == [[1, "rule", 1], [2, "rule", 1], [4, "model", 2]]
     r = svc.run_sql("SELECT top_drivers[1].feature FROM listed_loans WHERE top_drivers IS NOT NULL LIMIT 1")
     assert r["rows"] == [["dti"]]
 

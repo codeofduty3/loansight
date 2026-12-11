@@ -20,16 +20,17 @@ class Driver(BaseModel):
 
 
 class LoanFlag(BaseModel):
-    """Why a loan is listed, from the serving file: the tier for the payment-trouble list, the stored
-    probability and drivers for the hidden-risk list. The AI layer never scores or flags."""
+    """Why a loan is on the payment-trouble list, from the serving file: its tier and the rule behind it,
+    its place in the tier and what ordered the tier (the rule or the model), and the stored probability
+    and drivers when a model scored the release. The AI layer never scores or flags."""
 
     release: str
-    list: Literal["trouble", "hidden"]
     rank: int
+    tier: int
+    rank_in_tier: int
+    order_source: Literal["rule", "model"]
     reason: str
-    tier: int | None = None
     tier_reason: str | None = None
-    scorer: Literal["model", "risk_points"] | None = None
     pd_calibrated: float | None = None
     drivers: list[Driver] = Field(default_factory=list)
     disclaimer: str = "Analytics only; not a credit decision."

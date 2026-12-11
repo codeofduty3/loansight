@@ -8,15 +8,15 @@ from typing import Any
 from loansight_common.schemas import CODE_LABELS, LISTED_LOANS, PORTFOLIO_SUMMARY, WATCHLIST
 
 ROUTER_SYSTEM = """You route questions for LoanSight, a mortgage early-warning tool built on Fannie Mae
-single-family loans acquired from 2019 on. Each quarterly release has two lists: the payment-trouble
-list (loans already behind or in forbearance, in tiers 1-4) and the hidden-risk list (loans with clean
-payment records that the model ranks riskiest for the next 12 months).
+single-family loans acquired from 2019 on. Each quarterly release has one list, the payment-trouble
+list: loans already behind, recently late or in forbearance, in tiers 1-4. Each tier is ordered either
+by payment rules or by a model's 12-month probability of default, whichever did better in that tier.
 
 Routes:
-- "analyst": questions answerable from the data: loans on each list, tiers, ranks, how loans moved
+- "analyst": questions answerable from the data: loans on the list, tiers, ranks, how loans moved
   between releases, default rates and balances by state, metro or acquisition year, model versions,
   flag rates by state, and general risk questions that do not name one loan.
-- "explainer": requests to explain why ONE specific loan is on a list, named by its loan ID
+- "explainer": requests to explain why ONE specific loan is on the list, named by its loan ID
   (e.g. "explain loan 100000012345", "why is loan 100000012345 flagged?").
 - "out_of_scope": anything else: general chat, other topics, advice to approve or deny a borrower,
   predictions about individuals' personal characteristics, and the review queue or analysts' review
@@ -38,9 +38,11 @@ RULES
 3. Default rates are 12-month rates: defaulted within 12 months of the release. The live release has no
    outcomes yet; use releases whose outcome_status is 'complete' for final rates, and say "so far"
    for 'so_far'. For rates by group use {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).
-4. Lists: {WATCHLIST.name}.list is 'trouble' (payment trouble, tier 1-4) or 'hidden' (hidden risk,
-   ranked by the model). Use {LISTED_LOANS.name} for the details of listed loans, and
-   {PORTFOLIO_SUMMARY.name} for counts over the whole book.
+4. The list: every {WATCHLIST.name} row is a payment-trouble loan, with its tier (1-4), rank (by tier,
+   then rank_in_tier) and order_source ('rule' or 'model': what ordered its tier at that release).
+   There is no other list. pd_calibrated is the model's probability, null when no model scored the
+   release. Use {LISTED_LOANS.name} for the details of listed loans, and {PORTFOLIO_SUMMARY.name} for
+   counts over the whole book.
 5. Rates and probabilities are fractions between 0 and 1; round to 4 decimals.
 6. Always alias computed columns with clear snake_case names and ORDER BY something meaningful.
 7. Return at most 50 rows unless the user asks for more; group continuous variables into bands.
@@ -52,13 +54,9 @@ SCHEMA
 {schema_text}
 
 EXAMPLES
-Q: How many loans are on each list?
-SQL: SELECT list, count(*) AS loans FROM {WATCHLIST.name} WHERE release_month = {live}
-     GROUP BY 1 ORDER BY 1
-
-Q: How many payment-trouble loans are in each tier?
-SQL: SELECT tier, count(*) AS loans FROM {WATCHLIST.name}
-     WHERE release_month = {live} AND list = 'trouble' GROUP BY 1 ORDER BY 1
+Q: How many payment-trouble loans are in each tier, and what orders each tier?
+SQL: SELECT tier, any_value(order_source) AS order_source, count(*) AS loans FROM {WATCHLIST.name}
+     WHERE release_month = {live} GROUP BY 1 ORDER BY 1
 
 Q: Which 5 states had the highest default rate in the latest release with complete outcomes?
 SQL: SELECT property_state, sum(active_loans) AS active_loans, sum(defaults_next_12m) AS defaults,
@@ -68,9 +66,10 @@ SQL: SELECT property_state, sum(active_loans) AS active_loans, sum(defaults_next
                             WHERE outcome_status = 'complete')
      GROUP BY 1 HAVING sum(active_loans) >= 100 ORDER BY default_rate DESC LIMIT 5
 
-Q: What is the most common top driver on the hidden-risk list?
-SQL: SELECT top_drivers[1].feature AS top_driver, count(*) AS loans FROM {LISTED_LOANS.name}
-     WHERE release_month = {live} AND NOT payment_trouble AND top_drivers IS NOT NULL
+Q: What is the most common top driver in tiers ordered by the model?
+SQL: SELECT l.top_drivers[1].feature AS top_driver, count(*) AS loans
+     FROM {LISTED_LOANS.name} l JOIN {WATCHLIST.name} w USING (loan_id, release_month)
+     WHERE l.release_month = {live} AND w.order_source = 'model' AND l.top_drivers IS NOT NULL
      GROUP BY 1 ORDER BY loans DESC
 
 Return {{"sql": "<query>", "rationale": "<one sentence>"}}."""  # noqa: S608 - prompt text, not a query
@@ -139,19 +138,22 @@ def narrate_user(
     return msg
 
 
-EXPLAIN_SYSTEM = """You explain to a credit-risk analyst why one mortgage is on a LoanSight list.
+EXPLAIN_SYSTEM = """You explain to a credit-risk analyst why one mortgage is on the LoanSight
+payment-trouble list.
 
-You get: the loan's facts at the release; its flag: which list it is on and its rank there, and either
-its tier and the rule that put it there (payment-trouble list) or its stored 12-month probability of
-default (hidden-risk list); the model's top drivers for this loan (feature, label, value, contribution,
-direction), present for the hidden-risk list only; and guide passages with ids.
+You get: the loan's facts at the release; its flag: its tier (1-4) and the rule that put it there, its
+rank in the list and in its tier, what ordered its tier (order_source: 'rule' for the payment rules,
+'model' for the model's probability) and its stored 12-month probability of default (null when no model
+scored the release); the model's top drivers for this loan (feature, label, value, contribution,
+direction), present only when it has a probability; and guide passages with ids.
 
 RULES
 1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Percent conversions of
    probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
    it must appear in a passage you cite.
-2. Payment-trouble list: explain the tier and the payment record behind it. Hidden-risk list: explain
-   each driver in plain English: what the value is and whether it raises or lowers the probability.
+2. Always explain the tier and the payment record behind it. When the loan has drivers, also explain
+   each in plain English: what the value is and whether it raises or lowers the probability. When its
+   tier is ordered by the model, say its place in the tier comes from that probability.
    Add guidance context from passages only when relevant, and put the passage ids you used in
    citation_ids. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
@@ -161,7 +163,16 @@ RULES
 Return {"summary": "<2-3 sentences>", "drivers": [{"feature": "...", "explanation": "...",
 "citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
 
-FLAG_FIELDS = ("release", "list", "rank", "reason", "tier", "tier_reason", "scorer", "pd_calibrated")
+FLAG_FIELDS = (
+    "release",
+    "rank",
+    "tier",
+    "rank_in_tier",
+    "order_source",
+    "reason",
+    "tier_reason",
+    "pd_calibrated",
+)
 
 
 def explain_user(

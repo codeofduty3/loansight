@@ -10,7 +10,7 @@ from loansight_ai.api.routes import create_app
 from loansight_ai.api.service import AIService, mcp_env
 from loansight_ai.mcp_server.service import DataService
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
-from tests.serving_fake import HIDDEN_1, LIVE, MODEL_VERSION
+from tests.serving_fake import LIVE, MODEL_1, MODEL_VERSION
 from tests.test_agents import ANALYST, GOOD_SQL, citing_explanation
 
 
@@ -56,12 +56,12 @@ def test_ask_refusal(client):
 
 
 def test_explain_contract(client):
-    r = client.post("/explain", json={"loan_id": HIDDEN_1})
+    r = client.post("/explain", json={"loan_id": MODEL_1})
     body = r.json()
     assert r.status_code == 200
     assert r.headers["X-Trace-Id"]
     assert body["status"] == "answered"
-    assert body["flag"]["list"] == "hidden"
+    assert (body["flag"]["tier"], body["flag"]["order_source"]) == (4, "model")
     assert body["flag"]["release"] == LIVE
     assert [d["label"] for d in body["flag"]["drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
     assert body["flag"]["disclaimer"].startswith("Analytics only")

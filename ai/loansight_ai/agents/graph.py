@@ -196,8 +196,9 @@ class LoanSightAgents:
                 "next": END,
                 "route": "out_of_scope",
                 "status": "refused",
-                "answer": "I can answer questions about the LoanSight loan portfolio (the two lists, tiers, "
-                "default rates, comparisons) and explain why a specific loan is listed, by its loan ID. "
+                "answer": "I can answer questions about the LoanSight loan portfolio "
+                "(the payment-trouble list, tiers, default rates, comparisons) and explain why a "
+                "specific loan is listed, by its loan ID. "
                 "That request is outside what I can help with.",
             }
         if d.confidence < self.s.router_min_confidence:
@@ -353,12 +354,12 @@ class LoanSightAgents:
         loan, listing = res["loan"], res.get("listing") or {}
         flag = {
             "release": res["release"],
-            "list": listing.get("list"),
             "rank": listing.get("rank"),
-            "reason": listing.get("reason"),
             "tier": loan.get("tier"),
+            "rank_in_tier": listing.get("rank_in_tier"),
+            "order_source": listing.get("order_source"),
+            "reason": listing.get("reason"),
             "tier_reason": loan.get("tier_reason"),
-            "scorer": loan.get("scorer"),
             "pd_calibrated": loan.get("pd_calibrated"),
             "drivers": res["drivers"],
         }
@@ -456,13 +457,18 @@ class LoanSightAgents:
         """Deterministic explanation built only from the loan's flag and stored drivers (grounded by
         construction)."""
         fl = state["flag"]
+        order = "the model's probability" if fl["order_source"] == "model" else "the payment rules"
+        summary = (
+            f"Loan {state['loan_id']} is on the payment-trouble list at release {fl['release']}, "
+            f"tier {fl['tier']} of 4: {fl['tier_reason'] or fl['reason']}. It is number "
+            f"{fl['rank_in_tier']} in its tier, which is ordered by {order}."
+        )
         drivers = []
-        if fl["list"] == "trouble":
-            summary = (
-                f"Loan {state['loan_id']} is on the payment-trouble list at release {fl['release']}, "
-                f"tier {fl['tier']} of 4: {fl['tier_reason'] or fl['reason']}."
+        if fl["pd_calibrated"] is not None:
+            summary += (
+                f" Its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
+                f"{_pct(fl['pd_calibrated'])}."
             )
-        else:
             for d in fl["drivers"][:3]:
                 verb = "raises" if d["direction"] == "increases_risk" else "lowers"
                 drivers.append(
@@ -472,16 +478,6 @@ class LoanSightAgents:
                         "explanation": f"{d['label']} {verb} the estimated probability of default.",
                     }
                 )
-            risk = (
-                f"its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
-                f"{_pct(fl['pd_calibrated'])}"
-                if fl["scorer"] == "model"
-                else "it is ranked by risk points because the model lost the champion check"
-            )
-            summary = (
-                f"Loan {state['loan_id']} is on the hidden-risk list at release {fl['release']} "
-                f"(rank {fl['rank']}): {risk}."
-            )
         ex = RiskExplanation(
             summary=summary,
             drivers=drivers,

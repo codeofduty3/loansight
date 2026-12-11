@@ -15,7 +15,7 @@ from loansight_ai.mcp_server.service import DataService
 from loansight_ai.schemas import RouteDecision, SQLPlan
 from loansight_common.schemas import SERVING_TABLES
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
-from tests.serving_fake import HIDDEN_1, HIDDEN_2, LIVE, TROUBLE_1, UNLISTED
+from tests.serving_fake import LIVE, MODEL_1, TROUBLE_1, TROUBLE_2, UNLISTED
 
 ANALYST = RouteDecision(route="analyst", confidence=0.95, reason="data question")
 GOOD_SQL = SQLPlan(
@@ -136,7 +136,7 @@ def citing_explanation(system: str, user: str) -> dict:
     cite = [p["passages"][0]["id"]] if p["passages"] else []
     return {
         "summary": f"Estimated default probability is {100 * p['flag']['pd_calibrated']:.1f}%, "
-        f"rank {p['flag']['rank']} on the hidden-risk list.",
+        f"number {p['flag']['rank_in_tier']} in tier {p['flag']['tier']}, which the model orders.",
         "drivers": [
             {
                 "feature": d0["feature"],
@@ -150,10 +150,10 @@ def citing_explanation(system: str, user: str) -> dict:
 
 async def test_explain_loan_with_citations(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
-    s = await a.explain("t-8", loan_id=HIDDEN_1)
+    s = await a.explain("t-8", loan_id=MODEL_1)
     assert s["status"] == "answered"
     assert s["grounded"] is True
-    assert s["flag"]["list"] == "hidden"
+    assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["rank_in_tier"]) == (4, "model", 1)
     assert s["passages"], "retrieval should return guidance for the drivers"
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["drivers"] for c in d["citation_ids"])
@@ -165,14 +165,14 @@ async def test_explain_loan_with_citations(env):
 async def test_explainer_uses_the_stored_flag_and_drivers(env):
     _settings, service = env
     stored = service.run_sql(
-        "SELECT pd_calibrated, scorer, [d.feature FOR d IN top_drivers] AS features, "
-        f"top_drivers[1].contribution FROM listed_loans WHERE loan_id = '{HIDDEN_1}' "
+        "SELECT pd_calibrated, tier, [d.feature FOR d IN top_drivers] AS features, "
+        f"top_drivers[1].contribution FROM listed_loans WHERE loan_id = '{MODEL_1}' "
         f"AND release_month = DATE '{LIVE}-01'"
     )["rows"][0]
     a, _ = agents(env, {"explain": [citing_explanation]})
-    s = await a.explain("t-8b", loan_id=HIDDEN_1)
+    s = await a.explain("t-8b", loan_id=MODEL_1)
     fl = s["flag"]
-    assert [fl["pd_calibrated"], fl["scorer"]] == stored[:2]
+    assert [fl["pd_calibrated"], fl["tier"]] == stored[:2]
     assert [d["feature"] for d in fl["drivers"]] == stored[2]
     assert fl["drivers"][0]["contribution"] == stored[3]
     assert fl["drivers"][0]["value"] == s["loan"]["dti"] == 49
@@ -185,7 +185,7 @@ async def test_invented_citation_falls_back_to_template(env):
         "drivers": [{"feature": "dti", "explanation": "High DTI.", "citation_ids": ["Z9-9-99#1"]}],
     }
     a, _ = agents(env, {"explain": [bad]})
-    s = await a.explain("t-9", loan_id=HIDDEN_1)
+    s = await a.explain("t-9", loan_id=MODEL_1)
     assert s["status"] == "fallback"
     assert s["grounded"] is True
     assert s["explanation"]["confidence"] == "low"
@@ -197,17 +197,27 @@ async def test_template_for_the_payment_trouble_list(env):
     a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
     s = await a.explain("t-9b", loan_id=TROUBLE_1)
     assert s["status"] == "fallback"
-    assert s["flag"]["list"] == "trouble"
+    assert s["flag"]["order_source"] == "rule"
     assert "payment-trouble list" in s["answer"]
     assert "tier 1 of 4: 60+ days late now" in s["answer"]
+    assert "ordered by the payment rules" in s["answer"]
     assert s["explanation"]["drivers"] == []
 
 
-async def test_template_when_ranked_by_risk_points(env):
+async def test_template_without_a_probability(env):
     a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
-    s = await a.explain("t-9c", loan_id=HIDDEN_2)
-    assert "risk points" in s["answer"]
+    s = await a.explain("t-9c", loan_id=TROUBLE_2)
+    assert "tier 2 of 4: In forbearance now" in s["answer"]
     assert "%" not in s["answer"]
+    assert s["explanation"]["drivers"] == []
+
+
+async def test_template_in_a_model_ordered_tier(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9d", loan_id=MODEL_1)
+    assert "tier 4 of 4" in s["answer"]
+    assert "ordered by the model's probability" in s["answer"]
+    assert "3.1%" in s["answer"]
 
 
 async def test_explainer_route_without_loan_id_asks_for_it(env):
@@ -226,19 +236,19 @@ async def test_unknown_loan_id(env):
     assert not llm.calls
 
 
-async def test_loan_on_neither_list(env):
+async def test_loan_not_on_the_list(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
     s = await a.explain("t-11c", loan_id=UNLISTED)
     assert s["status"] == "clarify"
-    assert "neither list" in s["answer"]
+    assert "not on the payment-trouble list" in s["answer"]
     assert not llm.calls
 
 
 async def test_explain_by_loan_id(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
-    s = await a.ask(f"Explain loan {HIDDEN_1}", "t-12")
+    s = await a.ask(f"Explain loan {MODEL_1}", "t-12")
     assert s["route"] == "explainer"
-    assert s["loan"]["loan_id"] == HIDDEN_1
+    assert s["loan"]["loan_id"] == MODEL_1
     assert s["status"] == "answered"
     assert "route" not in llm.calls  # a loan ID goes straight to the explainer, no router tokens spent
 
