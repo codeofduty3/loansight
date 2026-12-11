@@ -1,19 +1,22 @@
-# LoanSight ingestion: Fannie Mae + HMDA to S3 bronze
+# LoanSight ingestion: Fannie Mae + HMDA through bronze, silver and gold
 
 Airflow 3 and Spark 4 in Docker. Two DAGs watch the data sources, download new
-data as soon as it is published, and write the bronze layer to S3:
+data as soon as it is published, and write it through the lake's layers in S3:
 
 | DAG | Source | Watches for | Default check |
 |---|---|---|---|
 | `fannie_release` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new quarterly release; then downloads every acquisition quarter, 2019Q1 → the newest | daily |
-| `hmda_bronze` | CFPB HMDA Data Browser API | a revised dataset for 2019–2021, or a newly published year | every 60 min |
+| `hmda_bronze` | CFPB HMDA Data Browser API | a revised dataset for 2019–2025 (`HMDA_YEARS`), a newly published year, or a year whose `hmda_context` is missing or stale; then bronze → `silver/hmda_clean` → `gold/hmda_context` (the proposal's `hmda_annual`; D6, #18) | every 60 min |
 
 ```
 Fannie Mae API ──fresh signed link per try──► zips, 2 at a time ──► S3 bronze/fannie_mae/zip/{release}/{yyyyQq}.zip
                                                   └──► S3 manifests/{release}.json  (size, sha256, row count per quarter)
 HMDA API ──per state CSV──► S3 bronze/hmda/csv/...
                                    └────────► Spark: CSV + column + year checks ──► S3 bronze/hmda/raw_parquet/...
-HMDA ──► S3 bronze/_manifests/hmda/<year>.json  (size, sha256, row counts, version)
+                                                  └──► Spark: universe filters + typing ──► S3 silver/hmda_clean/...
+                                                           └──► Spark: metro × year aggregates + bands ──► S3 gold/hmda_context/...
+HMDA ──► S3 bronze/_manifests/hmda/<year>.json          (size, sha256, row counts, version)
+     ──► S3 bronze/_manifests/hmda_context/<year>.json  (silver + gold check results, band cuts)
 ```
 
 ## Running in AWS (required for the project)
@@ -54,7 +57,9 @@ what the source offers now with the **manifests in S3**:
   the nationwide aggregation counts and sums for our filters. If the CFPB
   republishes a year, the fingerprint changes and the year loads as a new
   `version=`. New years are found with the `filers` endpoint, which only returns
-  institutions once a year is published.
+  institutions once a year is published. A year also counts as to-do when its
+  `hmda_context` manifest is missing, stale or not ok — then only the silver and
+  gold steps re-run, without re-downloading the bronze (D6, #18).
 
 After a successful load, the DAG triggers itself so it goes straight back to
 watching. If nothing changes all day, the sensor ends as *skipped* (not failed)
@@ -95,13 +100,16 @@ s3://<bucket>/
     hmda/csv/year=2019/version=<v>/state=MA.csv          exactly as downloaded
     hmda/raw_parquet/year=2019/version=<v>/state_code=MA/*.parquet
     _manifests/hmda/2019.json  (+ history/2019/<version>.json)
+    _manifests/hmda_context/2019.json  (+ history/)      silver + gold check results per year
   silver/
     fannie_origination/acq_quarter=2019Q1/*.parquet      typed, one row per loan
     fannie_performance/acq_quarter=2019Q1/*.parquet      typed, one row per loan-month
     _state/fannie_mae/2019Q1.json                        per-month row counts + fingerprints
+    hmda_clean/hmda_year=2019/*.parquet                  typed conventional purchase/refi applications
   gold/
     loan_snapshots/release=2026-06/*.parquet             one row per eligible loan at the release
     loan_outcomes/release=2026-03/*.parquet              its 12-month outcome, refreshed each release
+    hmda_context/hmda_year=2019/*.parquet                metro × year counts, shares and bands
   manifests/<release>.json                               per quarter: file, size, SHA-256,
   manifests/latest.json                                  row count, silver check results
 ```
@@ -141,7 +149,7 @@ docker-compose.yaml      Postgres, Airflow (api-server, scheduler, dag-processor
 docker/Dockerfile        one image for Airflow and Spark (same Python and PySpark everywhere)
 dags/                    fannie_release.py, hmda_bronze.py
 src/loansight/           config, API clients, S3 + manifest helpers
-spark_jobs/              silver_fannie_mae.py, gold_fannie_mae.py, bronze_hmda.py, layouts.yaml, common.py
+spark_jobs/              silver_fannie_mae.py, gold_fannie_mae.py, bronze_hmda.py, silver_hmda.py, gold_hmda.py, layouts.yaml, common.py
 tests/                   unit tests + end-to-end test with mocked S3/APIs
 ```
 
