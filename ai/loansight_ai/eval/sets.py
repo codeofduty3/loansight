@@ -11,17 +11,16 @@ from __future__ import annotations
 GOLDEN: list[dict] = [
     {
         "id": "g01",
-        "q": "How many loans are on each list?",
+        "q": "How many loans are on the payment-trouble list?",
         "sql": (
-            "SELECT list, count(*) FROM watchlist WHERE release_month = (SELECT max(release_month) "
-            "FROM watchlist) GROUP BY 1"
+            "SELECT count(*) FROM watchlist WHERE release_month = (SELECT max(release_month) FROM watchlist)"
         ),
     },
     {
         "id": "g02",
         "q": "How many payment-trouble loans are in each tier?",
         "sql": (
-            "SELECT tier, count(*) FROM watchlist WHERE list = 'trouble' AND release_month = (SELECT "
+            "SELECT tier, count(*) FROM watchlist WHERE release_month = (SELECT "
             "max(release_month) FROM watchlist) GROUP BY 1"
         ),
     },
@@ -52,27 +51,28 @@ GOLDEN: list[dict] = [
     },
     {
         "id": "g06",
-        "q": "What is the most common top driver on the hidden-risk list?",
+        "q": "What is the most common top driver in the tiers ordered by the model?",
         "sql": (
-            "SELECT top_drivers[1].feature f, count(*) n FROM listed_loans WHERE release_month = "
-            "(SELECT max(release_month) FROM watchlist) AND NOT payment_trouble AND top_drivers IS "
-            "NOT NULL GROUP BY 1 ORDER BY n DESC LIMIT 1"
+            "SELECT l.top_drivers[1].feature f, count(*) n FROM listed_loans l JOIN watchlist w "
+            "USING (loan_id, release_month) WHERE l.release_month = (SELECT max(release_month) FROM "
+            "watchlist) AND w.order_source = 'model' AND l.top_drivers IS NOT NULL GROUP BY 1 "
+            "ORDER BY n DESC LIMIT 1"
         ),
     },
     {
         "id": "g07",
-        "q": "What is the average probability of default on the hidden-risk list?",
+        "q": "What is the average probability of default in each tier?",
         "sql": (
-            "SELECT avg(pd_calibrated) FROM watchlist WHERE list = 'hidden' AND release_month = "
-            "(SELECT max(release_month) FROM watchlist)"
+            "SELECT tier, avg(pd_calibrated) FROM watchlist WHERE release_month = "
+            "(SELECT max(release_month) FROM watchlist) GROUP BY 1"
         ),
     },
     {
         "id": "g08",
-        "q": "How many loans are new to the lists this release?",
+        "q": "How many loans are new to the list this release?",
         "sql": (
-            "SELECT list, count(*) FROM watchlist WHERE release_month = (SELECT max(release_month) "
-            "FROM watchlist) AND change_since_previous = 'new' GROUP BY 1"
+            "SELECT count(*) FROM watchlist WHERE release_month = (SELECT max(release_month) "
+            "FROM watchlist) AND change_since_previous = 'new'"
         ),
     },
     {
@@ -85,9 +85,9 @@ GOLDEN: list[dict] = [
     },
     {
         "id": "g10",
-        "q": "What is the average credit score of loans on each list?",
+        "q": "What is the average credit score of listed loans in each tier?",
         "sql": (
-            "SELECT CASE WHEN payment_trouble THEN 'trouble' ELSE 'hidden' END, avg(credit_score) "
+            "SELECT tier, avg(credit_score) "
             "FROM listed_loans WHERE release_month = (SELECT max(release_month) FROM watchlist) GROUP "
             "BY 1"
         ),
@@ -110,7 +110,7 @@ GOLDEN: list[dict] = [
         "q": "What is the payment-trouble flag rate by state?",
         "sql": (
             "SELECT group_value, flag_rate FROM fairness_report WHERE release_month = (SELECT "
-            "max(release_month) FROM watchlist) AND list = 'trouble' AND group_type = 'state'"
+            "max(release_month) FROM watchlist) AND scope = 'list' AND group_type = 'state'"
         ),
     },
     {
@@ -123,7 +123,7 @@ GOLDEN: list[dict] = [
     },
     {
         "id": "g15",
-        "q": "What is the median probability of default of loans with clean payment records, by state?",
+        "q": "What is the median probability of default of payment-trouble loans, by state?",
         "sql": (
             "SELECT property_state, median(pd_p50) FROM portfolio_summary WHERE release_month = "
             "(SELECT max(release_month) FROM watchlist) GROUP BY 1"

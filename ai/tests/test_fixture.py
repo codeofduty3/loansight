@@ -50,22 +50,20 @@ def test_every_serving_table_is_listed_and_queryable(service):
         assert _one(service, f"SELECT * FROM {name} LIMIT 1"), name
 
 
-def test_get_loan_on_each_list(service):
+def test_get_loan_in_each_tier(service):
     live = service.list_tables()["live_release"]
-    for lst in ("trouble", "hidden"):
+    for tier in (1, 2, 3, 4):
         loan_id = _one(
             service,
-            f"SELECT loan_id FROM watchlist WHERE list = '{lst}' "
-            f"AND release_month = DATE '{live}-01' ORDER BY rank LIMIT 1",
+            f"SELECT loan_id FROM watchlist WHERE tier = {tier} "
+            f"AND release_month = DATE '{live}-01' ORDER BY rank_in_tier LIMIT 1",
         )[0][0]
         r = service.get_loan(loan_id)
         assert r["ok"], r
-        assert r["listing"]["list"] == lst
+        assert (r["listing"]["tier"], r["listing"]["rank_in_tier"]) == (tier, 1)
+        assert r["listing"]["order_source"] in ("rule", "model")
         assert 0 < len(r["history"]) <= HISTORY_MONTHS
-        if lst == "trouble":
-            assert r["loan"]["tier"] in (1, 2, 3, 4)
-            assert r["drivers"] == []
-        elif r["loan"]["scorer"] == "model":
+        if r["loan"]["pd_calibrated"] is not None:
             assert 1 <= len(r["drivers"]) <= 3
             assert all(d["label"] for d in r["drivers"])
 
@@ -73,11 +71,11 @@ def test_get_loan_on_each_list(service):
 async def test_analyst_answers_on_the_fixture(service):
     live = service.list_tables()["live_release"]
     sql = SQLPlan(
-        sql=f"SELECT list, count(*) AS loans FROM watchlist WHERE release_month = DATE '{live}-01' "
+        sql=f"SELECT tier, count(*) AS loans FROM watchlist WHERE release_month = DATE '{live}-01' "
         "GROUP BY 1 ORDER BY 1"
     )
     llm = FakeLLM({"route": [ANALYST], "plan_sql": [sql], "narrate": [first_row_answer]})
     agents = LoanSightAgents(service.s, llm, LocalDataClient(service))
-    s = await agents.ask("How many loans are on each list?", "t-fixture")
+    s = await agents.ask("How many loans are in each tier?", "t-fixture")
     assert s["status"] == "answered"
-    assert [r[0] for r in s["sql_result"]["rows"]] == ["hidden", "trouble"]
+    assert [r[0] for r in s["sql_result"]["rows"]] == [1, 2, 3, 4]

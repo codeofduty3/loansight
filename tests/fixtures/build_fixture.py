@@ -12,13 +12,15 @@ Fannie Mae layout (columns ``f1`` … ``f114``), in ``--sample-dir`` (default ``
 What is real and what is not:
 
 - Real: the loans, their monthly history, the snapshot features, outcomes, payment-trouble
-  rules and tiers (from ``risk/loansight_risk/rules.py``), list movement and portfolio counts, all computed from the sample with the
-  definitions in ``docs/data.md`` and proposal 5.4; and the HMDA minority and age-62 bands in
-  ``fairness_report``, from HMDA metro counts pulled by ``pull_hmda.py`` into ``--hmda-dir``.
-- Not real: the hidden-risk scores come from ``COEFFICIENTS`` below, a fixed formula, not the
-  R2 model, and the ``model_registry`` metrics are placeholders. The loans are not a random sample either: loans with payment trouble
-  are oversampled so both lists have rows, and the hidden list is the top ``HIDDEN_SHARE`` of
-  clean loans (production: 0.5%) so the 50-loan review queue can fill.
+  rules, tiers and the r2 order within a tier (from ``risk/loansight_risk/rules.py``), list
+  movement and portfolio counts, all computed from the sample with the definitions in
+  ``docs/data.md``; and the HMDA minority and age-62 bands in ``fairness_report``, from HMDA
+  metro counts pulled by ``pull_hmda.py`` into ``--hmda-dir``.
+- Not real: the probabilities come from ``COEFFICIENTS`` below, a fixed formula on the
+  payment-trouble loans, not the R2 model; which tiers the model orders is fixed in
+  ``ORDER_SOURCE``, not an order check; and the ``model_registry`` metrics are placeholders.
+  The loans are not a random sample either: loans with payment trouble are oversampled so every
+  tier has at least 50 loans and its review queue can fill.
 """
 
 from __future__ import annotations
@@ -50,16 +52,19 @@ DATA_END = parse_release(LIVE)  # last month of data: the live release
 COMPUTED = sorted({r for s in SERVED for r in (s, previous_release(s))})
 
 N_TROUBLE = 1500  # loans late or in forbearance at some point in the year before a served release
+N_FORBEARANCE = 400  # more loans in forbearance in that time, so tier 3 fills its 50-loan queue
 N_CLEAN = 2500  # loans with no late month or forbearance in that time
 N_EXITED = 300  # loans that left the book before the first served release (Find a loan)
-HIDDEN_SHARE = 0.04
+# Which order each tier uses in the fixture: fixed, so both values appear (production: the order check).
+ORDER_SOURCE = {1: "rule", 2: "model", 3: "model", 4: "model"}
 MAX_BYTES = 4_000_000  # tests/test_repo.py keeps tests/fixtures/ under 5 MB
 
 DEFAULT_CODES = ("02", "03", "09", "15")
 PREPAID_CODE = "01"
 
 # Fixed coefficients on standardized inputs (capped at ±3 SD): a stand-in for the R2 model, not a fit.
-INTERCEPT = -6.0
+# Standardized among the payment-trouble loans of each release, the loans the model scores.
+INTERCEPT = -2.0
 COEFFICIENTS = {
     "credit_score": -0.55,
     "dti": 0.30,
@@ -68,9 +73,10 @@ COEFFICIENTS = {
     "rate_change": 0.10,
     "loan_age": -0.10,
     "num_borrowers": -0.20,
-    "ever_late_3y": 0.40,
+    "months_delinquent_now": 0.60,
+    "late_months_12m": 0.40,
     "months_since_last_late": -0.35,
-    "ever_forbearance_3y": 0.30,
+    "in_forbearance_now": 0.30,
     "modified": 0.10,
 }
 CALIB_A, CALIB_B = 0.9, -0.1  # placeholder Platt parameters
@@ -82,9 +88,10 @@ DRIVER_TEXT = {
     "rate_change": "'Rate change ' || round(rate_change, 2) || ' points'",
     "loan_age": "'Loan age ' || loan_age || ' months'",
     "num_borrowers": "'Borrowers: ' || num_borrowers",
-    "ever_late_3y": "'Late in the last 3 years'",
+    "months_delinquent_now": "months_delinquent_now || ' payments behind'",
+    "late_months_12m": "'Late ' || late_months_12m || ' of the last 12 months'",
     "months_since_last_late": "'Last late ' || months_since_last_late || ' months ago'",
-    "ever_forbearance_3y": "'Forbearance in the last 3 years'",
+    "in_forbearance_now": "'In forbearance now'",
     "modified": "'Loan modified'",
 }
 
@@ -145,13 +152,21 @@ def select_loans(con: duckdb.DuckDBPyConnection, files: str) -> None:
         SELECT f2 AS loan_id,
                max(strptime(f3, '%m%Y'))::DATE AS last_month,
                bool_or(f3 = '{mmyyyy(first)}' AND f44 IS NULL) AS active_at_first,
-               bool_or(f3 IN {sql_list(recent)} AND (TRY_CAST(f40 AS INTEGER) >= 1 OR f102 = 'F')) AS trouble
+               bool_or(f3 IN {sql_list(recent)} AND (TRY_CAST(f40 AS INTEGER) >= 1 OR f102 = 'F')) AS trouble,
+               bool_or(f3 IN {sql_list(recent)} AND f102 = 'F') AS forbearance
         FROM read_parquet('{files}')
         GROUP BY f2
     """)
     con.execute(f"""
         CREATE TABLE chosen AS
-        (SELECT loan_id FROM pool WHERE active_at_first AND trouble ORDER BY md5(loan_id) LIMIT {N_TROUBLE})
+        WITH trouble AS (
+            SELECT loan_id FROM pool WHERE active_at_first AND trouble ORDER BY md5(loan_id) LIMIT {N_TROUBLE}
+        )
+        SELECT loan_id FROM trouble
+        UNION ALL
+        (SELECT loan_id FROM pool WHERE active_at_first AND forbearance
+            AND loan_id NOT IN (SELECT loan_id FROM trouble)
+         ORDER BY md5(loan_id) LIMIT {N_FORBEARANCE})
         UNION ALL
         (SELECT loan_id FROM pool WHERE active_at_first AND NOT trouble ORDER BY md5(loan_id) LIMIT {N_CLEAN})
         UNION ALL
@@ -302,7 +317,7 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
     # loan_flags: R1–R4, R9, the tier and its reason, from rules.py.
     con.execute(f"CREATE TABLE loan_flags AS {rules.loan_flags_sql('loan_snapshots')}")
 
-    # loan_scores: the fixed formula on standardized inputs, for loans with clean payment records.
+    # loan_scores: the fixed formula on standardized inputs, for the payment-trouble loans.
     feats = list(COEFFICIENTS)
     stats = ", ".join(
         f"avg(CAST({f} AS DOUBLE)) OVER w AS mean_{f}, stddev_pop(CAST({f} AS DOUBLE)) OVER w AS sd_{f}"
@@ -318,59 +333,49 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
     drivers = ", ".join(f"{{'contribution': c_{f}, 'feature': '{f}'}}" for f in feats)
     con.execute(f"""
         CREATE TABLE loan_scores AS
-        WITH clean AS (
-            SELECT s.* FROM loan_snapshots s JOIN loan_flags f USING (loan_id, release_month)
-            WHERE NOT f.payment_trouble
+        WITH trouble AS (
+            SELECT s.*, f.tier FROM loan_snapshots s JOIN loan_flags f USING (loan_id, release_month)
+            WHERE f.payment_trouble
         ),
-        z AS (SELECT *, {stats} FROM clean WINDOW w AS (PARTITION BY release_month)),
+        z AS (SELECT *, {stats} FROM trouble WINDOW w AS (PARTITION BY release_month)),
         c AS (SELECT *, {contrib} FROM z),
         p AS (
             SELECT *, {logit} AS logit,
                    list_slice(list_sort([{drivers}], 'DESC'), 1, 3) AS top3
             FROM c
-        ),
-        r AS (
-            SELECT *,
-                   row_number() OVER (PARTITION BY release_month ORDER BY logit DESC, loan_id) AS rank_in_clean,
-                   count(*) OVER (PARTITION BY release_month) AS n_clean
-            FROM p
         )
         SELECT loan_id, release_month,
                strftime(release_month, '%Y-%m') || '_r1' AS model_version,
-               'model' AS scorer,
                1 / (1 + exp(-logit)) AS pd_raw,
                1 / (1 + exp(-({CALIB_A} * logit + {CALIB_B}))) AS pd_calibrated,
-               (coalesce(credit_score < 660, false)::INT + coalesce(dti > 45, false)::INT
-                + coalesce(orig_ltv > 95, false)::INT) AS risk_points,
-               rank_in_clean,
-               rank_in_clean / n_clean AS percentile,
-               list_transform(top3, lambda x: {{'feature': x.feature, 'contribution': x.contribution}}) AS top_drivers,
-               n_clean
-        FROM r
+               row_number() OVER (PARTITION BY release_month, tier ORDER BY logit DESC, loan_id) AS rank_in_tier,
+               list_transform(top3, lambda x: {{'feature': x.feature, 'contribution': x.contribution}}) AS top_drivers
+        FROM p
     """)
 
-    reason_case = "CASE sc.top_drivers[1].feature " + " ".join(
-        f"WHEN '{f}' THEN {expr}" for f, expr in DRIVER_TEXT.items()
-    )
+    # watchlist: each tier in its ORDER_SOURCE order, then one rank across the list.
+    source_case = "CASE r.tier " + " ".join(f"WHEN {t} THEN '{o}'" for t, o in ORDER_SOURCE.items()) + " END"
     con.execute(f"""
         CREATE TABLE watchlist_now AS
-        SELECT s.loan_id, s.release_month, 'trouble' AS list,
-               r.rank, f.tier, NULL::DOUBLE AS pd_calibrated, f.tier_reason AS reason
-        FROM loan_snapshots s
-        JOIN ({rules.trouble_ranks_sql("loan_snapshots")}) r USING (loan_id, release_month)
-        JOIN loan_flags f USING (loan_id, release_month)
-        UNION ALL
-        SELECT s.loan_id, s.release_month, 'hidden', sc.rank_in_clean, NULL, sc.pd_calibrated,
-               {reason_case} END
-        FROM loan_snapshots s JOIN loan_scores sc USING (loan_id, release_month)
-        WHERE sc.rank_in_clean <= ceil({HIDDEN_SHARE} * sc.n_clean)
+        WITH r AS (
+            SELECT r.*, row_number() OVER (PARTITION BY r.release_month, r.tier ORDER BY r.rank) AS rule_rank
+            FROM ({rules.trouble_ranks_sql("loan_snapshots")}) r
+        ),
+        o AS (
+            SELECT r.loan_id, r.release_month, r.tier, {source_case} AS order_source,
+                   CASE WHEN {source_case} = 'model' THEN sc.rank_in_tier ELSE r.rule_rank END AS rank_in_tier,
+                   sc.pd_calibrated
+            FROM r JOIN loan_scores sc USING (loan_id, release_month)
+        )
+        SELECT o.loan_id, o.release_month,
+               row_number() OVER (PARTITION BY o.release_month ORDER BY o.tier, o.rank_in_tier) AS rank,
+               o.tier, o.rank_in_tier, o.order_source, o.pd_calibrated, f.tier_reason AS reason
+        FROM o JOIN loan_flags f USING (loan_id, release_month)
     """)
     con.execute("""
         CREATE TABLE watchlist AS
-        SELECT w.loan_id, w.release_month, w.list, w.rank, w.tier, w.pd_calibrated, w.reason,
-               p.list AS previous_list, p.rank AS previous_rank,
-               CASE WHEN p.list IS NULL THEN 'new'
-                    WHEN p.list <> w.list THEN 'switched_list'
+        SELECT w.*, p.tier AS previous_tier, p.rank AS previous_rank,
+               CASE WHEN p.rank IS NULL THEN 'new'
                     WHEN w.rank < p.rank THEN 'moved_up'
                     WHEN w.rank > p.rank THEN 'moved_down'
                     ELSE 'same' END AS change_since_previous
@@ -504,9 +509,7 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
         CREATE TABLE s_listed_loans AS
         SELECT s.*, f.r1_30dpd, f.r2_60dpd, f.r3_late_12m, f.r4_forbearance_6m, f.payment_trouble,
                f.tier, f.tier_reason,
-               CASE WHEN w.list = 'hidden' THEN sc.scorer END AS scorer,
-               CASE WHEN w.list = 'hidden' THEN sc.pd_calibrated END AS pd_calibrated,
-               CASE WHEN w.list = 'hidden' THEN sc.top_drivers END AS top_drivers,
+               sc.pd_calibrated, sc.top_drivers,
                CASE WHEN s.release_month = {live} THEN NULL ELSE o.default_next_12m END AS default_next_12m,
                o.outcome, o.outcome_status
         FROM watchlist w
@@ -531,8 +534,7 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
                s.property_state, s.msa,
                count(*) AS active_loans,
                sum(coalesce(s.current_upb, 0)) AS total_upb,
-               count(*) FILTER (WHERE w.list = 'trouble') AS trouble_loans,
-               count(*) FILTER (WHERE w.list = 'hidden') AS hidden_loans,
+               count(w.loan_id) AS trouble_loans,
                [count(*) FILTER (WHERE f.tier = 1), count(*) FILTER (WHERE f.tier = 2),
                 count(*) FILTER (WHERE f.tier = 3), count(*) FILTER (WHERE f.tier = 4)] AS loans_by_tier,
                CASE WHEN s.release_month = {live} THEN NULL
@@ -553,16 +555,17 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
     """)
 
     # fairness_report. HMDA year: the latest published at the release (year N is out by spring N+1).
+    # Scope list: every payment-trouble loan; queue: the first 50 of each tier (before any review).
     con.execute("""
         CREATE TABLE s_fairness_report AS
         WITH base AS (
             SELECT s.release_month, s.property_state, s.msa, year(s.release_month) - 1 AS hmda_year,
                    b.minority_band, b.age62_band,
-                   w.list AS on_list, sc.pd_calibrated, o.default_next_12m, o.outcome_status
+                   w.loan_id IS NOT NULL AS in_list, coalesce(w.rank_in_tier <= 50, false) AS in_queue,
+                   w.pd_calibrated, o.default_next_12m, o.outcome_status
             FROM loan_snapshots s
             JOIN loan_outcomes o USING (loan_id, release_month)
             LEFT JOIN watchlist w USING (loan_id, release_month)
-            LEFT JOIN loan_scores sc USING (loan_id, release_month)
             LEFT JOIN hmda_bands b ON b.msa = s.msa AND b.hmda_year = year(s.release_month) - 1
             WHERE s.release_month IN (SELECT release_month FROM served)
         ),
@@ -576,23 +579,27 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
             SELECT * EXCLUDE (hmda_year), 'hmda_age62', age62_band, hmda_year FROM base
             WHERE age62_band IS NOT NULL
         ),
-        lists AS (SELECT unnest(['trouble', 'hidden']) AS list)
-        SELECT g.release_month, l.list, g.group_type, g.group_value, any_value(g.hmda_year) AS hmda_year,
+        scoped AS (
+            SELECT *, 'list' AS scope, in_list AS flagged FROM grouped
+            UNION ALL
+            SELECT *, 'queue', in_queue FROM grouped
+        )
+        SELECT release_month, scope, group_type, group_value, any_value(hmda_year) AS hmda_year,
                count(*) AS active_loans,
-               count(*) FILTER (WHERE g.on_list = l.list) AS flagged_loans,
-               count(*) FILTER (WHERE g.on_list = l.list) / count(*) AS flag_rate,
-               CASE WHEN min(g.outcome_status) = 'complete' THEN
-                   count(*) FILTER (WHERE g.on_list = l.list AND g.default_next_12m)
-                   / nullif(count(*) FILTER (WHERE g.on_list = l.list), 0) END AS precision,
-               CASE WHEN min(g.outcome_status) = 'complete' THEN
-                   count(*) FILTER (WHERE g.on_list = l.list AND g.default_next_12m)
-                   / nullif(count(*) FILTER (WHERE g.default_next_12m), 0) END AS recall,
-               CASE WHEN l.list = 'hidden' THEN avg(g.pd_calibrated) FILTER (WHERE g.on_list = 'hidden') END AS mean_pd,
-               CASE WHEN l.list = 'hidden' AND min(g.outcome_status) = 'complete' THEN
-                   avg(g.default_next_12m::INT) FILTER (WHERE g.on_list = 'hidden') END AS actual_rate,
-               min(g.outcome_status) AS outcome_status
-        FROM grouped g CROSS JOIN lists l
-        GROUP BY g.release_month, l.list, g.group_type, g.group_value
+               count(*) FILTER (WHERE flagged) AS flagged_loans,
+               count(*) FILTER (WHERE flagged) / count(*) AS flag_rate,
+               CASE WHEN min(outcome_status) = 'complete' THEN
+                   count(*) FILTER (WHERE flagged AND default_next_12m)
+                   / nullif(count(*) FILTER (WHERE flagged), 0) END AS precision,
+               CASE WHEN min(outcome_status) = 'complete' THEN
+                   count(*) FILTER (WHERE flagged AND default_next_12m)
+                   / nullif(count(*) FILTER (WHERE default_next_12m), 0) END AS recall,
+               avg(pd_calibrated) FILTER (WHERE flagged) AS mean_pd,
+               CASE WHEN min(outcome_status) = 'complete' THEN
+                   avg(default_next_12m::INT) FILTER (WHERE flagged) END AS actual_rate,
+               min(outcome_status) AS outcome_status
+        FROM scoped
+        GROUP BY release_month, scope, group_type, group_value
     """)
 
     # model_registry: one placeholder row per served release.
@@ -659,9 +666,10 @@ def model_registry_select() -> str:
         + "', '".join(COEFFICIENTS)
         + f"""'] AS feature_list,
                {CALIB_A} AS calib_a, {CALIB_B} AS calib_b,
-               0.030 AS holdout_top_rate_model, 0.028 AS holdout_top_rate_current,
-               0.015 AS holdout_top_rate_points, 0.040 AS holdout_pr_auc,
-               0.0030 AS calib_mean_pred_raw, 0.0025 AS calib_mean_pred, 0.0025 AS calib_actual,
+               3000 AS holdout_top_defaults_model, 2900 AS holdout_top_defaults_current,
+               0.30 AS holdout_pr_auc,
+               0.080 AS calib_mean_pred_raw, 0.070 AS calib_mean_pred, 0.070 AS calib_actual,
+               [180, 90, 60, 50] AS order_defaults_model, [190, 70, 45, 35] AS order_defaults_rule,
                true AS promoted, 'promoted' AS decision,
                'Fixture placeholder: not a real champion check' AS decision_reason,
                's3://loansight-fixture/models/' || model_version || '/' AS artifact_path,

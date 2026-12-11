@@ -4,7 +4,7 @@
 |---|---|---|
 | [Architecture](architecture.md) | How the parts fit together, the DAGs, AWS resources, environments | Dany |
 | [Data](data.md) | Sources, bronze/silver/gold, the gold tables, data-quality checks | Julio |
-| [Model and the two lists](model.md) | The label, rules and tiers, the model, retraining, the lists | Dany |
+| [Model and the payment-trouble list](model.md) | The label, rules and tiers, the order inside a tier (rule or model), retraining, the review queues | Dany |
 | [Agents](agents.md) | Router, agents, MCP tools, RAG, guardrails, fallbacks | Kahan |
 | [Evaluation](evaluation.md) | The 14-release check, fairness, LLM evaluation, KPIs | Dany, Kahan |
 | [Operations](operations.md) | Deploy, rollback, a new release, backfill, secrets, costs | Dany, Julio |

@@ -1,7 +1,7 @@
 [project]
 name = "loansight-risk"
 version = "0.1.0"
-description = "LoanSight rules and tiers, hidden-risk model, retraining and champion check, 14-release check, watchlist and fairness"
+description = "LoanSight rules and tiers, payment-trouble model, retraining, champion and order checks, 14-release check, watchlist and fairness"
 requires-python = ">=3.11,<3.13"
 dependencies = [
   "loansight-common",

@@ -1,15 +1,15 @@
 openapi: 3.1.0
 info:
   title: LoanSight API
-  version: 0.1.0
-  summary: Read-only access to the two loan lists, loan details, portfolio and fairness summaries, the agents, and analyst reviews.
+  version: 0.2.0
+  summary: Read-only access to the payment-trouble list and its review queues, loan details, portfolio and fairness summaries, the agents, and analyst reviews.
   description: |
     Design contract for the FastAPI service on the API EC2 instance (README Section 5.3).
     FastAPI serves the live version of this spec at `/docs` (Swagger UI) and `/openapi.json`.
 
     **Data behind the endpoints**
-    - Lists, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in `serving/current.json`.
-    - A loan on neither list is read from the full gold tables in S3 (about 1–3 seconds).
+    - The list, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in `serving/current.json`.
+    - A loan not on the list is read from the full gold tables in S3 (about 1–3 seconds).
     - Review decisions and LLM call logs are in SQLite on the API instance.
 
     **Releases.** Every `release` parameter is a quarter-end month written `YYYY-MM`
@@ -41,7 +41,7 @@ paths:
     get:
       tags: [Loans]
       operationId: getLoan
-      summary: One loan at a release, whether or not it is on a list
+      summary: One loan at a release, whether or not it is on the list
       description: |
         Works for any loan Fannie Mae acquired from 2019 Q1 onward.
         Listed loans are read from the serving file (under 1 second).
@@ -69,19 +69,20 @@ paths:
     get:
       tags: [Lists]
       operationId: listWatchlist
-      summary: Loans on one list, filtered, 100 per page (or all as CSV)
+      summary: Loans on the payment-trouble list, filtered, 100 per page (or all as CSV)
       description: |
-        Used after the analyst picks a tier, group or movement cell on a list page.
-        Ordered by `rank`: the trouble list by tier; within tier 1, most months behind first; within tier 2,
-        loans in forbearance first, then most late months in the last 12; within tier 4, most late months in
-        the last 12 first; then most recent late payment and lowest credit score;
-        the hidden list by model rank (or risk points when the model lost the champion check).
+        Used after the analyst picks a tier, group or movement cell on the list page.
+        Ordered by `rank`: by tier, then within the tier by `rank_in_tier`. Each tier is ordered by the
+        rule or by the model, whichever its order check picked at this release (`order_source`):
+        the rule order puts, within tier 1, most months behind first; within tier 2, loans in forbearance
+        first, then most late months in the last 12; within tier 4, most late months in the last 12 first;
+        then most recent late payment and lowest credit score. The model order puts the highest
+        `pd_calibrated` first.
       parameters:
         - $ref: '#/components/parameters/Release'
-        - $ref: '#/components/parameters/ListName'
         - name: tier
           in: query
-          description: Trouble list only
+          description: One tier; every tier when left out
           schema: {type: integer, minimum: 1, maximum: 4}
         - name: state
           in: query
@@ -103,11 +104,11 @@ paths:
           schema: {$ref: '#/components/schemas/Change'}
         - name: from_status
           in: query
-          description: Movement cell, status at the previous release (trouble list only)
+          description: Movement cell, status at the previous release
           schema: {$ref: '#/components/schemas/FromStatus'}
         - name: loan_id
           in: query
-          description: '"Filter this list": returns the loan only if it is on this list'
+          description: '"Filter this list": returns the loan only if it is on the list'
           schema: {type: string}
         - name: page
           in: query
@@ -132,10 +133,9 @@ paths:
     get:
       tags: [Lists]
       operationId: watchlistSummary
-      summary: Counts per group for one list
+      summary: Counts per group on the payment-trouble list
       parameters:
         - $ref: '#/components/parameters/Release'
-        - $ref: '#/components/parameters/ListName'
         - name: group_by
           in: query
           required: true
@@ -170,20 +170,23 @@ paths:
     get:
       tags: [Reviews]
       operationId: getReviewQueue
-      summary: The hidden-risk loans waiting for review this release (50 by default)
+      summary: Each tier's loans waiting for review this release (50 per tier by default)
       description: |
-        The queue is the `review_queue_size` (50) highest-ranked loans that are new to the hidden-risk
-        list this release and have no review yet. New to the hidden-risk list means `change_since_previous`
-        is `new` (on neither list at the previous release) or `switched_list` (on the payment-trouble list
-        at the previous release). It is computed on each request from the
-        release's `watchlist` and the reviews in SQLite. A loan leaves the queue when it is confirmed
-        or dismissed, and the next-highest unreviewed new loan takes its place, so the queue stays full
-        until the release's new loans run out. Reviewed loans are listed by `GET /reviews`.
+        Each tier has its own queue: the `review_queue_size` (50) loans with the lowest `rank_in_tier`
+        that have no review for this release, in the tier's order at this release (rule or model,
+        `order_source`). It is computed on each request from the release's `watchlist` and the reviews
+        in SQLite. A loan leaves the queue when it is confirmed or dismissed, and the next unreviewed
+        loan in its tier takes its place, so a queue stays full until its tier runs out of loans.
+        Reviewed loans are listed by `GET /reviews`.
       parameters:
         - $ref: '#/components/parameters/Release'
+        - name: tier
+          in: query
+          description: One tier's queue; all four when left out
+          schema: {type: integer, minimum: 1, maximum: 4}
       responses:
         '200':
-          description: The queue, in `queue_rank` order
+          description: One queue per tier, each in `queue_rank` order
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ReviewQueue'}
@@ -199,7 +202,7 @@ paths:
         A loan can be reviewed while it is in that release's review queue, and changed afterwards
         (from the confirmed-loans page or loan detail) once it has a review for that release.
         A review records the analyst's judgment of the flag; it does not change the loan, its score
-        or the list. Reviewing a loan removes it from the queue; the next unreviewed new loan replaces it.
+        or the list. Reviewing a loan removes it from its tier's queue; the next unreviewed loan in the tier replaces it.
         `confirm`: the drivers make sense and the loan is worth watching.
         `dismiss`: the drivers look wrong or misleading; a reason is required. Reasons are read when the model is retrained.
         A new decision on the same loan and release replaces the previous one, and both are kept in the history.
@@ -246,7 +249,7 @@ paths:
       summary: Reviewed loans, confirmed by default (the confirmed-loans page)
       description: |
         Every loan with a review, one row per loan and review release, newest decision first.
-        Each row shows the loan as it was when reviewed and what has happened to it since: its list and
+        Each row shows the loan as it was when reviewed and what has happened to it since: its tier and
         probability at the live release (from the serving file) and its outcome so far (from `loan_index`),
         so analysts can see whether confirmed loans went on to default.
       parameters:
@@ -282,7 +285,7 @@ paths:
     post:
       tags: [Agents]
       operationId: explainLoan
-      summary: Risk Explainer — plain-English explanation of why a loan is on a list, with sources
+      summary: Risk Explainer — plain-English explanation of why a loan is on the list, with sources
       description: |
         One call to `llm-large` (plus one rewrite if the output fails validation or grounding), usually 5–10 seconds.
         Every number in the narrative must appear in the loan's facts, and every citation must be one
@@ -301,7 +304,7 @@ paths:
               schema: {$ref: '#/components/schemas/ExplainResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404':
-          description: No such loan, or the loan is on neither list at that release
+          description: No such loan, or the loan is not on the list at that release
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -364,7 +367,7 @@ paths:
     get:
       tags: [Portfolio and fairness]
       operationId: fairnessReport
-      summary: Flag rate, precision and recall of both lists by state and by HMDA metro band
+      summary: Flag rate, precision and recall of the list and the review queues by state and by HMDA metro band
       description: Aggregates only. HMDA data is never joined to a single loan.
       parameters:
         - $ref: '#/components/parameters/Release'
@@ -384,7 +387,7 @@ paths:
     get:
       tags: [Releases and model]
       operationId: listReleases
-      summary: Served releases, the model used for each, and whether outcomes are known
+      summary: Served releases, the model and each tier's order for each, and whether outcomes are known
       responses:
         '200':
           description: Newest first
@@ -399,7 +402,7 @@ paths:
     get:
       tags: [Releases and model]
       operationId: modelRegistry
-      summary: Every retrain and its champion-check result
+      summary: Every retrain, its champion-check result and the order check
       responses:
         '200':
           description: Newest first (`model_registry`)
@@ -448,11 +451,6 @@ components:
       in: query
       description: Quarter-end release, `YYYY-MM`. Defaults to the live release.
       schema: {$ref: '#/components/schemas/ReleaseMonth'}
-    ListName:
-      name: list
-      in: query
-      required: true
-      schema: {$ref: '#/components/schemas/ListName'}
 
   responses:
     Unauthorized:
@@ -483,13 +481,23 @@ components:
       pattern: '^\d{4}-(03|06|09|12)$'
       examples: ['2026-06']
 
-    ListName:
+    OrderSource:
       type: string
-      enum: [trouble, hidden]
+      description: What ordered a tier at a release; `model` only when the tier's order check picked it
+      enum: [rule, model]
+
+    TierOrder:
+      type: object
+      description: The order each tier used at the release
+      properties:
+        '1': {$ref: '#/components/schemas/OrderSource'}
+        '2': {$ref: '#/components/schemas/OrderSource'}
+        '3': {$ref: '#/components/schemas/OrderSource'}
+        '4': {$ref: '#/components/schemas/OrderSource'}
 
     Change:
       type: string
-      enum: [new, moved_up, moved_down, same, switched_list]
+      enum: [new, moved_up, moved_down, same]
 
     FromStatus:
       type: string
@@ -524,16 +532,12 @@ components:
 
     Score:
       type: object
-      description: '`loan_scores`; present only for loans with a clean payment record'
+      description: '`loan_scores`; present only for payment-trouble loans at a release a model scored'
       properties:
         model_version: {type: string}
-        scorer: {type: string, enum: [model, risk_points]}
-        pd_calibrated: {type: [number, 'null'], minimum: 0, maximum: 1}
-        risk_points: {type: integer, minimum: 0, maximum: 3}
-        rank_in_clean: {type: integer}
-        clean_loans: {type: integer, description: Loans with a clean payment record at this release}
-        percentile: {type: number}
-        hidden_list_cutoff: {type: [number, 'null'], description: Lowest probability on the hidden-risk list at this release}
+        pd_calibrated: {type: number, minimum: 0, maximum: 1}
+        rank_in_tier: {type: integer, minimum: 1, description: Rank by probability within the loan's tier (1 = riskiest), whichever order the tier uses}
+        tier_loans: {type: integer, description: Loans in the tier at this release}
         top_drivers:
           type: array
           maxItems: 3
@@ -563,13 +567,13 @@ components:
       type: object
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        list: {type: string, enum: [trouble, hidden, none]}
+        on_list: {type: boolean}
         tier: {type: [integer, 'null']}
         pd_calibrated: {type: [number, 'null']}
 
     LoanDetail:
       type: object
-      required: [loan_id, release, status, list]
+      required: [loan_id, release, status, on_list]
       properties:
         loan_id: {type: string}
         release: {$ref: '#/components/schemas/ReleaseMonth'}
@@ -581,8 +585,8 @@ components:
         as_of_release:
           $ref: '#/components/schemas/ReleaseMonth'
           description: Release the data below describes (the last active one when `status` is not `active`)
-        list: {type: string, enum: [trouble, hidden, none]}
-        in_review_queue: {type: boolean, description: In the review queue right now (computed per request; false once reviewed)}
+        on_list: {type: boolean, description: On the payment-trouble list at `as_of_release`}
+        in_review_queue: {type: boolean, description: In its tier's review queue right now (computed per request; false once reviewed)}
         acquisition_quarter: {type: string, examples: [2019Q1]}
         snapshot:
           type: object
@@ -597,20 +601,21 @@ components:
           items: {$ref: '#/components/schemas/HistoryMonth'}
         release_history:
           type: array
-          description: List, tier or probability at each served release
+          description: Whether the loan was on the list, its tier and its probability at each served release
           items: {$ref: '#/components/schemas/ReleasePoint'}
         latest_review: {oneOf: [{$ref: '#/components/schemas/Review'}, {type: 'null'}]}
 
     WatchlistRow:
       type: object
-      required: [loan_id, list, rank]
+      required: [loan_id, rank, tier, rank_in_tier, order_source]
       properties:
         loan_id: {type: string}
-        list: {$ref: '#/components/schemas/ListName'}
-        rank: {type: integer}
-        tier: {type: [integer, 'null']}
-        reason: {type: string}
-        pd_calibrated: {type: [number, 'null']}
+        rank: {type: integer, description: Order in the list (by tier, then `rank_in_tier`)}
+        tier: {type: integer, minimum: 1, maximum: 4}
+        rank_in_tier: {type: integer, minimum: 1}
+        order_source: {$ref: '#/components/schemas/OrderSource'}
+        reason: {type: string, description: '`tier_reason`'}
+        pd_calibrated: {type: [number, 'null'], description: Null when no model scored the release}
         top_drivers:
           type: array
           items: {$ref: '#/components/schemas/Driver'}
@@ -620,16 +625,15 @@ components:
         state: {type: string}
         loan_age: {type: integer}
         change_since_previous: {$ref: '#/components/schemas/Change'}
-        in_review_queue: {type: boolean, description: In the review queue right now (computed per request; false once reviewed)}
+        in_review_queue: {type: boolean, description: In its tier's review queue right now (computed per request; false once reviewed)}
         outcome: {$ref: '#/components/schemas/Outcome'}
 
     WatchlistPage:
       type: object
-      required: [release, list, total, page, page_size, items]
+      required: [release, total, page, page_size, items]
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        list: {$ref: '#/components/schemas/ListName'}
-        scorer: {type: string, enum: [model, risk_points], description: Hidden list only}
+        tier_order: {$ref: '#/components/schemas/TierOrder'}
         total: {type: integer, description: Loans matching the filters}
         page: {type: integer}
         page_size: {type: integer, const: 100}
@@ -641,7 +645,6 @@ components:
       type: object
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        list: {$ref: '#/components/schemas/ListName'}
         group_by: {type: string}
         groups:
           type: array
@@ -655,7 +658,6 @@ components:
               share_change_points: {type: [number, 'null'], description: Change in share since the previous release, in percentage points}
               by_tier:
                 type: object
-                description: Trouble list only
                 properties:
                   '1': {type: integer}
                   '2': {type: integer}
@@ -683,9 +685,20 @@ components:
       type: object
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        size: {type: integer, description: '`review_queue_size` (50); fewer items only when the new loans run out'}
-        new_loans: {type: integer, description: 'Loans new to the hidden-risk list this release (`change_since_previous` is `new` or `switched_list`)'}
-        reviewed: {type: integer, description: New loans reviewed for this release so far}
+        size: {type: integer, description: '`review_queue_size` (50) per tier; fewer items only when a tier runs out of loans'}
+        tiers:
+          type: array
+          description: One queue per tier asked for, tier 1 first
+          items: {$ref: '#/components/schemas/TierQueue'}
+
+    TierQueue:
+      type: object
+      required: [tier, order_source, items]
+      properties:
+        tier: {type: integer, minimum: 1, maximum: 4}
+        order_source: {$ref: '#/components/schemas/OrderSource'}
+        tier_loans: {type: integer, description: Loans in the tier at this release}
+        reviewed: {type: integer, description: Loans in the tier reviewed for this release so far}
         confirmed: {type: integer}
         dismissed: {type: integer}
         items:
@@ -696,7 +709,7 @@ components:
               - $ref: '#/components/schemas/WatchlistRow'
               - type: object
                 properties:
-                  queue_rank: {type: integer, minimum: 1, description: Position in the queue now (1 = highest-ranked unreviewed new loan)}
+                  queue_rank: {type: integer, minimum: 1, description: Position in the tier's queue now (1 = highest-ranked unreviewed loan in the tier)}
 
     ReviewRequest:
       type: object
@@ -735,7 +748,9 @@ components:
           type: object
           description: The loan at the release it was reviewed for
           properties:
-            rank: {type: integer}
+            tier: {type: integer}
+            rank_in_tier: {type: integer}
+            order_source: {$ref: '#/components/schemas/OrderSource'}
             pd_calibrated: {type: [number, 'null']}
             top_drivers:
               type: array
@@ -745,7 +760,7 @@ components:
           description: The loan at the live release
           properties:
             release: {$ref: '#/components/schemas/ReleaseMonth'}
-            list: {type: string, enum: [trouble, hidden, none]}
+            on_list: {type: boolean}
             tier: {type: [integer, 'null']}
             pd_calibrated: {type: [number, 'null']}
         outcome_so_far:
@@ -833,18 +848,18 @@ components:
 
     FlagExplanation:
       type: object
-      required: [loan_id, release, data_as_of, list, reason, narrative, template]
+      required: [loan_id, release, data_as_of, tier, reason, narrative, template]
       properties:
         loan_id: {type: string}
         release: {$ref: '#/components/schemas/ReleaseMonth'}
         data_as_of: {$ref: '#/components/schemas/ReleaseMonth'}
-        list: {$ref: '#/components/schemas/ListName'}
-        reason: {type: string, description: '`tier_reason` for the trouble list; the top driver in plain words for the hidden list'}
-        tier: {type: [integer, 'null'], description: Trouble list only}
-        pd_calibrated: {type: [number, 'null'], description: Hidden list only}
+        tier: {type: integer, minimum: 1, maximum: 4}
+        reason: {type: string, description: '`tier_reason`'}
+        order_source: {$ref: '#/components/schemas/OrderSource'}
+        pd_calibrated: {type: [number, 'null'], description: Null when no model scored the release}
         top_drivers:
           type: array
-          description: Hidden list only
+          description: Empty when no model scored the release
           maxItems: 3
           items: {$ref: '#/components/schemas/Driver'}
         narrative: {type: string, maxLength: 1200, description: 3–5 sentences}
@@ -921,7 +936,6 @@ components:
         active_loans: {type: integer}
         total_upb: {type: number}
         trouble_loans: {type: integer}
-        hidden_loans: {type: integer}
         loans_by_tier:
           type: object
           properties:
@@ -932,7 +946,7 @@ components:
         defaults_next_12m: {type: [integer, 'null']}
         default_rate: {type: [number, 'null']}
         outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
-        pd_p50: {type: [number, 'null']}
+        pd_p50: {type: [number, 'null'], description: Of the group's payment-trouble loans}
         pd_p90: {type: [number, 'null']}
         pd_p99: {type: [number, 'null']}
 
@@ -946,7 +960,7 @@ components:
           items:
             type: object
             properties:
-              list: {$ref: '#/components/schemas/ListName'}
+              scope: {type: string, enum: [list, queue], description: '`list`: every payment-trouble loan; `queue`: the first 50 of each tier, before any review'}
               group_type: {type: string, enum: [state, hmda_minority, hmda_age62]}
               group_value: {type: string, description: "State code for `state`; `low`, `middle` or `high` (thirds of metros) for the HMDA bands"}
               active_loans: {type: integer}
@@ -966,12 +980,11 @@ components:
         is_live: {type: boolean}
         outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
         outcome_window_end: {$ref: '#/components/schemas/ReleaseMonth'}
-        model_version: {type: string}
-        scorer: {type: string, enum: [model, risk_points]}
-        champion_decision: {type: string, enum: [promoted, kept_current, fallback_risk_points]}
+        model_version: {type: [string, 'null'], description: Null when no model scored the release}
+        champion_decision: {type: [string, 'null'], enum: [promoted, kept_current, null]}
+        tier_order: {$ref: '#/components/schemas/TierOrder'}
         active_loans: {type: integer}
         trouble_loans: {type: integer}
-        hidden_loans: {type: integer}
 
     ModelVersion:
       type: object
@@ -988,15 +1001,26 @@ components:
         c_value: {type: number}
         calib_a: {type: number}
         calib_b: {type: number}
-        holdout_top_rate_model: {type: number}
-        holdout_top_rate_current: {type: [number, 'null']}
-        holdout_top_rate_points: {type: number}
-        holdout_pr_auc: {type: number}
+        holdout_top_defaults_model: {type: integer, description: Defaults in this model's top 10% of tiers 1, 2 and 4 on the held-out release}
+        holdout_top_defaults_current: {type: [integer, 'null'], description: The same for the model in use; null when there is none yet}
+        holdout_pr_auc: {type: number, description: On the held-out release's loans in tiers 1, 2 and 4}
         calib_mean_pred_raw: {type: number, description: Mean predicted probability on the held-out release before calibration}
         calib_mean_pred: {type: number, description: 'Mean predicted probability on the held-out release after calibration; Platt scaling is fit there, so it is close to `calib_actual` by construction'}
         calib_actual: {type: number, description: Actual default rate on the held-out release}
+        order_defaults_model:
+          type: array
+          description: 'Order check: defaults in the first 50 of tiers 1–4 by the model in use on the held-out release'
+          items: {type: integer}
+          minItems: 4
+          maxItems: 4
+        order_defaults_rule:
+          type: array
+          description: The same for the rule order
+          items: {type: integer}
+          minItems: 4
+          maxItems: 4
         promoted: {type: boolean}
-        decision: {type: string, enum: [promoted, kept_current, fallback_risk_points]}
+        decision: {type: string, enum: [promoted, kept_current]}
         decision_reason: {type: string}
 
     Health:

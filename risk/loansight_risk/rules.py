@@ -13,7 +13,7 @@ Rules (field numbers are the Fannie Mae layout):
 - R3: 30+ days late in any of the last 12 months, including now.
 - R4: in forbearance now or in any of the last 6 months (field 102 = F).
 - R9 = R1 or R3 or R4: the loan goes on the payment-trouble list. Otherwise it has a clean payment
-  record and the model scores it.
+  record and is not listed.
 
 Each loan gets the first tier it meets: 1 = R2, 2 = R1, 3 = R4, 4 = R3. Within a tier
 (docs/model.md 6.1.1): tier 1 puts the most months behind first; tier 2 puts loans in forbearance

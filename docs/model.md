@@ -1,6 +1,6 @@
 # Model and the payment-trouble list
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, the order check and the review queue are **planned** (Sections 6.2–8). Until the serving-contract follow-up to issue S2 merges, [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` still describe the two-list design. Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, the order check and the review queue are **planned** (Sections 6.2–8). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
@@ -386,12 +386,12 @@ Every comparison gives the model and the rule the **same number of loans** from 
 | Training window? | Rolling 8 releases, not growing | Finding 2: an unusual period carried into later years |
 | Retrain cadence? | Every release | Logistic regression is cheap to refit; the champion check guards against a worse refit |
 | Logistic or XGBoost? | Logistic; XGBoost is a stretch goal under rule 3 | Notebook 05; coefficients explain the flags |
+| Training-sample hash? | Not needed: the model trains on every payment-trouble loan-release in its 8 releases, with no 1-in-8 sample | Section 7.1; R9 loans are about 4% of loan-releases (decided 2026-12-11) |
 
 **Still open**
 
-1. **Training-sample hash.** The pipeline keeps every loan, so only the 1-in-8 training sample uses a hash. It uses MD5 of the loan ID, which gives the same loans in Spark, DuckDB and Python and does not change between library versions (DuckDB's `hash()`, used in the prototype, can).
-2. **Held-out release used four times.** The same held-out release chooses `C`, calibrates, decides the champion check and feeds the order check. Results on it are slightly optimistic; the confirmation (rule 0), on loans outside the sample, is the honest measure.
-3. **Review queue across releases.** Whether a loan dismissed in one release comes back to the queue if it moves up a tier or stays on the list a year later.
+1. **Held-out release used four times.** The same held-out release chooses `C`, calibrates, decides the champion check and feeds the order check. Results on it are slightly optimistic; the confirmation (rule 0), on loans outside the sample, is the honest measure.
+2. **Review queue across releases.** Whether a loan dismissed in one release comes back to the queue if it moves up a tier or stays on the list a year later.
 
 ## 11. Minimum version (if time is short)
 

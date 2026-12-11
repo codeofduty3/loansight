@@ -36,11 +36,12 @@ log = logging.getLogger(__name__)
 HISTORY_MONTHS = 36  # the loan page's payment chart: the 36 months up to the release
 CODE_COLUMNS = tuple(c.name for c in LISTED_LOANS.columns if c.type is ColType.CODE)
 WATCHLIST_FIELDS = (
-    "list",
     "rank",
     "tier",
+    "rank_in_tier",
+    "order_source",
     "reason",
-    "previous_list",
+    "previous_tier",
     "previous_rank",
     "change_since_previous",
 )
@@ -216,8 +217,9 @@ class DataService:
     def get_loan(
         self, loan_id: str, release: str | None = None, trace_id: str | None = None
     ) -> dict[str, Any]:
-        """A listed loan at one release: its snapshot, flags and tier or score and drivers, its place on
-        the list, its outcome so far and its 36-month payment history. Fixed queries; no LLM SQL."""
+        """A loan on the payment-trouble list at one release: its snapshot, flags and tier, its stored
+        probability and drivers (when a model scored the release), its place on the list and in its tier,
+        its outcome so far and its 36-month payment history. Fixed queries; no LLM SQL."""
 
         def fn():
             self.engine.maybe_reload()
@@ -279,7 +281,7 @@ class DataService:
         return {
             "ok": False,
             "error_code": "not_listed",
-            "error": f"loan {loan_id} is on neither list at release {release}",
+            "error": f"loan {loan_id} is not on the payment-trouble list at release {release}",
             "loan_index": idx[0],
         }
 

@@ -32,7 +32,7 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
 | Document | Use it for |
 |---|---|
 | [Proposal, frozen at `proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission/docs/proposal) | The full design: architecture, DAGs, gold tables, agents, guardrails, evaluation, KPIs |
-| [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md) | The label, timing rules, inputs, the two lists, retraining, decision rules |
+| [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md) | The label, timing rules, inputs, the payment-trouble list and its order, retraining, decision rules |
 | [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml) ([browsable, staging](https://loansight-api-docs-staging.vercel.app)) | The API contract |
 | [Wireframes](https://github.com/codeofduty3/loansight/tree/staging/docs/images/wireframes) | The app's pages |
 | [AI technical spec (Kahan's prototype)](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md) | MCP server, agents, RAG, guardrails, as built in the prototype |
@@ -237,7 +237,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [EC2 setup (prototype)](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/deploy/ec2/README.md)
 
 **Checklist**
-- [ ] Time, disk, memory, serving file size (against the 5 GB limit), lookup time for a loan on neither list
+- [ ] Time, disk, memory, serving file size (against the 5 GB limit), lookup time for a loan not on the list
 - [ ] Confirm r6i.2xlarge with 200 GB, or change it; post the numbers in this issue and in `docs/operations.md`
 
 **Done when:** the numbers are posted and D5's runtime estimate follows from them.
@@ -274,6 +274,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `common/loansight_common/labels.py` and `features.py`, matching notebooks 03 and 07–09
 - [ ] `gold/loan_snapshots/release=t` and `gold/loan_outcomes` (`so_far` / `complete`)
+- [ ] Added Dec 11, 2026 (one-list design): five new `gold/loan_snapshots` columns for `L_trouble_v2`, marked **Planned (D4)** in the [`gold/loan_snapshots` table in `docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#goldloan_snapshots): `consec_late`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `servicer`; in `features.py`, `schemas.py` and the Spark job, and the fixture rebuilt. R2 needs them to train in the pipeline
 - [ ] `dq_gold`: rebuild a sample with later months blanked, and the features must match; one row per loan per release
 - [ ] Unit tests for the forbearance, prepayment and cured-loan edge cases
 - [ ] Docs: [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md) (sources, layers, gold tables, checks)
@@ -323,7 +324,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 `applicant_age_above_62` comes from the full HMDA file; the aggregations endpoint the prototype used can't split by age. No denial-rate band: `denial_rate` stays an informational column.
 
-**Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the lists by metro.
+**Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the list and the review queues by metro.
 
 ### D7 Wire the risk tasks into the DAG; export_serving and write_manifest ([#19](https://github.com/codeofduty3/loansight/issues/19))
 **Owner:** Julio · **Due:** Dec 10 · **Milestone:** M2 Pipeline + backfill · **Labels:** P0, area:data · **Depends on:** D5, R2, R5
@@ -336,7 +337,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [`docs/model.md` 7.2 Retraining each release](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#72-retraining-each-release-walk-forward)
 
 **Checklist**
-- [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_clean_loans`, `build_watchlist`, `fairness_report`
+- [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_trouble_loans`, `order_check`, `build_watchlist`, `fairness_report`
 - [ ] `export_serving` writes `serving/{release}/loansight.duckdb`, then `current.json` last; the file passes S2's contract test
 - [ ] `weekly_run` with `stop_instance` (`all_done`), an 8-hour timeout, `rag_refresh` and `watch_glossary`
 - [ ] Backfill steps 3–4 (oldest release first), then one final export
@@ -367,32 +368,33 @@ research/  notebooks and prototyping scripts (not linted or tested)
 ### R2 Retrain, calibration, champion check, scoring ([#21](https://github.com/codeofduty3/loansight/issues/21))
 **Owner:** Dany · **Due:** Dec 9 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R1
 
-**Goal:** the hidden-risk model retrained each release, kept only when it wins.
+**Goal:** the model that can order the tiers (`L_trouble_v2`), retrained each release on payment-trouble loans and kept only when it wins.
 
 **Read first**
-- [`docs/model.md` 6.2 Hidden-risk list](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-hidden-risk-list), [7. How the model is trained](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#7-how-the-model-is-trained), [8. Evaluation and decision rules](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules)
+- [`docs/model.md` 4.2.1 The six `L_trouble_v2` changes](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#421-the-six-l_trouble_v2-changes), [6.2 Order inside a tier](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-order-inside-a-tier-the-rule-or-the-model-planned), [7. How the model is trained](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#7-how-the-model-is-trained-planned), [8. Evaluation and decision rules](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)
 - [Proposal 5.7 Evaluation: decision rules 1–2](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 - [AI spec 4. Default-risk model](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#4-default-risk-model): the JSON model format to reuse
 
 **Checklist**
-- [ ] Logistic regression on the 8 latest complete releases; calibrate on the held-out release; Brier score before and after
-- [ ] Champion check under decision rules 1–2, including the fallback to risk points; a `model_registry` row per retrain
-- [ ] Model saved as JSON (no pickle); `score_clean_loans`
+- [ ] Logistic regression on the payment-trouble (R9) loans of the 8 latest complete releases, with the inputs in model.md 4.2.1; calibrate on the held-out release's R9 loans; Brier score before and after
+- [ ] Champion check under decision rule 1 (top 10% of tiers 1, 2 and 4); a `model_registry` row per retrain
+- [ ] Order check under decision rule 2: each tier's first 50 by the model and by the rule on the held-out release (`order_defaults_model`, `order_defaults_rule`); a tier uses the model when the model's sum over the latest 4 checks is higher
+- [ ] Model saved as JSON (no pickle); `score_trouble_loans` writes `loan_scores` (`rank_in_tier`)
 - [ ] Docs: [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md), updated as built
 
-**Done when:** a retrain on the sample reproduces notebook 09's top-0.5% default rate within noise.
+**Done when:** a walk-forward retrain on the sample reproduces the defaults in each tier's first 50 in [`risk/analysis/queue_v2_r2/`](https://github.com/codeofduty3/loansight/blob/staging/risk/analysis/queue_v2_r2/README.md) within noise.
 
 ### R3 14-release check: code and a dry run on the 20% sample ([#22](https://github.com/codeofduty3/loansight/issues/22))
 **Owner:** Dany · **Due:** Dec 9 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R2
 
-**Goal:** the check that decides whether the two-list design holds, fully coded before the real data arrives.
+**Goal:** the check that decides whether the per-tier order (rule or model) holds, fully coded before the real data arrives.
 
 **Read first**
 - [Proposal 5.7 Evaluation and testing](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md): the wider out-of-time check and decision rule 0
 - [Proposal 5.8 Findings 3–4](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-8-proof-of-concept.md)
 
 **Checklist**
-- [ ] Same-list-size comparisons against the rules, lowest credit score and risk points; one table per release
+- [ ] Each tier's first 50 under the order check's choice against the r2 rule order, with the bootstrap interval; one table per release (model.md decision rule 0)
 - [ ] Decision rule 0 evaluated automatically; output to `gold/design_check` and a markdown report
 
 **Done when:** the dry run on the sample produces the per-release table and a rule-0 verdict.
@@ -407,7 +409,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 6.2 Timeline](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/06-plan-and-timeline.md#62-timeline) and [`docs/model.md` 11. Minimum version](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#11-minimum-version-if-time-is-short)
 
 **Checklist**
-- [ ] Run on all 14 releases; report each release separately; record the design decision
+- [ ] Run on all 14 releases on the loans **outside** the 20% development sample (decision rule 0 in [`docs/model.md` 8](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)); report each release and tier separately; record the design decision. If it fails, every tier uses the rule
 - [ ] The same run writes the scores for the replay releases
 - [ ] Docs: the design-check section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md), with the per-release table and the decision
 
@@ -416,17 +418,17 @@ research/  notebooks and prototyping scripts (not linted or tested)
 ### R5 Watchlist, review queue, list movement, fairness ([#24](https://github.com/codeofduty3/loansight/issues/24))
 **Owner:** Dany · **Due:** Dec 10 · **Milestone:** M3 Rules, model, check · **Labels:** P1, area:risk · **Depends on:** R2, D6
 
-**Goal:** the two lists, the 50-loan review queue, how loans moved since last release, and the fairness report.
+**Goal:** the payment-trouble list with each tier in its order, the review queues, how loans moved since last release, and the fairness report.
 
 **Read first**
-- [`docs/model.md` 6. The two lists](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#6-the-two-lists)
+- [`docs/model.md` 6. The list](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#6-the-list)
 - [Proposal 5.4 Gold table design](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) (`watchlist`, `list_movement`, `fairness_report`)
 - [Proposal 5.7: fairness check](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 
 **Checklist**
-- [ ] `build_watchlist`: both lists, the top 0.5%, with `rank` and `change_since_previous` as before, but without `in_review_queue` or `queue_rank`. The API builds the 50-loan review queue on each request from the hidden-list loans marked `new` or `switched_list`, in `rank` order, leaving out reviewed loans and backfilling (P2)
+- [ ] `build_watchlist`: every payment-trouble loan with `rank`, `rank_in_tier`, `order_source` (each tier's order from the order check), `previous_tier`, `previous_rank` and `change_since_previous`, without `in_review_queue` or `queue_rank`. The API builds each tier's 50-loan review queue on each request in `rank_in_tier` order, leaving out reviewed loans and backfilling (P2)
 - [ ] `list_movement` (from and to status)
-- [ ] `fairness_report`: flag rate, precision and recall for both lists, by state and by HMDA metro band (`minority_band` and `age62_band`, thirds of metros, from D6), saying that metro-level data can't show how any individual was treated
+- [ ] `fairness_report`: flag rate, precision and recall for the list and the review queues (`scope`), by state and by HMDA metro band (`minority_band` and `age62_band`, thirds of metros, from D6), saying that metro-level data can't show how any individual was treated
 - [ ] Docs: the fairness section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
 
 **Done when:** all three tables exist for the fixture's releases and pass S2's schema check.
@@ -579,7 +581,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `/health` checks the serving file, S3, SQLite and the LLM
 - [ ] Read `serving/current.json` every 15 minutes and switch releases without a restart
-- [ ] `/releases`, `/model/registry`
+- [ ] `/releases` (with each tier's order, `tier_order`), `/model/registry` (with the order check)
 
 **Done when:** pointing `current.json` at a new fixture release switches the API within one refresh.
 
@@ -595,7 +597,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] `/loans/{loan_id}`, `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/review-queue`, `/watchlist/{loan_id}/review`, `/reviews`, `/portfolio/summary`, `/fairness`
-- [ ] Review queue: the 50 highest-ranked new hidden-list loans with no review, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
+- [ ] Review queue, one per tier: in each tier, the 50 loans with the lowest `rank_in_tier` and no review for the release, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
 - [ ] `/reviews` for the confirmed-loans page: each reviewed loan at review time, at the live release, and its outcome so far from `loan_index`
 - [ ] Reviews in SQLite; back up to S3 after each review and nightly; restore on startup
 - [ ] An API test for every endpoint; remove the `xfail` from `test_every_spec_operation_is_implemented` once P3 lands
@@ -621,19 +623,19 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 ## M6 App (Dany)
 
-### U1 App pages 1–4: lists, confirmed loans and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
+### U1 App pages 1–4: the list and its review queues, confirmed loans and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
 **Owner:** Dany · **Due:** Dec 10 · **Milestone:** M6 App · **Labels:** P0, area:app · **Depends on:** P1
 
-**Goal:** analysts can work both lists and open any loan.
+**Goal:** analysts can work the payment-trouble list and its review queues and open any loan.
 
 **Read first**
-- Wireframes: [payment-trouble](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/payment-trouble.png), [hidden-risk](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/hidden-risk.png), [loan-detail](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/loan-detail.png)
+- Wireframes: [payment-trouble](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/payment-trouble.png), [hidden-risk](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/hidden-risk.png) (its review-queue layout, now one queue per tier), [loan-detail](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/loan-detail.png)
 - [Proposal 5.3 Components (11. Front end)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#components)
 - [`app/README.md`](https://github.com/codeofduty3/loansight/blob/staging/app/README.md)
 
 **Checklist**
 - [ ] Find a loan and the release selector on every page
-- [ ] Payment-trouble list; hidden-risk list with the review queue (confirm or dismiss each flag; a reason is required to dismiss; a reviewed loan leaves the queue and the next one appears); loan detail
+- [ ] Payment-trouble list, showing which order each tier uses (rule or model); each tier's review queue (confirm or dismiss each flag; a reason is required to dismiss; a reviewed loan leaves the queue and the next one appears); loan detail
 - [ ] Confirmed-loans page (`GET /reviews`): every confirmed loan with when and by whom, its probability then, where it is at the live release, and whether it has defaulted since; filters for decision, release and reviewer; CSV download
 - [ ] Talks only to the API
 
@@ -649,7 +651,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.3 Components (11. Front end)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#components)
 
 **Checklist**
-- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check)
+- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check, and each tier's order and order check per release); the fairness view shows the list and the review queues (`scope`)
 
 **Done when:** all eight pages work on staging.
 

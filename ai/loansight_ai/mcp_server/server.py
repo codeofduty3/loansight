@@ -25,7 +25,7 @@ def build_server(service: DataService) -> MCPServer:
     mcp = MCPServer(
         name="loansight-data",
         instructions=(
-            "Read-only access to the LoanSight serving file (the payment-trouble and hidden-risk lists, "
+            "Read-only access to the LoanSight serving file (the payment-trouble list, ordered by tier, "
             "the listed loans and summary tables for every served quarterly release of Fannie Mae "
             "single-family loans) and to Fannie Mae guide excerpts. Only SELECT queries on the listed "
             "tables are accepted; results are capped at 200 rows."
@@ -54,8 +54,9 @@ def build_server(service: DataService) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     def get_loan(loan_id: str, release: str | None = None, trace_id: str | None = None) -> dict[str, Any]:
-        """A loan on either list at one release (default: the live release, YYYY-MM): its details,
-        flags and tier or stored probability and top 3 drivers, its outcome so far and 36-month history."""
+        """A loan on the payment-trouble list at one release (default: the live release, YYYY-MM): its
+        details, flags and tier, its stored probability and top 3 drivers when a model scored the release,
+        its place in its tier, its outcome so far and 36-month history."""
         return service.get_loan(loan_id, release, trace_id)
 
     @mcp.tool(annotations=READ_ONLY)

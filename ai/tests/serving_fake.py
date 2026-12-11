@@ -29,13 +29,17 @@ RELEASES = ("2025-06", "2026-06")  # one with complete outcomes, then the live r
 LIVE = RELEASES[-1]
 MODEL_VERSION = "test-model"
 
-TROUBLE_1 = "100000000001"  # tier 1: 3 payments behind
-TROUBLE_2 = "100000000002"  # tier 2: in forbearance
-HIDDEN_1 = "100000000003"  # hidden list, scored by the model
-HIDDEN_2 = "100000000004"  # hidden list, risk points (model lost the champion check)
-UNLISTED = "100000000005"  # active, on neither list
+# Every listed loan is a payment-trouble loan (contract v2: one list). Tiers 1 and 2 are ordered by the
+# rule, tier 4 by the model. The two rule-tier loans have no probability, as when no model scored the
+# release, so both explainer paths are tested.
+TROUBLE_1 = "100000000001"  # tier 1 (rule order): 3 payments behind; no probability
+TROUBLE_2 = "100000000002"  # tier 2 (rule order): in forbearance; no probability
+MODEL_1 = "100000000003"  # tier 4 (model order), first in its tier: probability and drivers
+MODEL_2 = "100000000004"  # tier 4 (model order), second in its tier
+UNLISTED = "100000000005"  # active, not on the list
 EXITED = "100000000006"  # prepaid before the served releases
-LISTED = (TROUBLE_1, TROUBLE_2, HIDDEN_1, HIDDEN_2)
+LISTED = (TROUBLE_1, TROUBLE_2, MODEL_1, MODEL_2)
+ORDER_SOURCE = {1: "rule", 2: "rule", 3: "rule", 4: "model"}
 
 SNAPSHOT_DEFAULTS: dict[str, Any] = {
     "acquisition_quarter": "2023Q1",
@@ -69,7 +73,7 @@ SNAPSHOT_DEFAULTS: dict[str, Any] = {
     "months_since_forbearance": 36,
 }
 
-HIDDEN_1_DRIVERS = [
+MODEL_1_DRIVERS = [
     {"feature": "dti", "contribution": 0.81},
     {"feature": "credit_score", "contribution": 0.52},
     {"feature": "orig_ltv", "contribution": 0.2},
@@ -100,16 +104,33 @@ LOANS: dict[str, dict[str, Any]] = {
         "tier": 2,
         "tier_reason": "In forbearance now",
     },
-    HIDDEN_1: {
+    MODEL_1: {
         "credit_score": 661,
         "dti": 49,
         "orig_ltv": 95,
         "loan_purpose": "C",
-        "scorer": "model",
+        "late_months_12m": 1,
+        "ever_late_3y": True,
+        "months_since_last_late": 5,
+        "r3_late_12m": True,
+        "payment_trouble": True,
+        "tier": 4,
+        "tier_reason": "Current now; late 1 of the last 12 months",
         "pd_calibrated": 0.0312,
-        "top_drivers": HIDDEN_1_DRIVERS,
+        "top_drivers": MODEL_1_DRIVERS,
     },
-    HIDDEN_2: {"scorer": "risk_points", "property_state": "TX"},
+    MODEL_2: {
+        "property_state": "TX",
+        "late_months_12m": 1,
+        "ever_late_3y": True,
+        "months_since_last_late": 9,
+        "r3_late_12m": True,
+        "payment_trouble": True,
+        "tier": 4,
+        "tier_reason": "Current now; late 1 of the last 12 months",
+        "pd_calibrated": 0.0205,
+        "top_drivers": [{"feature": "credit_score", "contribution": -0.12}],
+    },
 }
 
 CODE_LABEL_ROWS = [
@@ -172,40 +193,39 @@ def _fill(con: duckdb.DuckDBPyConnection) -> None:
         live = rel == LIVE
         outcome = {"default_next_12m": None if live else False, "outcome": "active"}
         outcome["outcome_status"] = "so_far" if live else "complete"
-        ranks = {TROUBLE_1: 1, TROUBLE_2: 2, HIDDEN_1: 1, HIDDEN_2: 2}
+        ranks = {TROUBLE_1: 1, TROUBLE_2: 2, MODEL_1: 3, MODEL_2: 4}
+        in_tier = {TROUBLE_1: 1, TROUBLE_2: 1, MODEL_1: 1, MODEL_2: 2}
         for lid in LISTED:
             spec = {**SNAPSHOT_DEFAULTS, **LOANS[lid]}
-            hidden = not spec.get("payment_trouble", False)
             listed.append(row(t["listed_loans"], m, loan_id=lid, release_month=m, **spec, **outcome))
-            reason = spec.get("tier_reason") or ("DTI 49%" if lid == HIDDEN_1 else "Risk points 1")
             watch.append(
                 row(
                     t["watchlist"],
                     m,
                     loan_id=lid,
                     release_month=m,
-                    list="hidden" if hidden else "trouble",
                     rank=ranks[lid],
-                    tier=spec.get("tier"),
+                    tier=spec["tier"],
+                    rank_in_tier=in_tier[lid],
+                    order_source=ORDER_SOURCE[spec["tier"]],
                     pd_calibrated=spec.get("pd_calibrated"),
-                    reason=reason,
-                    previous_list=None if k == 0 else ("hidden" if hidden else "trouble"),
+                    reason=spec["tier_reason"],
+                    previous_tier=None if k == 0 else spec["tier"],
                     previous_rank=None if k == 0 else ranks[lid],
                     change_since_previous="new" if k == 0 else "same",
                 )
             )
-            if not hidden:
-                flags.append(
-                    row(
-                        t["loan_flags"],
-                        m,
-                        loan_id=lid,
-                        release_month=m,
-                        **{c: spec[c] for c in t["loan_flags"].names if c in spec},
-                        rules_version="test",
-                    )
+            flags.append(
+                row(
+                    t["loan_flags"],
+                    m,
+                    loan_id=lid,
+                    release_month=m,
+                    **{c: spec[c] for c in t["loan_flags"].names if c in spec},
+                    rules_version="test",
                 )
-        for state, active, trouble, hidden_n in (("CA", 1200, 30, 4), ("TX", 800, 25, 3)):
+            )
+        for state, active, trouble, queue_n in (("CA", 1200, 30, 4), ("TX", 800, 25, 3)):
             defaults = None if live else (12 if state == "CA" else 10)
             summary.append(
                 row(
@@ -218,7 +238,6 @@ def _fill(con: duckdb.DuckDBPyConnection) -> None:
                     active_loans=active,
                     total_upb=active * 250000.0,
                     trouble_loans=trouble,
-                    hidden_loans=hidden_n,
                     loans_by_tier=[5, 10, 7, trouble - 22],
                     defaults_next_12m=defaults,
                     default_rate=None if live else round(defaults / active, 4),
@@ -228,18 +247,19 @@ def _fill(con: duckdb.DuckDBPyConnection) -> None:
                     pd_p99=0.03,
                 )
             )
-            for lst in ("trouble", "hidden"):
+            for scope in ("list", "queue"):
+                flagged = trouble if scope == "list" else queue_n
                 fair.append(
                     row(
                         t["fairness_report"],
                         m,
                         release_month=m,
-                        list=lst,
+                        scope=scope,
                         group_type="state",
                         group_value=state,
                         active_loans=active,
-                        flagged_loans=trouble if lst == "trouble" else hidden_n,
-                        flag_rate=round((trouble if lst == "trouble" else hidden_n) / active, 4),
+                        flagged_loans=flagged,
+                        flag_rate=round(flagged / active, 4),
                         outcome_status="so_far" if live else "complete",
                     )
                 )
