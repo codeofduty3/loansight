@@ -394,7 +394,7 @@ Fannie Mae rewrites every quarterly file at each release, so the pipeline re-dow
 | `denials` | int | Of those, denied (`action_taken` 3) |
 | `denial_rate` | decimal | `denials` / `applications` (shown for context; not a band) |
 | `race_known` | int | Applications whose `derived_race` is not `Race Not Available` or `Free Form Text Only` |
-| `minority` | int | Applications with `derived_ethnicity` `Hispanic or Latino`, or any known race other than `White` (`Joint` counts) |
+| `minority` | int | Of the applications with a known race: `derived_ethnicity` `Hispanic or Latino`, or any race other than `White` (`Joint` counts). Counting only known races keeps `minority_share` within [0, 1] (the S2 stopgap also counted Hispanic applications with no race, which pushed a few heavily Hispanic metros past 1) |
 | `minority_share` | decimal | `minority` / `race_known`; null when no application has a known race |
 | `minority_band` | string | `low`, `middle` or `high`: thirds of the year's metros by `minority_share`, split at the exact 1/3 and 2/3 percentiles; null when the share is null |
 | `age_known` | int | Applications with a known age (`applicant_age_above_62` is `Yes` or `No`; `8888` / `NA` are left out) |

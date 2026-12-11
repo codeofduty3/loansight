@@ -6,9 +6,12 @@ reads this table instead of recomputing it (tests/fixtures/build_fixture.py).
 
 Definitions (from the S2 audit of the source, now canonical):
   * Applications outside any metro (msa 99999) are left out.
-  * minority: derived_ethnicity is 'Hispanic or Latino', or derived_race is
-    anything but 'White', 'Race Not Available' and 'Free Form Text Only'.
-    race_known leaves out those last two; minority_share = minority / race_known.
+  * minority: among applications whose race is known (race_known leaves out
+    'Race Not Available' and 'Free Form Text Only'), derived_ethnicity is
+    'Hispanic or Latino' or derived_race is anything but 'White'.
+    minority_share = minority / race_known, so it is always within [0, 1];
+    the S2 stopgap also counted Hispanic applications with no race, which
+    pushed the share past 1 in a few heavily Hispanic metros.
   * age_known: applicant_age_above_62 is 'Yes' or 'No' — an application with
     no age (8888 / NA) is left out. age62_share = 'Yes' / age_known.
   * Bands: thirds of the year's metros by share, split at the exact 1/3 and
@@ -75,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         return F.sum(F.when(cond, 1).otherwise(0))
 
     race_known = ~c("derived_race").isin(*RACE_UNKNOWN)
-    minority = (c("derived_ethnicity") == "Hispanic or Latino") | (
-        race_known & (c("derived_race") != "White")
+    minority = race_known & (
+        (c("derived_ethnicity") == "Hispanic or Latino") | (c("derived_race") != "White")
     )
     age_known = c("applicant_age_above_62").isin("Yes", "No")
 

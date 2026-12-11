@@ -55,8 +55,11 @@ def row(state, msa, action, race="White", eth=NOT_HISP, age="No", loan_type="1",
 # Metro 10001 crosses RI and MA. Kept applications and their hand-computed facts:
 #   10001: 6 apps (4 RI + 2 MA), 4 originations, 1 denial; race_known 5 (one
 #          'Race Not Available'), minority 1 -> share 0.2; age_known 6, age62 1 -> 1/6
-#   20002: 4 apps, 2 originations, 1 denial; minority 2 of 4 known (one by
-#          ethnicity) -> 0.5; one age 8888 -> age_known 3, age62 1 -> 1/3
+#   20002: 5 apps, 2 originations, 1 denial; race_known 4 — the Hispanic
+#          application with no race is in neither count (minority is read only
+#          off applications whose race is known, so the share stays within 1);
+#          minority 2 of 4 known (one by ethnicity) -> 0.5; one age 8888 ->
+#          age_known 4, age62 1 -> 1/4
 #   30003: 4 apps, 3 originations, 1 denial; minority 3 of 4 -> 0.75; one age
 #          'NA' -> age_known 3, age62 2 -> 2/3
 #   99999: 2 apps outside any metro
@@ -71,6 +74,7 @@ RI_ROWS = [
     row("RI", "20002", "3"),
     row("RI", "20002", "1", race="Asian", age="8888"),
     row("RI", "20002", "5"),
+    row("RI", "20002", "2", race="Race Not Available", eth="Hispanic or Latino"),
     row("RI", "99999", "1"),
     row("RI", "99999", "1"),
     # dropped by the silver filters:
@@ -88,8 +92,8 @@ MA_ROWS = [
     # dropped by the silver filters:
     row("MA", "20002", "7", purpose="31"),  # preapproval, no application outcome
 ]
-N_BRONZE = len(RI_ROWS) + len(MA_ROWS)  # 20
-N_KEPT = 16
+N_BRONZE = len(RI_ROWS) + len(MA_ROWS)  # 21
+N_KEPT = 17
 
 
 def write_csvs(input_dir: Path, rows_by_state: dict[str, list[list[str]]]) -> None:
@@ -185,7 +189,7 @@ def test_context_counts_and_cross_state_metro(context):
     assert m["status"] == "ok"
     assert set(rows) == {"10001", "20002", "30003"}  # 99999 left out
     assert m["outside_metro_applications"] == 2
-    assert m["applications"] == 14
+    assert m["applications"] == 15
     ten = rows["10001"]  # 4 RI + 2 MA applications added together
     assert ten["applications"] == 6
     assert ten["originations"] == 4
@@ -198,6 +202,10 @@ def test_minority_share_and_bands(context):
     rows, _ = context
     assert rows["10001"]["race_known"] == 5  # 'Race Not Available' left out
     assert rows["10001"]["minority_share"] == pytest.approx(0.2)
+    # the Hispanic application with no race joins neither count: the share is
+    # read only off applications whose race is known, so it can never pass 1
+    assert rows["20002"]["race_known"] == 4
+    assert rows["20002"]["minority"] == 2
     assert rows["20002"]["minority_share"] == pytest.approx(0.5)  # one by ethnicity
     assert rows["30003"]["minority_share"] == pytest.approx(0.75)  # 'Joint' counts
     assert [rows[m]["minority_band"] for m in ("10001", "20002", "30003")] == ["low", "middle", "high"]
@@ -205,8 +213,8 @@ def test_minority_share_and_bands(context):
 
 def test_age62_share_leaves_out_unknown_ages(context):
     rows, _ = context
-    assert rows["20002"]["age_known"] == 3  # the 8888 application is left out
-    assert rows["20002"]["age62_share"] == pytest.approx(1 / 3)
+    assert rows["20002"]["age_known"] == 4  # the 8888 application is left out
+    assert rows["20002"]["age62_share"] == pytest.approx(1 / 4)
     assert rows["30003"]["age_known"] == 3  # the 'NA' application is left out
     assert rows["30003"]["age62_share"] == pytest.approx(2 / 3)
     assert rows["10001"]["age62_share"] == pytest.approx(1 / 6)
