@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,9 +14,21 @@ class Settings(BaseSettings):
 
     env: Literal["dev", "test", "staging", "production"] = "dev"
     api_key: SecretStr
-    # Local path or s3:// URI of serving/current.json; the fixture is used in dev and tests.
-    serving_pointer: str = "tests/fixtures/serving/current.json"
-    serving_refresh_seconds: int = 900
+    # serving/current.json: a local path, relative to where the API starts (`make api` starts it in
+    # api/), or an s3:// URI. The fixture is used in dev and tests.
+    serving_pointer: str = "../tests/fixtures/serving/current.json"
+    # How often the pointer is read again, in seconds.
+    serving_refresh_seconds: float = Field(900, gt=0)
+    # Where a serving file downloaded from S3 is kept, one file per SHA-256.
+    serving_cache_dir: str = "data/serving"
+    # Bucket /health checks. Left unset, an s3:// pointer's bucket is used; with a local pointer
+    # and no bucket, /health leaves out `s3`.
+    s3_bucket: str | None = None
+    # Review decisions and LLM call logs (issue P2 adds the tables, the S3 backup and the restore).
+    sqlite_path: str = "data/loansight.sqlite"
+    # LLM providers, the same variables as ai/.env: Groq is the default, OpenRouter the fallback.
+    groq_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("GROQ_API_KEY"))
+    openrouter_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
 
 
 @lru_cache
