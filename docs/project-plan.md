@@ -323,7 +323,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 `applicant_age_above_62` comes from the full HMDA file; the aggregations endpoint the prototype used can't split by age. No denial-rate band: `denial_rate` stays an informational column.
 
-**Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the lists by metro.
+**Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the list and the review queues by metro.
 
 ### D7 Wire the risk tasks into the DAG; export_serving and write_manifest ([#19](https://github.com/codeofduty3/loansight/issues/19))
 **Owner:** Julio · **Due:** Dec 10 · **Milestone:** M2 Pipeline + backfill · **Labels:** P0, area:data · **Depends on:** D5, R2, R5
@@ -336,7 +336,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [`docs/model.md` 7.2 Retraining each release](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#72-retraining-each-release-walk-forward)
 
 **Checklist**
-- [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_clean_loans`, `build_watchlist`, `fairness_report`
+- [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_trouble_loans`, `order_check`, `build_watchlist`, `fairness_report`
 - [ ] `export_serving` writes `serving/{release}/loansight.duckdb`, then `current.json` last; the file passes S2's contract test
 - [ ] `weekly_run` with `stop_instance` (`all_done`), an 8-hour timeout, `rag_refresh` and `watch_glossary`
 - [ ] Backfill steps 3–4 (oldest release first), then one final export
@@ -408,7 +408,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 6.2 Timeline](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/06-plan-and-timeline.md#62-timeline) and [`docs/model.md` 11. Minimum version](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#11-minimum-version-if-time-is-short)
 
 **Checklist**
-- [ ] Run on all 14 releases; report each release separately; record the design decision
+- [ ] Run on all 14 releases on the loans **outside** the 20% development sample (decision rule 0 in [`docs/model.md` 8](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)); report each release and tier separately; record the design decision. If it fails, every tier uses the rule
 - [ ] The same run writes the scores for the replay releases
 - [ ] Docs: the design-check section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md), with the per-release table and the decision
 
@@ -580,7 +580,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `/health` checks the serving file, S3, SQLite and the LLM
 - [ ] Read `serving/current.json` every 15 minutes and switch releases without a restart
-- [ ] `/releases`, `/model/registry`
+- [ ] `/releases` (with each tier's order, `tier_order`), `/model/registry` (with the order check)
 
 **Done when:** pointing `current.json` at a new fixture release switches the API within one refresh.
 
@@ -596,7 +596,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] `/loans/{loan_id}`, `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/review-queue`, `/watchlist/{loan_id}/review`, `/reviews`, `/portfolio/summary`, `/fairness`
-- [ ] Review queue: the 50 highest-ranked new hidden-list loans with no review, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
+- [ ] Review queue, one per tier: in each tier, the 50 loans with the lowest `rank_in_tier` and no review for the release, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
 - [ ] `/reviews` for the confirmed-loans page: each reviewed loan at review time, at the live release, and its outcome so far from `loan_index`
 - [ ] Reviews in SQLite; back up to S3 after each review and nightly; restore on startup
 - [ ] An API test for every endpoint; remove the `xfail` from `test_every_spec_operation_is_implemented` once P3 lands
@@ -650,7 +650,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.3 Components (11. Front end)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#components)
 
 **Checklist**
-- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check)
+- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check, and each tier's order and order check per release); the fairness view shows the list and the review queues (`scope`)
 
 **Done when:** all eight pages work on staging.
 
