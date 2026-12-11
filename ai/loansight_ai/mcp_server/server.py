@@ -25,9 +25,10 @@ def build_server(service: DataService) -> MCPServer:
     mcp = MCPServer(
         name="loansight-data",
         instructions=(
-            "Read-only access to the LoanSight serving snapshot (20% sample of Fannie Mae single-family "
-            "loans, 2019-2021 vintages) with stored scores, and Fannie Mae Selling Guide excerpts. "
-            "Only SELECT queries on the listed tables are accepted; results are capped at 1000 rows."
+            "Read-only access to the LoanSight serving file (the payment-trouble and hidden-risk lists, "
+            "the listed loans and summary tables for every served quarterly release of Fannie Mae "
+            "single-family loans) and to Fannie Mae guide excerpts. Only SELECT queries on the listed "
+            "tables are accepted; results are capped at 200 rows."
         ),
     )
 
@@ -48,19 +49,20 @@ def build_server(service: DataService) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     def run_sql(sql: str, trace_id: str | None = None) -> dict[str, Any]:
-        """Run one read-only DuckDB SELECT. Returns columns, rows (max 1000) or a structured error."""
+        """Run one read-only DuckDB SELECT. Returns columns, rows (max 200) or a structured error."""
         return service.run_sql(sql, trace_id)
 
     @mcp.tool(annotations=READ_ONLY)
-    def get_loan(loan_id: str, trace_id: str | None = None) -> dict[str, Any]:
-        """One loan's origination attributes, outcome, stored score and its top 3 drivers."""
-        return service.get_loan(loan_id, trace_id)
+    def get_loan(loan_id: str, release: str | None = None, trace_id: str | None = None) -> dict[str, Any]:
+        """A loan on either list at one release (default: the live release, YYYY-MM): its details,
+        flags and tier or stored probability and top 3 drivers, its outcome so far and 36-month history."""
+        return service.get_loan(loan_id, release, trace_id)
 
     @mcp.tool(annotations=READ_ONLY)
     def search_guidance(
         query: str, k: int = 4, topics: list[str] | None = None, trace_id: str | None = None
     ) -> dict[str, Any]:
-        """Semantic search over Fannie Mae Selling Guide excerpts. Optional topic filter
+        """Semantic search over Fannie Mae guide excerpts. Optional topic filter
         (credit_score, dti, ltv, mortgage_insurance, cash_out, occupancy, property_type, general)."""
         return service.search_guidance(query, k, topics, trace_id)
 

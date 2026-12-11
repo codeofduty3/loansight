@@ -1,0 +1,15 @@
+# Used by `docker build -f ai/Dockerfile .` (BuildKit reads <Dockerfile>.dockerignore).
+# The image needs only common/ and ai/; keep everything else, and every secret, out of the context.
+*
+!common/
+!ai/pyproject.toml
+!ai/requirements.lock
+!ai/loansight_ai/
+**/.venv
+**/var
+**/__pycache__
+**/*.egg-info
+**/.env
+**/.pytest_cache
+**/.ruff_cache
+common/tests

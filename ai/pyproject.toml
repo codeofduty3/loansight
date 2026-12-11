@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "LoanSight LLM layer: LLM gateway, MCP data server, RAG, LangGraph agents, guardrails, LLM evaluation"
 requires-python = ">=3.11,<3.13"
 dependencies = [
+  "loansight-common",  # table schemas and the serving-file contract; installed from ../common, not PyPI
   "duckdb==2.0.1",
   "pandas==3.1.2",
   "pyarrow==26.0.1",

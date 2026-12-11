@@ -2,6 +2,8 @@
 
 Every agent data access goes through one of these methods, and every call is audited
 (JSON line to stderr + ``logs/tool_calls.jsonl``) with the caller's trace_id.
+Table and column names come from ``loansight_common.schemas``; scores, flags and drivers come from the
+pipeline's serving file, and nothing is recomputed here.
 """
 
 from __future__ import annotations
@@ -16,35 +18,53 @@ from pathlib import Path
 from typing import Any
 
 from loansight_ai.config import Settings
-from loansight_ai.contracts import FEATURE_LABELS
+from loansight_ai.mcp_server.catalog import NOTES, describe_columns
 from loansight_ai.mcp_server.engine import QueryEngine
+from loansight_ai.mcp_server.labels import driver_label
 from loansight_ai.rag.index import Embedder, FastEmbedder, GuidanceIndex
+from loansight_common.releases import parse_release
+from loansight_common.schemas import (
+    CODE_LABELS,
+    LISTED_LOANS,
+    LOAN_HISTORY,
+    LOAN_INDEX,
+    WATCHLIST,
+    ColType,
+)
 
 log = logging.getLogger(__name__)
-TOP_DRIVERS = 3  # loan_scores stores driver_{k}_feature and driver_{k}_logodds for k = 1..3
+HISTORY_MONTHS = 36  # the loan page's payment chart: the 36 months up to the release
+CODE_COLUMNS = tuple(c.name for c in LISTED_LOANS.columns if c.type is ColType.CODE)
+WATCHLIST_FIELDS = (
+    "list",
+    "rank",
+    "tier",
+    "reason",
+    "previous_list",
+    "previous_rank",
+    "change_since_previous",
+)
+HISTORY_FIELDS = tuple(c for c in LOAN_HISTORY.names if c != "loan_id")
 
 
-def stored_drivers(loan: dict[str, Any]) -> list[dict[str, Any]]:
-    """Pop the stored driver columns off a loan row and return them as driver records.
-
-    Scores and drivers come from the pipeline's scoring run; nothing is recomputed here.
-    """
-    drivers = []
-    for k in range(1, TOP_DRIVERS + 1):
-        feature = loan.pop(f"driver_{k}_feature", None)
-        logodds = loan.pop(f"driver_{k}_logodds", None)
-        if feature is None or logodds is None:
-            continue
-        drivers.append(
+def stored_drivers(
+    loan: dict[str, Any], top_drivers: list[dict] | None, code_text: dict[str, str]
+) -> list[dict[str, Any]]:
+    """The loan's stored top drivers, each with the loan's value and a plain-words label."""
+    out = []
+    for d in top_drivers or []:
+        feature, contribution = d["feature"], d["contribution"]
+        value = loan.get(feature)
+        out.append(
             {
                 "feature": feature,
-                "label": FEATURE_LABELS.get(feature, feature),
-                "value": loan.get(feature),
-                "contribution_logodds": logodds,
-                "direction": "increases_risk" if logodds > 0 else "decreases_risk",
+                "label": driver_label(feature, value, code_text.get(feature)),
+                "value": value,
+                "contribution": contribution,
+                "direction": "increases_risk" if contribution > 0 else "decreases_risk",
             }
         )
-    return drivers
+    return out
 
 
 class Auditor:
@@ -64,7 +84,8 @@ class DataService:
     def __init__(self, settings: Settings, embedder: Embedder | None = None):
         self.s = settings
         self.engine = QueryEngine(
-            settings.serving_dir,
+            settings.serving_pointer,
+            settings.gold_root,
             settings.duckdb_memory_limit,
             settings.duckdb_threads,
             settings.sql_timeout_s,
@@ -76,6 +97,7 @@ class DataService:
         self._index_error: str | None = None
         self._index_failed_at = 0.0
         self._lock = threading.Lock()
+        self._codes: tuple[str, dict[str, dict[str, str]]] | None = None  # (data_version, labels)
 
     # ------------------------------------------------------------------ dependencies
     def index(self) -> GuidanceIndex | None:
@@ -94,6 +116,18 @@ class DataService:
                     self._index_error = f"{type(e).__name__}: {e}"
                     log.warning("guidance index unavailable: %s", self._index_error)
             return self._index
+
+    def code_labels(self) -> dict[str, dict[str, str]]:
+        """``code_labels`` as {field: {code: label}}, read once per serving file."""
+        self.engine.maybe_reload()
+        version = self.engine.snapshot.data_version
+        if self._codes is None or self._codes[0] != version:
+            rows = self.engine.query_internal(f"SELECT field, code, label FROM {CODE_LABELS.name}")  # noqa: S608
+            labels: dict[str, dict[str, str]] = {}
+            for r in rows:
+                labels.setdefault(r["field"], {})[r["code"]] = r["label"]
+            self._codes = (version, labels)
+        return self._codes[1]
 
     # ------------------------------------------------------------------ audit wrapper
     def _call(self, tool: str, trace_id: str | None, args: dict[str, Any], fn) -> dict[str, Any]:
@@ -118,66 +152,136 @@ class DataService:
         self.audit.write(record)
         return result
 
+    def _release_info(self) -> dict[str, Any]:
+        p = self.engine.snapshot.pointer
+        return {
+            "data_version": p.sha256,
+            "model_version": p.model_version,
+            "live_release": p.live_release,
+            "served_releases": list(p.served_releases),
+        }
+
+    def _table_record(self, name: str) -> dict[str, Any]:
+        snap = self.engine.snapshot
+        t = snap.tables[name]
+        return {
+            "table": name,
+            "source": "gold" if name in snap.gold else "serving",
+            "grain": t.grain,
+            "description": t.description,
+            "row_count": snap.row_counts.get(name),
+            "note": NOTES.get(name),
+        }
+
     # ------------------------------------------------------------------ tools
     def list_tables(self, trace_id: str | None = None) -> dict[str, Any]:
         def fn():
-            rows = self.engine.query_internal("SELECT * FROM table_catalog ORDER BY table_name")
-            return {"ok": True, "tables": rows, "data_version": self.engine.snapshot.data_version}
+            self.engine.maybe_reload()
+            tables = [self._table_record(n) for n in self.engine.snapshot.tables]
+            return {"ok": True, **self._release_info(), "tables": tables}
 
         return self._call("list_tables", trace_id, {}, fn)
 
     def describe_table(self, table: str, trace_id: str | None = None) -> dict[str, Any]:
         def fn():
-            rows = self.engine.query_internal(
-                "SELECT column_name, data_type, description, example_values FROM data_dictionary "
-                "WHERE table_name = ? ORDER BY rowid",
-                [table.lower()],
-            )
-            if not rows:
-                return {"ok": False, "error_code": "unknown_table", "error": f"no table {table!r}"}
-            return {"ok": True, "table": table.lower(), "columns": rows}
+            self.engine.maybe_reload()
+            name = table.strip().lower()
+            tables = self.engine.snapshot.tables
+            if name not in tables:
+                return {
+                    "ok": False,
+                    "error_code": "unknown_table",
+                    "error": f"no table {table!r}; tables: {', '.join(tables)}",
+                }
+            cols = describe_columns(tables[name], self.code_labels())
+            return {"ok": True, **self._table_record(name), "columns": cols}
 
         return self._call("describe_table", trace_id, {"table": table}, fn)
 
     def schema_overview(self) -> dict[str, Any]:
-        """All tables with columns; used once at agent startup to build the cached schema prompt."""
-        tables = self.engine.query_internal("SELECT * FROM table_catalog ORDER BY table_name")
-        cols = self.engine.query_internal(
-            "SELECT table_name, column_name, data_type, description, example_values FROM data_dictionary "
-            "ORDER BY table_name, rowid"
-        )
-        return {
-            "data_version": self.engine.snapshot.data_version,
-            "model_version": self.engine.snapshot.model_version,
-            "tables": tables,
-            "columns": cols,
-        }
+        """Every table and column in one call; builds the Portfolio Analyst's schema prompt."""
+        self.engine.maybe_reload()
+        codes = self.code_labels()
+        tables = [
+            {**self._table_record(name), "columns": describe_columns(t, codes)}
+            for name, t in self.engine.snapshot.tables.items()
+        ]
+        return {"ok": True, **self._release_info(), "tables": tables}
 
     def run_sql(self, sql: str, trace_id: str | None = None) -> dict[str, Any]:
         return self._call(
             "run_sql", trace_id, {"sql": sql[:2000]}, lambda: self.engine.run_sql(sql).model_dump()
         )
 
-    def get_loan(self, loan_id: str, trace_id: str | None = None) -> dict[str, Any]:
+    def get_loan(
+        self, loan_id: str, release: str | None = None, trace_id: str | None = None
+    ) -> dict[str, Any]:
+        """A listed loan at one release: its snapshot, flags and tier or score and drivers, its place on
+        the list, its outcome so far and its 36-month payment history. Fixed queries; no LLM SQL."""
+
         def fn():
-            drivers_sql = ", ".join(
-                f"s.driver_{k}_feature, s.driver_{k}_logodds" for k in range(1, TOP_DRIVERS + 1)
-            )
-            rows = self.engine.query_internal(
-                f"SELECT f.*, s.pd_calibrated, s.risk_decile, s.model_version, {drivers_sql} "  # noqa: S608 - fixed column names
-                "FROM loan_features f JOIN loan_scores s USING (loan_id) WHERE f.loan_id = ?",
-                [loan_id.strip()],
-            )
-            if not rows:
+            self.engine.maybe_reload()
+            info = self._release_info()
+            rel = release or info["live_release"]
+            if rel not in info["served_releases"]:
                 return {
                     "ok": False,
-                    "error_code": "not_found",
-                    "error": f"loan {loan_id!r} not in the sample",
+                    "error_code": "release_not_served",
+                    "error": f"release {rel!r} is not served; served: {', '.join(info['served_releases'])}",
                 }
+            lid, month = loan_id.strip(), parse_release(rel)
+            rows = self.engine.query_internal(
+                f"SELECT * FROM {LISTED_LOANS.name} WHERE loan_id = ? AND release_month = ?",  # noqa: S608
+                [lid, month],
+            )
+            if not rows:
+                return self._not_listed(lid, rel)
             loan = rows[0]
-            return {"ok": True, "loan": loan, "drivers": stored_drivers(loan)}
+            top = loan.pop("top_drivers", None)
+            listing = self.engine.query_internal(
+                f"SELECT {', '.join(WATCHLIST_FIELDS)} FROM {WATCHLIST.name} "  # noqa: S608
+                "WHERE loan_id = ? AND release_month = ?",
+                [lid, month],
+            )
+            history = self.engine.query_internal(
+                f"SELECT {', '.join(HISTORY_FIELDS)} FROM {LOAN_HISTORY.name} "  # noqa: S608
+                f"WHERE loan_id = ? AND month > ? - INTERVAL {HISTORY_MONTHS} MONTH AND month <= ? "
+                "ORDER BY month",
+                [lid, month, month],
+            )
+            codes = self.code_labels()
+            code_text = {c: codes.get(c, {}).get(loan[c]) for c in CODE_COLUMNS if loan.get(c) is not None}
+            code_text = {k: v for k, v in code_text.items() if v}
+            return {
+                "ok": True,
+                **info,
+                "release": rel,
+                "loan": loan,
+                "listing": listing[0] if listing else None,
+                "drivers": stored_drivers(loan, top, code_text),
+                "code_text": code_text,
+                "history": history,
+            }
 
-        return self._call("get_loan", trace_id, {"loan_id": loan_id}, fn)
+        return self._call("get_loan", trace_id, {"loan_id": loan_id, "release": release}, fn)
+
+    def _not_listed(self, loan_id: str, release: str) -> dict[str, Any]:
+        idx = self.engine.query_internal(
+            f"SELECT * FROM {LOAN_INDEX.name} WHERE loan_id = ?",  # noqa: S608
+            [loan_id],
+        )
+        if not idx:
+            return {
+                "ok": False,
+                "error_code": "not_found",
+                "error": f"no loan {loan_id!r} in LoanSight's data",
+            }
+        return {
+            "ok": False,
+            "error_code": "not_listed",
+            "error": f"loan {loan_id} is on neither list at release {release}",
+            "loan_index": idx[0],
+        }
 
     def search_guidance(
         self, query: str, k: int = 4, topics: list[str] | None = None, trace_id: str | None = None

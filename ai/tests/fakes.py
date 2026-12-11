@@ -11,15 +11,9 @@ import numpy as np
 import pandas as pd
 
 from loansight_ai.config import Settings
-from loansight_ai.data.build_gold import build_quarter
-from loansight_ai.data.build_snapshot import build_snapshot
-from loansight_ai.data.synthetic import simulate_raw
 from loansight_ai.fileio import atomic_write_json
 from loansight_ai.llm.gateway import LLMUnavailable
-
-TEST_MODEL_VERSION = "test-model"
-# Synthetic score: log-odds weight per standardized feature (stands in for the pipeline's model)
-SCORE_WEIGHTS = {"credit_score": -0.9, "orig_ltv": 0.6, "dti": 0.5, "orig_interest_rate": 0.4}
+from tests.serving_fake import build_serving, write_gold
 
 
 class FakeLLM:
@@ -125,60 +119,18 @@ GUIDE = [
 ]
 
 
-def write_scores(gold_dir: Path, model_version: str = TEST_MODEL_VERSION) -> None:
-    """Write gold loan_scores partitions the way the pipeline does: score, decile, top 3 stored drivers.
-
-    The score is a fixed logistic formula, not a trained model: the AI layer only reads scores.
-    """
-    parts = sorted((gold_dir / "loan_features").glob("acq_year=*/acq_quarter=*"))
-    frames = {part: pd.read_parquet(part / "part-0.parquet") for part in parts}
-    allf = pd.concat(frames.values())
-    stats = {f: (allf[f].mean(), allf[f].std() or 1.0) for f in SCORE_WEIGHTS}
-    for part, df in frames.items():
-        contrib = pd.DataFrame(
-            {f: w * (df[f].fillna(stats[f][0]) - stats[f][0]) / stats[f][1] for f, w in SCORE_WEIGHTS.items()}
-        )
-        pd_cal = 1 / (1 + np.exp(-(contrib.sum(axis=1) - 4.0)))
-        order = np.argsort(-contrib.abs().to_numpy(), axis=1)[:, :3]
-        feats = np.asarray(contrib.columns)
-        out = pd.DataFrame(
-            {
-                "loan_id": df.loan_id.to_numpy(),
-                "acquisition_quarter": df.acquisition_quarter.to_numpy(),
-                "model_version": model_version,
-                "pd_raw": pd_cal.round(6).to_numpy(),
-                "pd_calibrated": pd_cal.round(6).to_numpy(),
-                "risk_decile": (np.ceil(pd_cal.rank(pct=True) * 10)).clip(1, 10).astype("int16").to_numpy(),
-            }
-        )
-        rows = np.arange(len(df))[:, None]
-        top = contrib.to_numpy()[rows, order]
-        for k in range(3):
-            out[f"driver_{k + 1}_feature"] = feats[order[:, k]]
-            out[f"driver_{k + 1}_logodds"] = top[:, k].round(4)
-        out["scored_at"] = pd.Timestamp("2026-12-01")
-        dest = gold_dir / "loan_scores" / part.parent.name / part.name
-        dest.mkdir(parents=True)
-        out.to_parquet(dest / "part-0.parquet", index=False)
-
-
-def build_environment(root: Path, loans_per_quarter: int = 3000) -> Settings:
+def build_environment(root: Path, *, gold: bool = False) -> Settings:
+    """Settings over a test serving file (and optional gold Parquet) plus a tiny guidance index."""
     settings = Settings(
         var_dir=root,
         rag_dir=root / "rag",
         hf_cache_dir=root / "hf",
+        serving_pointer=build_serving(root),
+        gold_root=write_gold(root) if gold else None,
         llm_cache_enabled=False,
         groq_api_key=None,
         openrouter_api_key=None,
     )
-    raw = root / "raw"
-    raw.mkdir(parents=True)
-    for k, q in enumerate(["2019Q1", "2020Q1"]):
-        f = raw / f"{q}_sample.parquet"
-        simulate_raw(q, loans_per_quarter, seed=100 + k, id_offset=k * 10_000_000).to_parquet(f, index=False)
-        build_quarter(f, q, settings.gold_dir)
-    write_scores(settings.gold_dir)
-    build_snapshot(settings.gold_dir, settings.serving_dir, TEST_MODEL_VERSION)
 
     chunks = pd.DataFrame(
         [
