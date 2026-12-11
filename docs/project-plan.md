@@ -274,6 +274,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `common/loansight_common/labels.py` and `features.py`, matching notebooks 03 and 07–09
 - [ ] `gold/loan_snapshots/release=t` and `gold/loan_outcomes` (`so_far` / `complete`)
+- [ ] Added Dec 11, 2026 (one-list design): five new `loan_snapshots` columns for `L_trouble_v2` ([`docs/model.md` 4.2.1](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#421-the-six-l_trouble_v2-changes)), point-in-time: `consec_late`, `worst_dq_12m` (capped at 6), `cures_36m`, `forb_months_12m`, `servicer` (field 6); in `features.py`, `schemas.py` and `docs/data.md`, and the fixture rebuilt. R2 needs them to train in the pipeline
 - [ ] `dq_gold`: rebuild a sample with later months blanked, and the features must match; one row per loan per release
 - [ ] Unit tests for the forbearance, prepayment and cured-loan edge cases
 - [ ] Docs: [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md) (sources, layers, gold tables, checks)
