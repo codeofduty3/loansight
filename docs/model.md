@@ -1,19 +1,26 @@
-# Model and the two lists
+# Model and the payment-trouble list
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** the design spec as submitted with the proposal (Dec 6, 2026), with the order within a tier changed and built on Dec 10 and changed again on Dec 11 (r2, Section 6.1); update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, the order check and the review queue are **planned** (Sections 6.2–8). Until the serving-contract follow-up to issue S2 merges, [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` still describe the two-list design. Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
 ## 1. What this spec covers
 
-LoanSight takes in each new Fannie Mae release and flags active loans that are likely to default in the next 12 months. Each release produces **two lists**:
+LoanSight takes in each new Fannie Mae release and flags active loans that are likely to default in the next 12 months. Each release produces **one list**, the payment-trouble list, and a short review queue in each of its tiers:
 
-| List | Which loans | How they are picked | Why |
-|---|---|---|---|
-| **Payment-trouble list** | Loans with any payment trouble (rule R9, Section 6.1) | A yes/no rule, ordered by severity tier | Payment history dominates once a loan has trouble. The tiers beat the model at the top of this list (README Finding 3). |
-| **Hidden-risk list** | Loans with clean payment records (everything R9 does not flag) | Top 0.5% by a logistic regression's probability of default | No payment rule can rank these loans. The model beat every simple ranking we tried (README Finding 4). |
+| Step | What it does | Section |
+|---|---|---|
+| **Which loans** | Every loan with payment trouble (rule R9): late now, late in the last 12 months, or in forbearance now or in the last 6 months | 6.1 |
+| **Tiers** | Each loan gets a severity tier, 1 (60+ days late) to 4 (current, late in the last 12 months). The list is always in tier order | 6.1 |
+| **Order inside a tier** | Either the rule order (r2) or a model's probability of default (`L_trouble_v2`), chosen for each tier at each release by the order check | 6.2, 7 |
+| **Review queue** | The 50 highest-ranked loans with no review yet, in each tier | 6.3 |
 
-The split is **provisional**. It is kept only if it passes the design check on 14 releases (Section 8, rule 0).
+Loans with a clean payment record are not listed.
+
+| Proposal | As built | Why |
+|---|---|---|
+| Two lists: payment-trouble loans by rules and tiers; clean-record loans by a model (hidden-risk list, top 0.5%, a review queue of 50) | One list, payment-trouble loans by tier; a model trained on payment-trouble loans can order any tier; a review queue of 50 per tier. No hidden-risk list (decided 2026-12-11) | On clean-record loans the model's top 0.5% defaulted at 0.78–3.57% and beat risk points in only 9 of 14 releases (issue #22 dry run, 20% sample, 2026-12-10), so at least 96 in 100 loans an analyst reviewed there would not default. Inside the tiers a model trained on payment-trouble loans beat the best rule order in tiers 2, 3 and 4 at a queue of 50 (Section 6.2) |
+| Design check (rule 0): keep the two lists if the model beats risk points on clean loans and the tiers beat the model at the top of the payment-trouble list | Rule 0 dropped; replaced by the order check each release (rule 2) and the confirmation on loans outside the sample (rule 0) | The design it tested is gone |
 
 ## 2. The prediction (dependent variable)
 
@@ -40,7 +47,7 @@ The split is **provisional**. It is kept only if it passes the design check on 1
 
 ## 4. Inputs (independent variables)
 
-The model is the notebook 08–09 model **L** without `units` (Section 4.7): 11 origination numerics, 13 behavioral numerics and 7 categoricals. Field numbers refer to the Fannie Mae file layout; the gold column names are in README Section 5.4.
+The model is **`L_trouble_v2`** (issue #22, round 2): the notebook 08–09 model **L** without `units` (Section 4.7), trained only on payment-trouble loans, with six changes (Section 4.2.1). Field numbers refer to the Fannie Mae file layout; the gold column names are in [`common/loansight_common/schemas.py`](../common/loansight_common/schemas.py).
 
 ### 4.1 Origination (fixed per loan)
 
@@ -78,6 +85,21 @@ The model is the notebook 08–09 model **L** without `units` (Section 4.7): 11 
 
 Payment history comes from the monthly field 40 values, not field 41 (the coded 24-month string), which is used only as a cross-check.
 
+#### 4.2.1 The six `L_trouble_v2` changes
+
+As tested in issue #22, round 2 ([`within_tier_v2_r2.py`](../risk/analysis/queue_v2_r2/within_tier_v2_r2.py), the #22 script with the r2 baseline):
+
+| Change | Inputs | Gold column |
+|---|---|---|
+| 1. Bands in place of straight-line counts | Late months in the last 12 (0, 1, 2, 3, 4+) and last 6 (0, 1, 2, 3+); months since the last late payment (0, 1–3, 4–6, 7–12, 13–35, none in 36), one-hot. They replace `late_6m`, `late_12m` and `months_since_late` | Existing columns |
+| 2. The tier | Tier 1–4, one-hot; `t1_forb` (tier 1 × in forbearance now) and `t1_score` (tier 1 × (credit score − 700) / 100), so those two can weigh differently in tier 1 | `loan_flags.tier`, existing columns |
+| 3. More from field 40 | Consecutive months late now; worst delinquency in the last 12 months (capped at 6); cures in the last 36 months (a current month right after a late one) | **New:** three `loan_snapshots` columns |
+| 4. Forbearance months | Months in forbearance (field 102 = `F`) in the last 12 | **New** `loan_snapshots` column |
+| 5. LTV today | Original LTV times the scheduled balance share of a fixed-rate loan at its age (fields 20, 8, 13, 16); no house prices | Computed from existing columns |
+| 6. Servicer | Servicer in the release month (field 6), one-hot, only servicers seen in training | **New** `loan_snapshots` column |
+
+The five new columns are point-in-time like the rest of 4.2 and need a `gold.loan_snapshots` change (issue D4's table) before the pipeline can train this model. In the test they were built from the raw monthly records.
+
 **Preprocessing (scikit-learn pipeline):** median imputation → standardization → logistic regression.
 
 ### 4.3 Not used: not available in our files
@@ -107,7 +129,7 @@ These stay in `loan_snapshots` and appear in the API's loan detail, but are not 
 
 **One row per eligible loan per release** (`gold.loan_snapshots`), with its target in `gold.loan_outcomes`.
 
-**Data loaded:** every loan Fannie Mae acquired from 2019 Q1 onward, with each new acquisition quarter added as it is published, and their monthly history through the latest release (June 2026 today). The prototype figures below were measured on a 20% sample of the 2019 Q1 – 2024 Q4 quarters (2,930,847 loans); the 14-release check and the final evaluation are rerun on all loans.
+**Data loaded:** every loan Fannie Mae acquired from 2019 Q1 onward, with each new acquisition quarter added as it is published, and their monthly history through the latest release (June 2026 today). The prototype figures below were measured on a 20% sample of the 2019 Q1 – 2024 Q4 quarters (2,930,847 loans); the confirmation (Section 8, rule 0) is run on the loans outside that sample.
 
 **2024 test (notebook 09):** 8,964,520 loan-releases, 66,327 defaults, a 0.74% base rate. Loans with clean payment records are 96.3% of loan-releases and hold 31.2% of defaults, at a 0.24% base rate.
 
@@ -130,7 +152,7 @@ These stay in `loan_snapshots` and appear in the API's loan detail, but are not 
 
 "Current" means zero payments behind (field 40 = 0) at the release. Releases from 2019 to March 2020 have defaults driven by the pandemic shock, from loans that were current. That is why a model trained on them failed on 2021 (README Finding 2), and why training uses a rolling window of recent releases (Section 7).
 
-## 6. The two lists
+## 6. The list
 
 ### 6.1 Payment-trouble list
 
@@ -189,7 +211,7 @@ Forbearance does not sort tier 1: loans in forbearance defaulted less often than
 
 Tiers 1 and 3 kept their order in r1, so their results did not change. The gain over the whole list is small because the tiers already put the riskiest loans first; the gain is for an analyst working down a tier.
 
-**Payment history R9 leaves out.** Loans with clean payment records can still have older trouble. None of it is risky enough to add to R9 (default rate in the next 12 months, all 18 releases):
+**Payment history R9 leaves out.** Loans with clean payment records can still have older trouble. None of it is risky enough to add to R9 (default rate in the next 12 months, all 18 releases). Since Dec 11 clean-record loans are not listed or scored at all (Section 1); the decisions below were made on Dec 10, when a model still ranked them:
 
 | Clean-record loans with | Loan-releases | Default rate | Decision |
 |---|---|---|---|
@@ -252,23 +274,41 @@ Loans 90+ days late are in tier 1 only if they are in forbearance; otherwise the
 
 **Reported, not adopted.** Tier 4 loans with 4+ late months that were late last month default at 20.0% (19.6–20.5), as often as tier 2 and more than tier 3's 8.4%. Moving them up between tiers 2 and 3 adds 494 defaults to the whole list's top 25% (113,840 against 113,346) and none to its top 10%. It changes the tiers, `tier_reason` and the API's tier values, so it needs its own issue.
 
-### 6.2 Hidden-risk list
+### 6.2 Order inside a tier: the rule or the model (planned)
 
-Among loans that R9 does not flag, the **top 0.5% by calibrated model probability** in that release. In the 2024 test, 2.74% of those loans defaulted (1 in 37), against 1.28% for the risk-points ranking and a 0.24% base rate. With every loan that is about 55,000 loans per release, so it is a watch list; analysts review only a queue of the 50 highest-ranked loans new to the list each release (including loans that moved over from the payment-trouble list) that have no review yet. Each loan an analyst confirms or dismisses leaves the queue and the next new loan takes its place; confirmed loans are tracked on their own page.
+Each tier is ordered either by the r2 rule order (6.1) or by the model's probability of default, highest first (ties by `loan_id`). Any tier can use either. At each release the **order check** picks one per tier (Section 7.2, step 5; Section 8, rule 2), and the list, the API and the app show which one each tier used.
 
-**Risk points** (the simple ranking the model must beat): one point each for credit score under 660, DTI over 45% and LTV over 95%; most points first, then lowest credit score. If the model stops beating it, the list uses risk points instead (Section 8, rule 2).
+**Evidence: model against the r2 order at a queue of 50 per tier.** Defaults per 100 loans in each tier's first 50 on full data (the sample's first 10), rule / model, with the releases where the model was ahead. Model `L_trouble_v2`, walk-forward retraining, 20% sample, 14 releases from March 2022 to June 2025, run on 2026-12-11. Releases up to December 2023 were scored by models whose training window includes 2020; from March 2024 the windows start in 2021, as every later release's will:
 
-## 7. How the model is trained
+| Tier | Random pick | All 14 releases | 2020 in training (8) | No 2020 in training (6) |
+|---|---|---|---|---|
+| 1 | 61 | **91** / 67 (2 of 14) | **95** / 55 (0 of 8) | **85** / 83 (2 of 6) |
+| 2 | 21 | 35 / **51** (8 of 14) | 34 / **38** (3 of 8) | 37 / **68** (5 of 6) |
+| 3 | 11 | 27 / **38** (9 of 14) | 29 / **36** (4 of 8) | 25 / **40** (5 of 6) |
+| 4 | 4 | 25 / **40** (9 of 14) | 19 / **23** (4 of 8) | 33 / **63** (5 of 6) |
+
+Source: [`risk/analysis/queue_v2_r2/`](../risk/analysis/queue_v2_r2/README.md); every queue size from 50 to 1,000, the counts behind these rates and their 95% intervals are in [`tier_summary.md`](../risk/analysis/queue_v2_r2/tier_summary.md). Without 2020 in training, the model's gain in tiers 2, 3 and 4 has a 95% interval above zero at every queue size, except tier 3 at 50, where it starts at zero (+9 defaults, +0 to +18); over all 14 releases the rule holds more defaults than the model in tier 1 at every size.
+
+**Limits.** r2 and `L_trouble_v2` were both chosen on this sample and these releases, and the 2020 split was made after the results were seen. The test fixed before that run, a 250-loan queue from tiers 2 and 4 together, failed its consistency bar (the model was ahead in 8 of 14 releases, needing 10), though it caught 342 defaults against 287 (+55, 95% interval +23 to +87). Rule 0 (Section 8) confirms the design on loans outside the sample before it is used.
+
+### 6.3 Review queue (planned)
+
+In each tier, the **50 highest-ranked loans with no review yet**, in the tier's order at that release. An analyst confirms or dismisses each one; a reviewed loan leaves the queue and the next one takes its place. Confirmed loans are tracked on their own page with their tier, rank and probability at the time. A queue of 50 is the size the order check and rule 0 judge.
+
+## 7. How the model is trained (planned)
 
 ### 7.1 One fit
 
-1. **Training rows:** every eligible loan (with or without payment trouble) in the 8 training releases, with its `y`. To keep the fit fast, a fixed 1-in-8 sample of **loans** is used (chosen by an MD5 hash of the loan ID, so a loan's rows stay together and the default rate is unchanged).
+1. **Training rows:** every payment-trouble (R9) loan-release in the 8 training releases, with its `y`. No sampling: R9 loans are about 4% of loan-releases.
 2. **Fit:** `SimpleImputer(median)` → `StandardScaler` → `LogisticRegression(max_iter=3000)` for each `C` in {0.01, 0.1, 1.0}.
-3. **Choose `C`:** the one with the best PR-AUC on the held-out release (every loan, not sampled).
-4. **Calibrate:** Platt scaling on the model's log-odds, fit on the held-out release.
-5. **Score:** apply to loans with clean payment records in the release being scored; rank by calibrated probability.
+3. **Choose `C`:** the one with the best PR-AUC on the held-out release's loans in tiers 1, 2 and 4, as tested.
+4. **Calibrate:** Platt scaling on the model's log-odds, fit on the held-out release's R9 loans. It does not change the order; the app shows the calibrated probability.
+5. **Score:** every R9 loan in the release being scored.
 
-The model is fit on all eligible loans, but only its ranking of loans with clean payment records is used.
+| Proposal | As built | Why |
+|---|---|---|
+| Train on every eligible loan (1-in-8 sample); use only the ranking of clean-record loans | Train on payment-trouble loans only; score them | The model now orders loans inside the tiers. A model trained on every loan with origination inputs (`O_all`) held fewer defaults than the r2 order in the top 10% of every tier (tier 1: 5,846 against 6,210; tier 2: 6,140 against 6,637; tier 4: 6,867 against 11,488; [`within_tier_v2_r2_results.txt`](../risk/analysis/queue_v2_r2/within_tier_v2_r2_results.txt)) |
+| Inputs 4.1–4.2 | Plus the six changes in 4.2.1 | Round 2: `L_trouble_v2`'s top 10% held more defaults than `L_trouble`'s (the same model without them) in every tier (tier 2: 8,214 against 6,598) |
 
 ### 7.2 Retraining each release (walk-forward)
 
@@ -279,46 +319,46 @@ At each release _R_:
 1. **Held-out release:** the most recent release with a complete outcome (_R_ − 12 months).
 2. **Training releases:** the 8 releases (2 years) before the held-out one. Partial outcomes are never used, because defaults appear early while "no default" is confirmed only at the end.
 3. **Fit and calibrate** as in 7.1.
-4. **Champion and challenger:** the refit replaces the current model only if its top 0.5% of loans with clean payment records defaults at least as often as the current model's on the held-out release (Section 8, rule 1).
-5. **Risk-points check:** if the chosen model does not beat the risk-points ranking on the held-out release, the hidden-risk list uses risk points (Section 8, rule 2).
-6. **Record:** each score with its model version in `loan_scores`; each retrain in `model_registry` (training releases, held-out release, `C`, held-out results, promoted or not).
+4. **Champion and challenger:** the refit replaces the current model only if its top 10% of tiers 1, 2 and 4 on the held-out release holds at least as many defaults as the current model's (Section 8, rule 1), as tested.
+5. **Order check:** for each tier, compare the first 50 by the model in use with the first 50 by the rule on the held-out release, and record both counts. The tier uses the model at release _R_ if, summed over the latest 4 order checks (this release's and the 3 before it), the model's first 50 held more defaults than the rule's; otherwise, or on a tie, the rule. Four checks keep a tier from switching on one release's noise (Section 8, rule 2).
+6. **Record:** each score with its model version in `loan_scores`; each retrain, its held-out results and each tier's order check in `model_registry`; each tier's order at _R_ (`rule` or `model`) with the list.
 
 | Release _R_ | Held out | Training releases | Outcome status in the app |
 |---|---|---|---|
 | Mar 2022 (first replay) | Mar 2021 | Mar 2019 – Dec 2020 | Complete |
-| Mar 2024 (as in notebook 09) | Mar 2023 | Mar 2021 – Dec 2022 | Complete |
+| Mar 2024 (first without 2020 in training) | Mar 2023 | Mar 2021 – Dec 2022 | Complete |
 | Jun 2025 (last complete) | Jun 2024 | Jun 2022 – Mar 2024 | Complete (window ends June 2026) |
 | Sep 2025, Dec 2025, Mar 2026 | _R_ − 12 months | the 8 releases before that | So far |
 | Jun 2026 (live) | Jun 2025 | Jun 2023 – Mar 2025 | Unknown |
 
-**Why replay starts in March 2022.** Our loans start in 2019, so March 2022 is the first release with eight earlier releases of complete outcomes plus a held-out one. Training windows for releases up to early 2023 include the pandemic years; per-release results (Section 8) show whether that hurts.
+**Why replay starts in March 2022.** Our loans start in 2019, so March 2022 is the first release with eight earlier releases of complete outcomes plus a held-out one. Training windows for releases up to December 2023 include 2020; from March 2024 they do not, and the model did better from then on (Section 6.2).
 
-## 8. Evaluation and decision rules
+## 8. Evaluation and decision rules (planned)
 
-All comparisons give the model a list of the **same length** as the rule or ranking it is compared with, and report precision (share of the list that defaults), recall (share of all defaults caught) and the base rate.
+Every comparison gives the model and the rule the **same number of loans** from the same tier and reports defaults among them per 100 loans, alongside the tier's own default rate (a random pick).
 
 | Check | Where |
 |---|---|
 | Out of time, normal period: train 2021–2022, calibrate March 2023, test 2024 | Done (notebook 09) |
 | Out of time, unusual training period: train 2019, test 2021 | Done (notebook 08) |
-| **14-release check:** each release March 2022 – June 2025, scored by the model the retraining rule would have produced then, reported per release | First task in M3 |
-| Payment-trouble list: R9 and tier order against the model at the same list size | Each release |
-| Hidden-risk list: model against loan-detail rules and the credit-score and risk-points rankings | Each release |
-| Calibration: mean predicted against actual, Brier score, before and after calibration | Each release |
-| Fairness: flag rate, precision and recall of both lists by state and by HMDA metro band (minority applicant share, and share of applicants 62 or older; thirds of metros); reported, not used as inputs | Each release |
+| Order inside a tier, model against the r2 order, at queues of 50 to 1,000, 20% sample, 14 releases | Done (Section 6.2) |
+| **Confirmation (rule 0):** the replay March 2022 – June 2025 on loans outside the 20% sample, each tier ordered as the order check would have chosen | Before the live release (issue R4) |
+| Order check per tier | Each release |
+| Calibration: mean predicted against actual, Brier score, before and after calibration, on R9 loans | Each release |
+| Fairness: flag rate of the list and of each queue, and precision of each queue, by state and by HMDA metro band (minority applicant share, and share of applicants 62 or older; thirds of metros); reported, not used as inputs | Each release |
 
-**Decision rules (fixed before the 14-release check):**
+**Decision rules (fixed on 2026-12-11, before the confirmation runs):**
 
-0. **Design check:** the two-list design is kept if, across the 14 releases, the model's top 0.5% of loans with clean payment records defaults more often than the risk-points ranking's in at least 10 of 14, **and** the tier order's first 5% of the payment-trouble list defaults at least as often as the model's in at least 10 of 14. Otherwise the design changes (for example, rules only, or a model for both lists) and the final report says so.
-1. A refit replaces the current model only if it does at least as well on the held-out release.
-2. If the model fails to beat the risk-points ranking on the held-out release, the hidden-risk list uses risk points, and the app says so.
+0. **Confirmation on loans outside the sample.** Replay the 14 releases from March 2022 to June 2025 on every loan **not** in the 20% development sample (the sample's loan IDs are known from its files), with walk-forward retraining and the order check as in 7.2. The design is confirmed if the per-tier choice's review queues (the first 50 of each tier, summed over tiers 1–4 and the 14 releases) hold more defaults than the r2 order's, with a 95% bootstrap interval above zero (resampling the loans in one queue but not the other, within each release). The result is reported per tier and for releases with and without 2020 in training. If it fails, every tier uses the rule and the final report says so.
+1. A refit replaces the current model only if it does at least as well on the held-out release (7.2, step 4).
+2. **Order check:** a tier uses the model only while its first 50 beat the rule's over the latest 4 held-out releases (7.2, step 5). Otherwise the tier uses the rule, and the app says so.
 3. **Stretch goals:** XGBoost replaces logistic regression only if better by ≥ 0.005 AUC on every one of three seeds. Economic features are kept only if they improve AUC by ≥ 0.005 on every seed with a bootstrap 95% interval above zero, resampling loans, not rows.
 
 ## 9. Pipeline and notebooks
 
-**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"): `build_snapshot` → `update_outcomes` → `dq_gold` → `rules_and_tiers` and `retrain_model` → `champion_check` → `score_clean_loans` → `build_watchlist` → `fairness_report` → `export_serving`.
+**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"): `build_snapshot` → `update_outcomes` → `dq_gold` → `rules_and_tiers` and `retrain_model` → `champion_check` → `score_trouble_loans` → `order_check` → `build_watchlist` → `fairness_report` → `export_serving`. Each task calls a function in `risk/loansight_risk/`, so the task names can be wired before the functions are finished.
 
-**Shared code.** The target, eligibility, features, R9 and tiers, risk points and the model pipeline go into one module under `code/`, used by both the pipeline and the notebooks. The pipeline never re-implements them.
+**Shared code.** The target, eligibility, features, R9, tiers and their order, and the model pipeline are in `common/` and `risk/`, used by both the pipeline and the analyses. The pipeline never re-implements them.
 
 | Notebook | Covers |
 |---|---|
@@ -326,21 +366,23 @@ All comparisons give the model a list of the **same length** as the rule or rank
 | 04–06 | Context sources, the earlier origination-only model and economic-feature test, EDA |
 | 07 | Simple payment rules and loan-detail rules, 2019–2021 |
 | 08 | Model vs rules, train 2019 → test 2021 (the unusual-period failure) |
-| 09 | Model vs rules, train 2021–2022 → test 2024; loans with clean payment records; risk points; calibration |
-| 10 (planned) | The 14-release check and replay, March 2022 – June 2025, and the live June 2026 lists |
+| 09 | Model vs rules, train 2021–2022 → test 2024; loans with clean payment records; risk points; calibration (the earlier two-list design) |
+| 10 (planned) | The confirmation (rule 0) and replay, March 2022 – June 2025, and the live June 2026 list |
 
 ## 10. Decisions taken (formerly open questions)
 
 | Question | Decision | Basis |
 |---|---|---|
 | Horizon: 12 or 6 months? | 12 months | Used in every prototype test (notebooks 07–09); 6 months was not tested |
-| List size (K)? | Payment-trouble list: every R9 loan, in tier order. Hidden-risk list: top 0.5% of loans with clean payment records | Finding 4: the list is thin (1 in 37 default), so it stays short. Only 50 loans per release (the highest-ranked new ones) go to analyst review |
+| List size (K)? | Every R9 loan, in tier order; a review queue of the 50 highest-ranked unreviewed loans in each tier | Analysts review a short queue, not tens of thousands of loans; 50 is the size the order check judges (decided 2026-12-11) |
+| Hidden-risk list (clean-record loans)? | Dropped | Section 1: at most 3.6% of it defaulted in the #22 dry run (decided 2026-12-11) |
+| Which tiers can the model order? | Any tier, chosen per release by the order check | Section 6.2: the rule wins tier 1 today and the model tiers 2–4; the check lets that change (decided 2026-12-11) |
 | Cured loans? | Eligible again; their history shows in `ever_late` and `months_since_late` | Section 2 |
 | Forbearance as its own flag? | Yes: part of R9, and tier 3 | Finding 1 (R4) and Section 6.1 |
 | Order within a tier? | Its own key per tier: tier 1 sorts by months behind first; tier 2 puts loans in forbearance first, then most late months in the last 12; tier 4 sorts by late months in the last 12 first; then most recent late payment and lowest credit score | Section 6.1.1 (decided 2026-12-10) and 6.1.2 (r2, decided 2026-12-11 by a rule fixed before the run) |
 | Add repayment and trial plans (field 102 `R`, `T`) or older payment trouble to R9? | No | Section 6.1.1: a plan now is too rare to matter; the older trouble defaults at 0.9–2.3% and the model already uses it |
 | Newer vintages? Sample? | Every loan from 2019 Q1 onward, with new acquisition quarters added as published; no sampling | Team decision, December 2026; the 20% sample was a prototype budget choice |
-| One model or rules? | Rules for loans with payment trouble; model for loans with clean records | Findings 3 and 4; kept only if the design check passes |
+| One model or rules? | Rules choose the loans and tiers; the rule or the model orders each tier | Section 6.2; confirmed by rule 0 on loans outside the sample (decided 2026-12-11) |
 | Training window? | Rolling 8 releases, not growing | Finding 2: an unusual period carried into later years |
 | Retrain cadence? | Every release | Logistic regression is cheap to refit; the champion check guards against a worse refit |
 | Logistic or XGBoost? | Logistic; XGBoost is a stretch goal under rule 3 | Notebook 05; coefficients explain the flags |
@@ -348,8 +390,9 @@ All comparisons give the model a list of the **same length** as the rule or rank
 **Still open**
 
 1. **Training-sample hash.** The pipeline keeps every loan, so only the 1-in-8 training sample uses a hash. It uses MD5 of the loan ID, which gives the same loans in Spark, DuckDB and Python and does not change between library versions (DuckDB's `hash()`, used in the prototype, can).
-2. **Held-out release used three times.** The same held-out release chooses `C`, calibrates, and decides the champion check. Results on it are slightly optimistic; the 14-release check, scored on later releases, is the honest measure.
+2. **Held-out release used four times.** The same held-out release chooses `C`, calibrates, decides the champion check and feeds the order check. Results on it are slightly optimistic; the confirmation (rule 0), on loans outside the sample, is the honest measure.
+3. **Review queue across releases.** Whether a loan dismissed in one release comes back to the queue if it moves up a tier or stays on the list a year later.
 
 ## 11. Minimum version (if time is short)
 
-The rules engine and tiers for every release, the 14-release check with its per-release results, and the live June 2026 release. XGBoost and economic features come after.
+The rules engine, tiers and r2 order for every release, with a review queue of 50 per tier, and the live June 2026 release. Then the model and the order check, with rule 0's confirmation. XGBoost and economic features come after.

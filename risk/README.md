@@ -10,6 +10,7 @@
 | `watchlist.py`: both lists, the review queue, list movement | R5 | `gold/watchlist`, `gold/list_movement` |
 | `fairness.py` | R5 | `gold/fairness_report` |
 | `analysis/tier_order.py`: evidence for the order within a tier ([`docs/model.md` 6.1.1](../docs/model.md#611-evidence-for-the-tiers-and-their-order)); not part of the package | R1 | `analysis/tier_order_results.txt` |
+| `analysis/queue_v2_r2/`: the model (`L_trouble_v2`) against the r2 order at analyst queue sizes, by tier and training period ([README](analysis/queue_v2_r2/README.md)); not part of the package | R1, R3 | `analysis/queue_v2_r2/tier_summary.md` |
 | `analysis/tier_order_r2.py`: the r2 order in tiers 1 and 2, chosen by a rule fixed before the run ([`docs/model.md` 6.1.2](../docs/model.md#612-r2-months-behind-in-tier-1-late-months-in-tier-2)); not part of the package | R1 | `analysis/tier_order_r2_results.txt` |
 
 The Airflow tasks in `pipeline/` call these functions (issue D7). Keep them free of Airflow imports, so they run the same way in tests, in notebooks and in the DAG.
