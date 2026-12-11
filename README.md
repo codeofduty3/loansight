@@ -26,7 +26,7 @@ Analysts work the list in a Streamlit app. They can see why each loan was flagge
 
 ![LoanSight architecture](docs/images/architecture/loansight_architecture.png)
 
-Airflow downloads each release to S3. Spark builds typed silver tables and per-release gold tables (snapshots, outcomes, flags, scores, lists), then exports a read-only DuckDB serving file. A FastAPI service serves the lists and runs the LangGraph agents. The agents reach data only through an MCP server. Everything runs on AWS, provisioned with Terraform. More in [`docs/architecture.md`](docs/architecture.md).
+Airflow downloads each release to S3. Spark builds typed silver tables and per-release gold tables (snapshots, outcomes, flags, scores, the list), then exports a read-only DuckDB serving file. A FastAPI service serves the lists and runs the LangGraph agents. The agents reach data only through an MCP server. Everything runs on AWS, provisioned with Terraform. More in [`docs/architecture.md`](docs/architecture.md).
 
 ## Repository
 

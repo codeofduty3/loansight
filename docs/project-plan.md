@@ -623,7 +623,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 ## M6 App (Dany)
 
-### U1 App pages 1–4: lists, confirmed loans and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
+### U1 App pages 1–4: the list and its review queues, confirmed loans and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
 **Owner:** Dany · **Due:** Dec 10 · **Milestone:** M6 App · **Labels:** P0, area:app · **Depends on:** P1
 
 **Goal:** analysts can work the payment-trouble list and its review queues and open any loan.
