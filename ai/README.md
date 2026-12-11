@@ -11,7 +11,7 @@ As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections o
 | Issue | What changes |
 |---|---|
 | A1 ✅ | Every LLM call through a LiteLLM Router ([`llm_config.yaml`](loansight_ai/llm/llm_config.yaml)), logged to `llm_calls`; `score_loan`, `/score` and `models/` removed (scores come from the pipeline) |
-| A2 ✅ | MCP tools read the serving file through `common/` (`ServingPointer`, `SERVING_TABLES`); `get_loan` returns the loan's list, tier or stored probability and drivers, and its 36-month history; prototype data builders removed |
+| A2 ✅ | MCP tools read the serving file through `common/` (`ServingPointer`, `SERVING_TABLES`); `get_loan` returns the loan's tier, its place in the tier and what orders it (rule or model), the stored probability and drivers when a model scored it, and its 36-month history; prototype data builders removed |
 | A3 | `/ask` and `/explain` response models match `docs/api/openapi.yaml`; template explanation from the loan's facts |
 | A4 | Guidance corpus adds the Servicing Guide and glossary; `rag_refresh` callable from Airflow |
 | A5 | Guardrail tests, response cache, prompt caching, request limits |

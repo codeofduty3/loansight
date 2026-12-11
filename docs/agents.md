@@ -62,7 +62,7 @@ them, and `watchlist` carries a note saying the review queue is not in the data.
 
 | Tool | Inputs | Returns | Reads |
 |---|---|---|---|
-| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`list`, `rank`, `reason`, change since the previous release); its top 3 drivers, each with its value and a label such as `DTI 49%` (hidden-risk list; none for the payment-trouble list); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
+| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`rank`, `tier`, `rank_in_tier`, `order_source`, `reason`, and `previous_tier`, `previous_rank`, `change_since_previous`); its stored probability and top 3 drivers, each with its value and a label such as `DTI 49%` (none when no model scored the loan); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
 | `run_sql` | `sql` | `columns`, `rows` (at most 200), `row_count`, `truncated`, `sql_executed`, `data_version`; or `error_code` and `error` for the agent to fix | Any allowed table |
 | `list_tables` | none | Each table with its source (`serving` or `gold`), grain, description and row count (none for gold), plus `live_release`, `served_releases`, `model_version`, `data_version` | `common/` schemas; row counts from the serving file |
 | `describe_table` | `table` | Each column's DuckDB type, meaning, whether it can be null, and its allowed values (for a code column, each code with its text) | `common/` schemas, `code_labels` |
@@ -89,7 +89,7 @@ whenever the fixture has been pulled.
 
 | Proposal 5.5 | As built | Why |
 |---|---|---|
-| `get_loan` for a loan on neither list reads its rows from gold in S3 and its history from silver | Returns `not_listed` with the loan's `loan_index` row (its outcome and last release) | `/explain` answers 404 for a loan on neither list (`openapi.yaml`), and the API instance has no S3 access until I1 |
+| `get_loan` for a loan not on the list reads its rows from gold in S3 and its history from silver | Returns `not_listed` with the loan's `loan_index` row (its outcome and last release) | `/explain` answers 404 for a loan not on the payment-trouble list (`openapi.yaml`), and the API instance has no S3 access until I1 |
 | DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set; S3 is not wired yet | No S3 bucket access or IAM role for the API yet (I1); `httpfs` would also have to be installed in the image, since extension installs are off |
 | `run_sql` checks the estimated row count with `EXPLAIN` | Not yet | Part of A5 (`needs_confirmation`, `estimated_rows` in `/ask`) |
 | `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
