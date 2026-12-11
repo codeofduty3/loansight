@@ -4,11 +4,11 @@
 
 The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published at [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app). **This is the staging spec, the contract we are building against. It switches to the production link after release.** `tests/test_contract.py` fails if the app has a route the spec doesn't, or a different `operationId`. Change the spec and the code in the same PR.
 
-| Issue | What |
-|---|---|
-| P1 | `/health` dependency checks, reading `serving/current.json` and switching release |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore |
-| P3 | `/ask` and `/explain`, from `ai/` |
+| Issue | What | State |
+|---|---|---|
+| P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | Planned |
+| P3 | `/ask` and `/explain`, from `ai/` | Planned |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
 
@@ -18,3 +18,67 @@ make api                                  # http://localhost:8000/docs
 make test-api
 docker build -f api/Dockerfile -t loansight-api .
 ```
+
+## Modules
+
+| Module | What it holds |
+|---|---|
+| `main.py` | The app, its routes, and the startup task that refreshes the serving file |
+| `serving.py` | `ServingState`: reads `serving/current.json`, fetches and checks the file it names, swaps it in |
+| `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
+| `health.py` | The four `/health` checks |
+| `models.py` | Response bodies, one per schema in the spec |
+| `config.py`, `security.py` | Settings from `LOANSIGHT_*` variables; the `X-API-Key` check |
+
+## Release switching
+
+The API always reads one serving file, the one `serving/current.json` names. It switches to a new release without a restart:
+
+1. At startup, and then every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900, so 15 minutes), a background task reads `current.json` with `ServingPointer` from `common/`.
+2. If `sha256` is the same as the live file's, nothing else happens.
+3. Otherwise it gets the file. A local pointer's `path` is resolved against the folder above `serving/`, as `check_serving` does. An `s3://` pointer's file is downloaded once into `LOANSIGHT_SERVING_CACHE_DIR` as `{sha256}.duckdb`; older downloads, other than the live file, are deleted.
+4. It checks the file's size and SHA-256 against the pointer, opens it read-only, and checks that `watchlist` holds exactly the `served_releases`. It builds the `/releases` list once, here.
+5. Only then does it replace the live file. A request takes the live file once, so a switch during a request can't mix two releases; the old file closes when its last request finishes.
+
+If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503 and `/releases` and `/model/registry` return 503.
+
+## `/health`
+
+| Field | How it's checked | Values |
+|---|---|---|
+| `serving_file` | A file is loaded and answers `SELECT 1` | `ok`, `missing` |
+| `live_release` | `live_release` of the loaded pointer | `YYYY-MM` |
+| `s3` | `HeadBucket` on `LOANSIGHT_S3_BUCKET`, else the pointer's bucket; left out with a local pointer and no bucket | `ok`, `unreachable` |
+| `sqlite` | The database at `LOANSIGHT_SQLITE_PATH` opens and answers a query | `ok`, `error` (P2 adds `restored` and `last_backup_at`) |
+| `llm` | Which provider keys are set; no model is called, so the check costs nothing | `ok` (Groq), `fallback` (OpenRouter only), `unavailable` |
+| `status` | `down` (HTTP 503) without a serving file; `degraded` if S3, SQLite or the LLM check fails; else `ok` | |
+
+## `/releases`
+
+One row per served release, newest first, built from the serving file when it loads:
+
+| Field | From |
+|---|---|
+| `outcome_status` | `unknown` for the live release; otherwise `so_far` if any `portfolio_summary` row of the release is `so_far`, else `complete` |
+| `outcome_window_end` | The release plus 12 months |
+| `tier_order` | Each tier's `order_source` in the release's `watchlist` rows: `rule`, or `model` when the tier's order check picked it |
+| `model_version` | Null when no model scored the release (every `watchlist.pd_calibrated` is null). Otherwise, for the live release, `current.json`'s `model_version`; for earlier releases, the last promoted `model_registry` row trained for that release or before (`model_version` is `{release}_r{n}`) |
+| `champion_decision` | `decision` of the last retrain for that release (`promoted` or `kept_current`); null if there was none |
+| `active_loans`, `trouble_loans` | Sums over the release's `portfolio_summary` rows |
+
+`/model/registry` returns every `model_registry` row, newest `trained_at` first, with the fields in the spec's `ModelVersion`, including the champion check (`holdout_top_defaults_model`, `holdout_top_defaults_current`) and the order check (`order_defaults_model`, `order_defaults_rule`, defaults in the first 50 of tiers 1–4).
+
+## Settings
+
+| Setting | Default | Why |
+|---|---|---|
+| `LOANSIGHT_SERVING_POINTER` | `../tests/fixtures/serving/current.json` | The fixture, relative to `api/`, where `make api` starts. Production uses `s3://…/serving/current.json` |
+| `LOANSIGHT_SERVING_REFRESH_SECONDS` | `900` | 15 minutes, as in the design; a new release is live within one refresh |
+| `LOANSIGHT_SERVING_CACHE_DIR` | `data/serving` | Downloaded serving files, named by SHA-256 so a download is never repeated |
+| `LOANSIGHT_S3_BUCKET` | unset | Bucket `/health` checks when the pointer is local |
+| `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews and LLM call logs (P2) |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`; `/health` reports which are set |
+
+## Tests
+
+Most tests build a small serving file in a temporary folder (`tests/conftest.py`), so they run without the DVC fixture. `tests/test_serving.py` covers the switch, the background refresh within one interval, bad pointers, and an S3 pointer through a fake client. `tests/test_fixture_file.py` runs the API on the real fixture; it skips until `make fixture-pull` has been run, and CI requires it when it can pull.

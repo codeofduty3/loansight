@@ -1,0 +1,95 @@
+"""``/health``: the serving file, S3, SQLite and the LLM, each checked cheaply on every call.
+
+- ``serving_file``: a release is loaded and answers a query. If not, ``status`` is ``down`` (HTTP 503).
+- ``s3``: ``HeadBucket`` on the bucket (``LOANSIGHT_S3_BUCKET``, else the pointer's). Left out when
+  neither is set, as in dev and tests with the fixture.
+- ``sqlite``: the database opens and answers a query. Issue P2 adds ``restored`` (rebuilt from the S3
+  backup at startup) and ``last_backup_at``.
+- ``llm``: which provider keys are set, without calling a model: Groq -> ``ok``, OpenRouter only ->
+  ``fallback``, neither -> ``unavailable`` (the agents then return their template answers).
+
+Any check other than the serving file failing makes ``status`` ``degraded``: the app can still show data.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from pathlib import Path
+
+from loansight_api.config import Settings
+from loansight_api.models import Health
+from loansight_api.serving import ServingState
+
+log = logging.getLogger(__name__)
+
+
+def check_serving(state: ServingState) -> tuple[str, str | None]:
+    live = state.current
+    if live is None:
+        return "missing", None
+    try:
+        live.cursor().execute("SELECT 1").fetchone()
+    except Exception as exc:
+        log.warning("serving file check failed: %s", exc)
+        return "missing", live.pointer.live_release
+    return "ok", live.pointer.live_release
+
+
+def check_s3(state: ServingState) -> str | None:
+    bucket = state.s3_bucket()
+    if bucket is None:
+        return None
+    try:
+        state.s3().head_bucket(Bucket=bucket)
+    except Exception as exc:
+        log.warning("S3 check failed on %s: %s", bucket, exc)
+        return "unreachable"
+    return "ok"
+
+
+def check_sqlite(settings: Settings) -> str:
+    path = Path(settings.sqlite_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(path, timeout=2)
+        try:
+            con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        finally:
+            con.close()
+    except Exception as exc:
+        log.warning("SQLite check failed on %s: %s", path, exc)
+        return "error"
+    return "ok"
+
+
+def check_llm(settings: Settings) -> str:
+    def has(key) -> bool:
+        return key is not None and bool(key.get_secret_value().strip())
+
+    if has(settings.groq_api_key):
+        return "ok"
+    if has(settings.openrouter_api_key):
+        return "fallback"
+    return "unavailable"
+
+
+def health(state: ServingState, settings: Settings) -> Health:
+    serving_file, live_release = check_serving(state)
+    s3 = check_s3(state)
+    sqlite = check_sqlite(settings)
+    llm = check_llm(settings)
+    if serving_file != "ok":
+        status = "down"
+    elif s3 == "unreachable" or sqlite == "error" or llm == "unavailable":
+        status = "degraded"
+    else:
+        status = "ok"
+    return Health(
+        status=status,
+        live_release=live_release,
+        serving_file=serving_file,
+        s3=s3,
+        sqlite=sqlite,
+        llm=llm,
+    )

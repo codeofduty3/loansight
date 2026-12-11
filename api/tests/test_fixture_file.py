@@ -1,0 +1,65 @@
+"""The API on the real serving fixture (tests/fixtures/), the file the other components build against.
+
+The .duckdb is real Fannie Mae loans, kept in the DVC remote: `make fixture-pull`. Without it these
+tests skip, unless LOANSIGHT_REQUIRE_FIXTURE is set (CI sets it when it can pull the file).
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from loansight_api.config import get_settings
+from loansight_api.main import create_app
+from loansight_common.schemas import ServingPointer
+
+FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
+POINTER_FILE = FIXTURES / "serving" / "current.json"
+POINTER = ServingPointer.model_validate_json(POINTER_FILE.read_text())
+
+if not (FIXTURES / POINTER.path).exists():
+    message = f"{POINTER.path} not pulled: run `make fixture-pull` (needs AWS access to the DVC remote)"
+    if os.environ.get("LOANSIGHT_REQUIRE_FIXTURE"):
+        raise RuntimeError(message)
+    pytest.skip(message, allow_module_level=True)
+
+
+@pytest.fixture
+def fixture_client(env):
+    env.setenv("LOANSIGHT_SERVING_POINTER", str(POINTER_FILE))
+    get_settings.cache_clear()
+    with TestClient(create_app()) as c:
+        yield c
+
+
+def test_fixture_loads_as_the_live_release(fixture_client):
+    body = fixture_client.get("/health").json()
+    assert (body["status"], body["live_release"]) == ("ok", POINTER.live_release)
+
+
+def test_fixture_releases(fixture_client, api_key):
+    body = fixture_client.get("/releases", headers={"X-API-Key": api_key}).json()
+    assert [r["release"] for r in body] == list(reversed(POINTER.served_releases))
+    live, *past = body
+    assert (live["is_live"], live["outcome_status"], live["model_version"]) == (
+        True,
+        "unknown",
+        POINTER.model_version,
+    )
+    assert all(not r["is_live"] and r["outcome_status"] in ("so_far", "complete") for r in past)
+    assert any(r["outcome_status"] == "complete" for r in past)
+    for r in body:
+        assert r["active_loans"] > r["trouble_loans"] > 0
+        assert r["model_version"]
+        assert set(r["tier_order"]) == {"1", "2", "3", "4"}
+        assert set(r["tier_order"].values()) <= {"rule", "model"}
+
+
+def test_fixture_registry(fixture_client, api_key):
+    body = fixture_client.get("/model/registry", headers={"X-API-Key": api_key}).json()
+    assert body
+    assert [r["trained_at"] for r in body] == sorted((r["trained_at"] for r in body), reverse=True)
+    assert POINTER.model_version in {r["model_version"] for r in body}
+    for r in body:
+        assert len(r["order_defaults_model"]) == len(r["order_defaults_rule"]) == 4
