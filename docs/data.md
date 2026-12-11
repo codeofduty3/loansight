@@ -115,7 +115,7 @@ One run builds release t's snapshot and refreshes `loan_outcomes` for the four r
 
 ### `gold/loan_snapshots`
 
-Everything the model and the app may know about a loan at release t, and nothing later. Column order is `SNAPSHOT_COLUMNS` in [`features.py`](../common/loansight_common/features.py). Behavior windows look back 36 months (t−35 … t, including t); `months_since_*` cap at 36 when the event never happened in the window.
+Everything the model and the app may know about a loan at release t, and nothing later. Column order is `SNAPSHOT_COLUMNS` in [`features.py`](../common/loansight_common/features.py). Behavior windows look back 36 months (t−35 … t, including t); `months_since_*` cap at 36 when the event never happened in the window. The five rows marked **Planned (D4)** are inputs of the payment-trouble model `L_trouble_v2` ([model.md 4.2.1](model.md#421-the-six-l_trouble_v2-changes)), added by the one-list design of Dec 11, 2026; they are defined as tested in [`within_tier_v2_r2.py`](../risk/analysis/queue_v2_r2/within_tier_v2_r2.py) and are not in `SNAPSHOT_COLUMNS` or `schemas.py` yet.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -158,6 +158,11 @@ Everything the model and the app may know about a loan at release t, and nothing
 | `current_interest_rate` | decimal | Rate at t, % |
 | `rate_change` | decimal | `current_interest_rate` − `orig_interest_rate` |
 | `current_upb` | decimal | Balance at t, $ |
+| `consec_late` | int | **Planned (D4).** Months late in a row at t: months since the last current month (field 40 = 0) when 30+ days late at t, capped at 36; 0 when current |
+| `worst_dq_12m` | int | **Planned (D4).** Highest field 40 in t−11 … t, capped at 6; 0 when never late |
+| `cures_36m` | int | **Planned (D4).** Months in the 36-month window that are current right after a late month |
+| `forb_months_12m` | int | **Planned (D4).** Months with `borrower_assistance = 'F'` in t−11 … t |
+| `servicer` | string | **Planned (D4).** Servicer name at t (field 6); null when blank |
 
 ### `gold/loan_outcomes`
 
