@@ -88,7 +88,7 @@ Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during th
 | Part | Real? | How it's made |
 |---|---|---|
 | Loans and monthly history | Yes | 20% sample, picked by MD5 of the loan ID, so a rebuild picks the same loans |
-| Snapshot features, outcomes, rules R1–R4 and R9, tiers, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4 |
+| Snapshot features, outcomes, rules R1–R4 and R9, tiers, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4; the rules, tiers, `tier_reason` and the trouble list's order come from [`risk/loansight_risk/rules.py`](../../risk/loansight_risk/rules.py) |
 | Which loans | **Not a random sample** | Of the loans active in June 2025, 1,500 that were 30+ days late or in forbearance in some month from June 2024 to June 2026 and 2,500 that never were, plus 300 that left the book before June 2025. Payment trouble is oversampled so both lists have rows |
 | Hidden-risk list size | **Not production** | Top 4% of clean loans (production: 0.5%), so the 50-loan review queue can fill |
 | `pd_raw`, `pd_calibrated`, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs, not the R2 model |

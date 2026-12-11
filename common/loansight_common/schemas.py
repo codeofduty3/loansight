@@ -345,8 +345,10 @@ WATCHLIST = Table(
         _col(
             "rank",
             INT,
-            "Order in the list: trouble by tier, most recent late payment, then lowest credit score; "
-            "hidden by rank_in_clean",
+            "Order in the list: trouble by tier, then (tier 1) most months behind first, (tier 2) in "
+            "forbearance first then most late months in the last 12, or (tier 4) most late months in the "
+            "last 12 first, then most recent late payment and lowest credit score "
+            "(risk/loansight_risk/rules.py); hidden by rank_in_clean",
         ),
         _col("tier", INT, "Trouble list only; null for hidden", null=True, values=TIERS),
         _col("pd_calibrated", DEC, "Hidden list only, when scorer is model; null otherwise", null=True),

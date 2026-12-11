@@ -177,7 +177,7 @@ rates(
 )
 
 # 4. Order within a tier: defaults caught near the top.
-TIE = "since_late, score, hash(loan_id)"
+TIE = "since_late, score, loan_id"  # score 9999 = missing, so last: the same order as rules.py
 NEW = "CASE WHEN tier = 2 THEN -forb_now END, CASE WHEN tier = 4 THEN -late_12m END"
 ORDERS = {
     "current": f"tier, {TIE}",
