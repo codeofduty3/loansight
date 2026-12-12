@@ -161,6 +161,23 @@ as it was.
 | `rag_refresh` with the glossary added | true | 123 | 184 | The glossary's 118 fields, as 123 chunks |
 | The next `rag_refresh` | false | 0 | 307 | No page or file changed |
 
+**How the Risk Explainer searches it.** The search queries are built in code from the loan's flag, never by
+the LLM ([`graph.py`](../ai/loansight_ai/agents/graph.py), `retrieve`). Every loan gets one search for its
+tier (`TIER_TOPICS`, 3 passages). A loan in a tier ordered by the model also gets one search per driver
+(`DRIVER_TOPICS`, 2 passages each), at most 4 drivers. The explanation gets at most 6 distinct passages and
+cites the tier passages in a `driver_explanations` item with `feature` `tier`. The top 3 passages below are from
+the index of 2026-12-12 (`c7eecde6b767`).
+
+| Tier | Topics | Query | Top 3 passages |
+|---|---|---|---|
+| 1: 60+ days late now | `delinquency`, `workout` | 60 or more days delinquent, workout options | D2-3.1-01 (2), D2-2-02 |
+| 2: 30 days late now | `delinquency`, `workout` | 30 days delinquent, workout options | D2-3.1-01 (3) |
+| 3: in forbearance now or in the last 6 months | `forbearance`, `workout` | forbearance plan, workout options after forbearance | D2-3.2-01 (3) |
+| 4: current now, late in the last 12 months | `delinquency` | borrower current after a recent delinquency, preventing default | A4-2.1-01, D2-1-01 (2) |
+
+Every tier's passages come from the Servicing Guide. Of the driver queries, only first-time homebuyer ranks a
+glossary passage (field 26) in its top 2; the others return Selling Guide passages.
+
 | Setting | Value | Why |
 |---|---|---|
 | Chunk size | 220 words, 40 words of overlap | Holds one point of a subsection with its context; the overlap keeps a sentence cut at a boundary in one chunk |
@@ -172,6 +189,7 @@ as it was.
 | Proposal 5.5 | As built | Why |
 |---|---|---|
 | `search_guidance` returns `{doc, section, page, text, score}` | Returns `chunk_id`, `doc`, `section_id`, `title`, `url`, `text` and `score`; a glossary passage's page is in its `url` (`#page=4`) | The guides are web pages, so their passages have a URL instead of a page number. `Citation` in `openapi.yaml` has `chunk_id`, `doc`, `section_id`, `title` and `url`, with no page |
+| The payment-trouble list searches the Servicing Guide for the tier; the hidden-risk list searches the Selling Guide for the top driver | Every loan gets the tier search; a loan in a model-ordered tier also gets a search per driver | The one-list design (Dec 11) has no hidden-risk list; drivers exist only for loans a model scored |
 | Proposal 5.3: `rag_refresh` hashes the Selling Guide, Servicing Guide and glossary | It downloads the two guides each run; the glossary is read from a copy saved by hand | Fannie Mae's site answers scripts with HTTP 403 (tried on 2026-12-12). A new edition is saved over the file by hand |
 
 ## Guardrails

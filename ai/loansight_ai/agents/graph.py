@@ -12,7 +12,7 @@
            └─(entry=explain)─────────────────────────────────┐ │
                                                 load_loan ◄──┘─┘ (MCP get_loan: list, tier or score + drivers)
                                                       │
-                                                  retrieve  (MCP search_guidance, per-driver topics)
+                                                  retrieve  (MCP search_guidance: the tier, then each driver)
                                                       │
                                                    explain ◄──┐ (1 rewrite with problems)
                                                       │       │
@@ -77,6 +77,16 @@ LOAN_FACTS = (
     "outcome",
     "outcome_status",
 )
+
+# Tier -> (retrieval topics, query phrase). Proposal 5.5: the payment-trouble list searches the Servicing
+# Guide for the tier (delinquency, forbearance, workout options); the query is built here, never by the LLM.
+# Tiers are those of docs/model.md 6.1.
+TIER_TOPICS: dict[int, tuple[list[str], str]] = {
+    1: (["delinquency", "workout"], "60 or more days delinquent, workout options"),
+    2: (["delinquency", "workout"], "30 days delinquent, workout options"),
+    3: (["forbearance", "workout"], "forbearance plan, workout options after forbearance"),
+    4: (["delinquency"], "borrower current after a recent delinquency, preventing default"),
+}
 
 # Driver -> (retrieval topics, query phrase). Value-specific phrases for categorical drivers.
 DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
@@ -399,6 +409,13 @@ class LoanSightAgents:
     async def retrieve(self, state: AgentState) -> AgentState:
         drivers = state["flag"]["drivers"][:4]
         calls = []
+        if tier := TIER_TOPICS.get(state["flag"]["tier"]):
+            topics, phrase = tier
+            calls.append(
+                self.data.call(
+                    "search_guidance", query=phrase, k=3, topics=topics, trace_id=state["trace_id"]
+                )
+            )
         for d in drivers:
             spec = DRIVER_TOPICS.get(d["feature"])
             if not spec:

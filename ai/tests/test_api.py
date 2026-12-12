@@ -97,7 +97,9 @@ def test_explain_contract(client):
     assert body["citations"]
     for c in body["citations"]:
         assert set(c) == {"chunk_id", "doc", "section_id", "title", "url"}
-        assert c["url"].startswith("https://selling-guide.fanniemae.com")
+        assert c["url"].startswith(
+            ("https://selling-guide.fanniemae.com", "https://servicing-guide.fanniemae.com")
+        )
 
 
 def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
