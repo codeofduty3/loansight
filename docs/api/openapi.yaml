@@ -9,6 +9,8 @@ info:
 
     **Data behind the endpoints**
     - The list, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in `serving/current.json`.
+      The API reads `current.json` at startup and every 15 minutes. A new file is downloaded and checked (size, SHA-256, served releases)
+      before it replaces the live one, so the live release changes without a restart and a bad file leaves the previous release live.
     - A loan not on the list is read from the full gold tables in S3 (about 1–3 seconds).
     - Review decisions and LLM call logs are in SQLite on the API instance.
 
@@ -397,6 +399,7 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/Release'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ServingUnavailable'}
 
   /model/registry:
     get:
@@ -412,6 +415,7 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/ModelVersion'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ServingUnavailable'}
 
   /health:
     get:
@@ -460,6 +464,11 @@ components:
           schema: {$ref: '#/components/schemas/Error'}
     Invalid:
       description: Invalid parameter or body
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ServingUnavailable:
+      description: No serving file is loaded yet (`/health` reports `serving_file` `missing`)
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
@@ -1026,6 +1035,12 @@ components:
     Health:
       type: object
       required: [status]
+      description: |
+        `down` (HTTP 503) when no serving file is loaded or it can't be queried; `degraded` when S3 is
+        unreachable, SQLite fails or no LLM provider key is set; `ok` otherwise. `s3` is left out when
+        the API has no bucket to check (a local serving pointer and no `LOANSIGHT_S3_BUCKET`).
+        `llm` reflects the provider keys, without calling a model: `ok` (Groq), `fallback` (OpenRouter only)
+        or `unavailable` (neither; the agents return their template answers).
       properties:
         status: {type: string, enum: [ok, degraded, down]}
         live_release: {$ref: '#/components/schemas/ReleaseMonth'}

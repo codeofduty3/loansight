@@ -8,7 +8,7 @@ Built by scripts, not by hand, so they can be regenerated when the schema change
 
 ## Serving file fixture
 
-Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. The API's and the AI service's default `LOANSIGHT_SERVING_POINTER` is `tests/fixtures/serving/current.json`; `ai/tests/test_fixture.py` runs the MCP tools and agents on it.
+Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. It is the default `LOANSIGHT_SERVING_POINTER` of the API (`../tests/fixtures/serving/current.json`, relative to `api/`, where `make api` starts it) and of the AI service; `api/tests/test_fixture_file.py` runs the API on it and `ai/tests/test_fixture.py` the MCP tools and agents.
 
 ### Get it
 
@@ -18,11 +18,11 @@ You need AWS credentials that can read `loansight/dvc/` in the `damg7245-codeofd
 make fixture-pull
 ```
 
-It downloads the `.duckdb` that `loansight_fixture.duckdb.dvc` names from the DVC remote `s3://damg7245-codeofduty3/loansight/dvc/` (3.4 MB). Run it again after you pull a commit that changes the `.dvc` file. Without the file, `common/tests/test_fixture.py` skips with a message that says to run this target.
+It downloads the `.duckdb` that `loansight_fixture.duckdb.dvc` names from the DVC remote `s3://damg7245-codeofduty3/loansight/dvc/` (3.7 MB). Run it again after you pull a commit that changes the `.dvc` file. Without the file, `common/tests/test_fixture.py`, `ai/tests/test_fixture.py` and `api/tests/test_fixture_file.py` skip with a message that says to run this target.
 
 In S3 the remote looks like `files/md5/1e/aa7f8b…`: DVC names each file by its MD5, so the folder has no file names. The `.dvc` file in Git is what says which object is the fixture. The remote is private: the bucket's policy makes only `lantern/` public (another project's files), so don't put LoanSight files there. Fannie Mae data isn't ours to publish.
 
-CI pulls the fixture the same way before it runs the `common` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS through GitHub OIDC as the read-only role `loansight-ci-dvc-read`, whose ARN is in the repo variable `AWS_CI_ROLE_ARN`; [`infra/bootstrap/dvc_access.sh`](../../infra/bootstrap/dvc_access.sh) creates both. Without that variable, CI skips the pull and the fixture tests.
+CI pulls the fixture the same way before it runs the `common`, `ai` and `api` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS through GitHub OIDC as the read-only role `loansight-ci-dvc-read`, whose ARN is in the repo variable `AWS_CI_ROLE_ARN`; [`infra/bootstrap/dvc_access.sh`](../../infra/bootstrap/dvc_access.sh) creates both. Without that variable, CI skips the pull and the fixture tests.
 
 ### Rebuild it
 
