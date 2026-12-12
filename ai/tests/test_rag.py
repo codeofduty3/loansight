@@ -13,7 +13,7 @@ import yaml
 from loansight_ai.config import Settings
 from loansight_ai.rag import ingest as ingest_module
 from loansight_ai.rag.index import GuidanceIndex
-from loansight_ai.rag.ingest import chunk_words, ingest, rag_refresh
+from loansight_ai.rag.ingest import chunk_words, ingest, parse_glossary, rag_refresh
 from tests.fakes import HashEmbedder
 
 CORPUS = {
@@ -222,3 +222,119 @@ def test_rag_refresh_keeps_the_index_when_a_page_cannot_be_fetched(tmp_path, cor
         json.loads((tmp_path / "rag" / "current.json").read_text())["corpus_version"]
         == first["corpus_version"]
     )
+
+
+# ------------------------------------------------------------------------------ glossary (PDF)
+HEADER = (
+    "Single-Family Loan Performance Dataset and Credit Risk Transfer - Glossary and File Layout\n"
+    "Field\nPosition Field Name Description Enumerations\nType Max Length"
+)
+
+
+def row(pos: str, name: str, desc: str) -> str:
+    """One line of the column layout: position, Field Name cell, Description cell."""
+    return f"{'':6}{pos:<4}{name:<28}{desc}"
+
+
+# What pypdf returns for a two-page glossary: (reading order, column layout) per page. Field 2's name cell
+# wraps below its number and its enumeration "3 = ..." must not start field 3; field 3's number stands alone
+# in reading order and its name wraps above. Each page ends with the footer that carries the edition date.
+GLOSSARY_PAGES = [
+    (
+        f"{HEADER}\n1 Loan Identifier A unique identifier for the mortgage loan. √ √ √ ALPHA-NUMERIC X(12)\n"
+        "2 Current Loan Delinquency Status The number of months the obligor is delinquent.\n00 = Current\n"
+        "3 = Three months √ √ √ ALPHA-NUMERIC X(2)\n© 2026 Fannie Mae Page 1 of 2 11/9/2026",
+        "\n".join(
+            [
+                row("1", "Loan Identifier", "A unique identifier for the mortgage loan."),
+                row("2", "Current Loan Delinquency", "The number of months the obligor is delinquent."),
+                row("", "Status", "3 = Three months"),
+            ]
+        ),
+    ),
+    (
+        f"{HEADER}\n3\nMetropolitan Statistical Area\n(MSA)\nThe numeric MSA code for the property. "
+        "√ √ √ ALPHA-NUMERIC X(5) © 2026 Fannie Mae Page 2 of 2 11/9/2026",
+        "\n".join(
+            [
+                row("", "Metropolitan Statistical", "The numeric MSA code"),
+                row("3", "Area (MSA)", "for the property."),
+            ]
+        ),
+    ),
+]
+GLOSSARY = {
+    "doc": "Loan Performance Glossary",
+    "id": "GLOSSARY",
+    "url": "https://glossary.example/display",
+    "file": "glossary.pdf",
+    "topics": {2: ["delinquency"]},
+}
+
+
+def test_glossary_splits_into_one_entry_per_field():
+    date, fields = parse_glossary(GLOSSARY_PAGES)
+    assert date == "11/09/2026"
+    assert fields == [
+        (
+            1,
+            1,
+            "Loan Identifier",
+            "Loan Identifier A unique identifier for the mortgage loan. ALPHA-NUMERIC X(12)",
+        ),
+        (
+            2,
+            1,
+            "Current Loan Delinquency Status",
+            "Current Loan Delinquency Status The number of months the obligor is delinquent. 00 = Current "
+            "3 = Three months ALPHA-NUMERIC X(2)",
+        ),
+        (
+            3,
+            2,
+            "Metropolitan Statistical Area (MSA)",
+            "Metropolitan Statistical Area (MSA) The numeric MSA code for the property. ALPHA-NUMERIC X(5)",
+        ),
+    ]
+    # Without the column layout, the name is the text before the description starts.
+    _, fields = parse_glossary([(plain, "") for plain, _ in GLOSSARY_PAGES])
+    assert [f[2] for f in fields] == [
+        "Loan Identifier",
+        "Current Loan Delinquency Status",
+        "Metropolitan Statistical Area (MSA)",
+    ]
+
+
+def test_glossary_is_indexed_by_field_and_cited_by_page(tmp_path, corpus, monkeypatch):
+    c = yaml.safe_load(corpus.read_text())
+    c["sources"].append(GLOSSARY)
+    corpus.write_text(yaml.safe_dump(c))
+    (tmp_path / "rag" / "raw" / "glossary.pdf").write_bytes(b"%PDF")
+    monkeypatch.setattr(ingest_module, "read_pdf_pages", lambda path: GLOSSARY_PAGES)
+    emb = CountingEmbedder()
+    first = run(tmp_path, corpus, emb)
+    chunks = pd.read_parquet(tmp_path / "rag" / first["corpus_version"] / "chunks.parquet")
+    g = chunks[chunks.doc == "Loan Performance Glossary"].set_index("chunk_id")
+    assert list(g.index) == ["GLOSSARY-1#0", "GLOSSARY-2#0", "GLOSSARY-3#0"]
+    assert list(g.section_id) == ["Field 1", "Field 2", "Field 3"]
+    assert g.title["GLOSSARY-2#0"] == "Current Loan Delinquency Status"
+    assert g.url["GLOSSARY-3#0"] == "https://glossary.example/display#page=2"
+    assert [list(t) for t in g.topics] == [[], ["delinquency"], []]
+    assert set(g.effective_date) == {"11/09/2026"}
+    assert g.text["GLOSSARY-1#0"].startswith("Loan Performance Glossary field 1: Loan Identifier")
+
+    hits = GuidanceIndex.load(tmp_path / "rag", HashEmbedder()).search(
+        "months delinquent", topics=["delinquency"]
+    )
+    assert [h.section_id for h in hits] == ["Field 2"]
+    second = run(tmp_path, corpus, emb)
+    assert (second["changed"], second["embedded"]) == (False, 0)
+
+
+def test_missing_glossary_file_stops_the_build(tmp_path, corpus):
+    c = yaml.safe_load(corpus.read_text())
+    c["sources"].append(GLOSSARY)
+    corpus.write_text(yaml.safe_dump(c))
+    with pytest.raises(FileNotFoundError, match="save the PDF there"):
+        run(tmp_path, corpus, CountingEmbedder())
+    assert not (tmp_path / "rag" / "current.json").exists()

@@ -1,4 +1,4 @@
-# RAG corpus: the Fannie Mae guide sections the Risk Explainer may cite, one entry per guide.
+# RAG corpus: the Fannie Mae sources the Risk Explainer may cite, one entry per guide or document.
 # URLs come from each guide's own table of contents. `doc` is the name a citation shows (openapi.yaml Citation.doc).
 # Selling Guide topics map model drivers to sections (agents/graph.py DRIVER_TOPICS); Servicing Guide topics are
 # the payment-trouble tiers: delinquency (tiers 1, 2 and 4), forbearance (tier 3) and workout options (proposal 5.5).
@@ -66,3 +66,32 @@ sources:
       - id: D2-3.2-06
         path: /svc/d2-3.2-06/fannie-mae-flex-modification
         topics: [workout]
+  # Single-Family Loan Performance Dataset and CRT Glossary and File Layout (11/9/2026 edition), one chunk per
+  # field. Its site blocks scripts, so the PDF is saved by hand as rag/raw/<file> and isn't committed; citations
+  # link to `url` and the field's page. topics: field position -> topics; fields not listed have none.
+  - doc: Loan Performance Glossary
+    id: GLOSSARY
+    url: https://capitalmarkets.fanniemae.com/media/6931/display
+    file: glossary.pdf
+    topics:
+      20: [ltv]  # Original Loan to Value Ratio (LTV)
+      21: [ltv]  # Original Combined Loan to Value Ratio (CLTV)
+      23: [dti]  # Debt-To-Income (DTI)
+      24: [credit_score]  # Borrower Credit Score at Origination
+      25: [credit_score]  # Co-Borrower Credit Score at Origination
+      26: [first_time_homebuyer]  # First Time Home Buyer Indicator
+      27: [loan_purpose, cash_out]  # Loan Purpose
+      28: [property_type]  # Property Type
+      30: [occupancy]  # Occupancy Status
+      34: [mortgage_insurance]  # Mortgage Insurance Percentage
+      40: [delinquency]  # Current Loan Delinquency Status
+      41: [delinquency]  # Loan Payment History
+      42: [workout]  # Modification Flag
+      51: [delinquency]  # Last Paid Installment Date
+      73: [mortgage_insurance]  # Mortgage Insurance Type
+      79: [special_program]  # Special Eligibility Program
+      102: [forbearance, workout]  # Borrower Assistance Plan
+      106: [workout]  # Alternative Delinquency Resolution
+      107: [workout]  # Alternative Delinquency Resolution Count
+      108: [workout]  # Total Deferral Amount
+      109: [workout]  # Payment Deferral Modification Event Indicator
