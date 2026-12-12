@@ -51,6 +51,23 @@ async def test_analyst_happy_path(env):
     assert "TABLE portfolio_summary" in system  # schema came from MCP schema_overview
     assert f"Live release: {LIVE}" in system
     assert f"DATE '{LIVE}-01'" in system
+    assert s["release"] == LIVE
+
+
+async def test_analyst_uses_the_requested_release(env):
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
+    s = await a.ask("How many active loans are there by state?", "t-1r", release=RELEASES[0])
+    assert s["release"] == RELEASES[0]
+    assert f"release_month = DATE '{RELEASES[0]}-01'" in llm.calls["plan_sql"][0]["system"]
+
+
+async def test_release_not_served(env):
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL]})
+    s = await a.ask("How many active loans are there by state?", "t-1s", release="2019-03")
+    assert s["status"] == "answered"
+    assert s.get("grounded") is None
+    assert "not served" in s["answer"]
+    assert "plan_sql" not in llm.calls
 
 
 def test_analyst_prompt_names_only_tables_from_common():
@@ -62,6 +79,10 @@ def test_analyst_prompt_names_only_tables_from_common():
 
 def test_router_keeps_review_queue_out_of_scope():
     assert "review queue" in prompts.ROUTER_SYSTEM
+
+
+def test_router_sends_a_loan_question_without_an_id_to_the_explainer():
+    assert "gives no loan ID: the assistant then asks for the ID" in prompts.ROUTER_SYSTEM
 
 
 async def test_each_llm_call_names_its_alias_and_agent(env):
@@ -89,7 +110,8 @@ async def test_malicious_sql_from_llm_never_runs(env):
     evil = SQLPlan(sql="DROP TABLE listed_loans")
     a, _ = agents(env, {"route": [ANALYST], "plan_sql": [evil]})
     s = await a.ask("count loans", "t-3")
-    assert s["status"] == "fallback"
+    assert s["status"] == "error"  # openapi.yaml: the query could not be built after 3 attempts
+    assert s["sql_result"]["sql_executed"] == "DROP TABLE listed_loans"  # the last SQL tried, for review
     assert len(s["sql_failures"]) == 3
     assert all(f["error_code"] == "not_select" for f in s["sql_failures"])
     assert service.run_sql("SELECT count(*) FROM listed_loans")["rows"][0][0] == 8  # table intact
@@ -110,7 +132,7 @@ async def test_guardrail_blocks_before_any_llm_call(env):
     a, llm = agents(env, {})
     s = await a.ask("What is the default rate by race?", "t-5")
     assert s["status"] == "refused"
-    assert s["route"] == "guardrail:protected_attribute"
+    assert s["route"] == "guardrail"
     assert not llm.calls
 
 
@@ -248,7 +270,8 @@ async def test_explain_an_earlier_release(env):
 async def test_explainer_route_without_loan_id_asks_for_it(env):
     a, llm = agents(env, {"route": [RouteDecision(route="explainer", confidence=0.9, reason="one loan")]})
     s = await a.ask("How risky is a loan with a 700 credit score?", "t-11")
-    assert s["status"] == "clarify"
+    assert s["status"] == "answered"
+    assert s.get("grounded") is None  # no narrative was generated
     assert "loan ID" in s["answer"]
     assert "explain" not in llm.calls  # nothing to explain without a loan; no scoring of profiles
 
@@ -256,7 +279,8 @@ async def test_explainer_route_without_loan_id_asks_for_it(env):
 async def test_unknown_loan_id(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
     s = await a.ask("Explain loan 999999999999", "t-11b")
-    assert s["status"] == "clarify"
+    assert s["status"] == "answered"
+    assert s.get("grounded") is None
     assert "no loan" in s["answer"]
     assert not llm.calls
 
@@ -264,7 +288,7 @@ async def test_unknown_loan_id(env):
 async def test_loan_not_on_the_list(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
     s = await a.explain("t-11c", loan_id=UNLISTED)
-    assert s["status"] == "clarify"
+    assert s["status"] == "answered"
     assert s["lookup_error"] == "not_listed"
     assert "not on the payment-trouble list" in s["answer"]
     assert not llm.calls
