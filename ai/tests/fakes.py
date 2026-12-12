@@ -117,6 +117,16 @@ GUIDE = [
         "Cash-out refinance transactions have eligibility requirements including maximum LTV ratios.",
     ),
 ]
+SERVICING_GUIDE = [
+    (
+        "D2-3.1-01#0",
+        "D2-3.1-01",
+        "Determining the Appropriate Workout Option",
+        ["delinquency", "workout"],
+        "When a borrower is 60 or more days delinquent the servicer must evaluate the borrower for workout "
+        "options.",
+    ),
+]
 
 
 def build_environment(root: Path, *, gold: bool = False) -> Settings:
@@ -136,16 +146,20 @@ def build_environment(root: Path, *, gold: bool = False) -> Settings:
         [
             {
                 "chunk_id": c,
-                "doc": "Selling Guide",
+                "doc": doc,
                 "section_id": s,
                 "title": t,
-                "url": f"https://selling-guide.fanniemae.com/sel/{s.lower()}",
+                "url": f"{site}/{s.lower()}",
                 "effective_date": None,
                 "topics": topics,
                 "text": f"{s} {t}: {text}",
                 "content_hash": c,
             }
-            for c, s, t, topics, text in GUIDE
+            for doc, site, guide in (
+                ("Selling Guide", "https://selling-guide.fanniemae.com/sel", GUIDE),
+                ("Servicing Guide", "https://servicing-guide.fanniemae.com/svc", SERVICING_GUIDE),
+            )
+            for c, s, t, topics, text in guide
         ]
     )
     d = settings.rag_dir / "test"

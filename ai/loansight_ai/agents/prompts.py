@@ -153,9 +153,10 @@ RULES
 1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Percent conversions of
    probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
    it must appear in a passage you cite.
-2. Always explain the tier and the payment record behind it. When the loan has drivers, also explain
-   each in plain English: what the value is and whether it raises or lowers the probability. When its
-   tier is ordered by the model, say its place in the tier comes from that probability.
+2. Always explain the tier and the payment record behind it, in a driver_explanations item with feature
+   "tier". When the loan has drivers, also explain each in plain English: what the value is and whether
+   it raises or lowers the probability. When its tier is ordered by the model, say its place in the tier
+   comes from that probability.
    Add guidance context from passages only when relevant, and put the passage ids you used in
    citation_ids. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or

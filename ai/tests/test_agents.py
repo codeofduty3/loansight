@@ -185,6 +185,29 @@ async def test_explain_loan_with_citations(env):
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
 
 
+def tier_explanation(system: str, user: str) -> dict:
+    p = json.loads(user.split("\n\nYour previous")[0])
+    return {
+        "narrative": f"The loan is in tier {p['flag']['tier']}: {p['flag']['tier_reason']}.",
+        "driver_explanations": [
+            {
+                "feature": "tier",
+                "explanation": "The servicer evaluates a borrower this far behind for workout options.",
+                "citation_ids": [x["id"] for x in p["passages"]],
+            }
+        ],
+        "confidence": "high",
+    }
+
+
+async def test_rule_ordered_loan_cites_the_servicing_guide_for_its_tier(env):
+    a, _ = agents(env, {"explain": [tier_explanation]})
+    s = await a.explain("t-8c", loan_id=TROUBLE_1)
+    assert s["status"] == "answered"
+    assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["drivers"]) == (1, "rule", [])
+    assert [c.doc for c in citations(s)] == ["Servicing Guide"]  # the tier search; no drivers to search
+
+
 async def test_explainer_uses_the_stored_flag_and_drivers(env):
     _settings, service = env
     stored = service.run_sql(
