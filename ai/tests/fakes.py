@@ -136,7 +136,7 @@ def build_environment(root: Path, *, gold: bool = False) -> Settings:
         [
             {
                 "chunk_id": c,
-                "doc": "Fannie Mae Selling Guide",
+                "doc": "Selling Guide",
                 "section_id": s,
                 "title": t,
                 "url": f"https://selling-guide.fanniemae.com/sel/{s.lower()}",
@@ -148,7 +148,7 @@ def build_environment(root: Path, *, gold: bool = False) -> Settings:
             for c, s, t, topics, text in GUIDE
         ]
     )
-    d = settings.rag_dir / "corpus_test"
+    d = settings.rag_dir / "test"
     d.mkdir(parents=True)
     chunks.to_parquet(d / "chunks.parquet", index=False)
     np.save(d / "embeddings.npy", HashEmbedder().embed_passages(chunks.text.tolist()))
