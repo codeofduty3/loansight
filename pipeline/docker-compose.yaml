@@ -61,12 +61,13 @@ services:
     <<: *airflow-common
     user: "0:0"
     entrypoint: /bin/bash
+    # As root, the `airflow` console script misses /home/airflow/.local; `python -m airflow` works.
     command:
       - -c
       - |
         mkdir -p /opt/shared/landing /opt/shared/staging /opt/shared/drop/fannie_mae /opt/airflow/logs
         chown -R "${AIRFLOW_UID:-50000}:0" /opt/shared /opt/airflow/logs
-        airflow db migrate
+        python -m airflow db migrate
 
   airflow-apiserver:
     <<: *airflow-common
