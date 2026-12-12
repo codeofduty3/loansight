@@ -1,8 +1,8 @@
-"""Build the guidance index from the Selling Guide sections listed in corpus.yaml.
+"""Build the guidance index from the Selling Guide and Servicing Guide sections listed in corpus.yaml.
 
 Pipeline: fetch (cached HTML, polite delay) -> extract ``#topic_content`` -> split by subsection
 headings -> word-bounded chunks with overlap -> embed (reusing vectors of unchanged chunks by content
-hash) -> write a new corpus version -> flip ``rag/current.json`` atomically.
+hash) -> write ``rag/{corpus_version}/`` -> flip ``rag/current.json`` atomically.
 
 Re-running with unchanged sources is a no-op ("corpus unchanged"), which is what the weekly
 ``embed_corpus`` Airflow task relies on.
@@ -56,7 +56,7 @@ def fetch(url: str, cache: Path, refresh: bool) -> str:
 
 
 def parse_section(html: str) -> tuple[str, str | None, list[tuple[str, str]]]:
-    """Return (title, effective_date, [(subheading, text), ...]) from a Selling Guide page."""
+    """Return (title, effective_date, [(subheading, text), ...]) from a Selling or Servicing Guide page."""
     soup = BeautifulSoup(html, "html.parser")
     content = soup.select_one("#topic_content")
     if content is None:
@@ -101,8 +101,12 @@ def chunk_words(text: str, size: int = CHUNK_WORDS, overlap: int = OVERLAP_WORDS
 
 def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
     rows = []
-    for sec in corpus["sections"]:
-        url = corpus["base_url"] + sec["path"]
+    sections = [(src, sec) for src in corpus["sources"] for sec in src["sections"]]
+    ids = [sec["id"] for _, sec in sections]
+    if len(ids) != len(set(ids)):
+        raise ValueError("section ids must be unique across guides: they name the cached page and the chunks")
+    for src, sec in sections:
+        url = src["base_url"] + sec["path"]
         html = fetch(url, raw_dir / f"{sec['id']}.html", refresh)
         title, date, parts = parse_section(html)
         n = 0
@@ -112,7 +116,7 @@ def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
                 rows.append(
                     {
                         "chunk_id": f"{sec['id']}#{n}",
-                        "doc": "Fannie Mae Selling Guide",
+                        "doc": src["doc"],
                         "section_id": sec["id"],
                         "title": f"{title} - {sub}" if sub != "Overview" else title,
                         "url": url,
@@ -123,7 +127,7 @@ def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
                     }
                 )
                 n += 1
-        log.info("%s %s: %d chunks", sec["id"], title, n)
+        log.info("%s %s %s: %d chunks", src["doc"], sec["id"], title, n)
     if not rows:
         raise RuntimeError("corpus produced no chunks")
     return pd.DataFrame(rows)
@@ -167,7 +171,7 @@ def ingest(
         log.info("corpus unchanged (%s)", version)
         return json.loads(ptr.read_text())
     emb = embed_with_cache(chunks, rag_dir, embedder, model_name)
-    d = rag_dir / f"corpus_{version}"
+    d = rag_dir / version
     d.mkdir(parents=True, exist_ok=True)
     chunks.to_parquet(d / "chunks.parquet", index=False)
     np.save(d / "embeddings.npy", emb)

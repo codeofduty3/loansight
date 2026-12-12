@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; the other sections are filled in as the work lands
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) written except the glossary and `rag_refresh`; the other sections are filled in as the work lands
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -98,11 +98,52 @@ whenever the fixture has been pulled.
 
 ## Guidance index (RAG)
 
-_TODO (A4, #28): The guidance corpus and how it's indexed and searched. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+_TODO (A4, #28): the glossary and the `rag_refresh` task. The rest of this section is as built._
+
+The guidance index holds passages from Fannie Mae's Selling Guide and Servicing Guide, embedded so the Risk
+Explainer can cite the ones that fit a loan. The agents reach it only through the `search_guidance` MCP tool
+([MCP tools](#mcp-tools)). Code: [`ai/loansight_ai/rag/`](../ai/loansight_ai/rag/) (`corpus.yaml` the sources,
+`ingest.py` the build, `index.py` the search).
+
+**Sources.** [`corpus.yaml`](../ai/loansight_ai/rag/corpus.yaml) lists each guide, with the name a citation
+shows (`doc`) and its site, then the guide's sections. Each section has topics, which `search_guidance` can
+filter on. Counts are from the build on 2026-12-12 (`corpus_version` `91a99d50aff4`: 182 chunks from 19
+sections).
+
+| Guide (`doc`) | Sections | Topics | Chunks |
+|---|---|---|---|
+| `Selling Guide` | Credit scores (B3-5.1-01, B3-5.1-02), debt-to-income (B3-6-02), loan-to-value (B2-1.2-01), mortgage insurance (B7-1-01, B7-1-02), cash-out and limited cash-out refinance (B2-1.3-03, B2-1.3-02), occupancy (B2-1.1-01), HomeReady (B5-6-01), manufactured housing (B5-2-02) | One per model driver: `credit_score`, `dti`, `ltv`, `mortgage_insurance`, `cash_out`, `loan_purpose`, `occupancy`, `special_program`, `first_time_homebuyer`, `property_type` | 92 |
+| `Servicing Guide` | Managing delinquencies (A4-2.1-01), imminent default (D2-1-01), contacting the borrower (D2-2-02), choosing a workout option (D2-3.1-01), forbearance plan (D2-3.2-01), repayment plan (D2-3.2-02), payment deferral (D2-3.2-04), Flex Modification (D2-3.2-06) | The payment-trouble tiers: `delinquency` (tiers 1, 2 and 4), `forbearance` (tier 3), `workout` | 90 |
+
+**How a build works** (`python -m loansight_ai.rag.ingest`, from `ai/`):
+
+1. Fetch each section's page, one second apart. Pages are kept in `rag/raw/`; `--refresh` downloads them again.
+2. Take the page's `#topic_content`, split it at its subheadings and drop the in-page navigation. The page's
+   title line gives the section's effective date.
+3. Cut each subsection into chunks of 220 words with 40 words of overlap. A chunk starts with its section ID,
+   title and subheading, and carries `doc`, `section_id`, `title`, `url`, `effective_date`, `topics` and the
+   SHA-256 of its text (`content_hash`).
+4. `corpus_version` is a hash of the embedding model's name and every chunk's `content_hash`. If it matches
+   `rag/current.json`, the build stops there: nothing is embedded or written.
+5. Otherwise, embed only the chunks whose `content_hash` isn't in the current index, and reuse the stored
+   vectors of the rest. Vectors are reused only from an index built with the same embedding model.
+6. Write `rag/{corpus_version}/chunks.parquet` and `embeddings.npy`, then replace `rag/current.json`
+   atomically. Earlier versions stay in `rag/`.
+
+On 2026-12-12 the first build with the Servicing Guide embedded its 90 new chunks and reused the 92 Selling
+Guide vectors; a second run embedded nothing. [`ai/tests/test_rag.py`](../ai/tests/test_rag.py) checks both
+cases, and that a change to one subsection re-embeds only that passage.
 
 | Setting | Value | Why |
 |---|---|---|
-| _[Chunk size]_ | _[About 220 words, 40 words overlap]_ | _[Keeps one guide section per chunk]_ |
+| Chunk size | 220 words, 40 words of overlap | Holds one point of a subsection with its context; the overlap keeps a sentence cut at a boundary in one chunk |
+| `LOANSIGHT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` (fastembed, local ONNX, 384 dimensions) | Free, no rate limits, runs on CPU inside the API container |
+| `LOANSIGHT_RAG_DIR` | `ai/var/rag` (out of Git) | The index is built from the guides, so it isn't stored in the repo |
+| Search | Exact cosine similarity on the normalized vectors; with `topics`, only chunks that have one of them, or every chunk when none has | At a few hundred chunks this takes under a millisecond and needs no vector database |
+
+| Proposal 5.5 | As built | Why |
+|---|---|---|
+| `search_guidance` returns `{doc, section, page, text, score}` | Returns `chunk_id`, `doc`, `section_id`, `title`, `url`, `text` and `score`; no page | The guides are web pages, so a passage has a URL instead of a page number. `Citation` in `openapi.yaml` has `chunk_id`, `doc`, `section_id`, `title` and `url` |
 
 ## Guardrails
 
