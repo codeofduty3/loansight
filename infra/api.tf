@@ -120,6 +120,7 @@ resource "aws_instance" "api" {
     production_host = local.api_hosts.production
     staging_host    = local.api_hosts.staging
     acme_email      = var.acme_email != "" ? var.acme_email : var.alert_email
+    log_group       = aws_cloudwatch_log_group.this["api"].name
   })
 
   root_block_device {
@@ -137,7 +138,8 @@ resource "aws_instance" "api" {
   tags = { Name = "loansight-api" }
 
   # The first boot installs packages, so the route to the internet must exist first.
-  depends_on = [aws_route_table_association.public]
+  # Docker won't start a container whose log group doesn't exist.
+  depends_on = [aws_route_table_association.public, aws_cloudwatch_log_group.this]
 
   lifecycle {
     # A newer Ubuntu image must not replace a running instance; rebuild it on purpose with -replace.

@@ -80,6 +80,12 @@ variable "pipeline_image_tag" {
   default     = "staging"
 }
 
+variable "log_retention_days" {
+  description = "How long CloudWatch keeps the /loansight/* logs."
+  type        = number
+  default     = 30
+}
+
 variable "api_domain" {
   description = "Domain for the API hostnames (api.<domain>, staging-api.<domain>). Empty: <ip>.sslip.io, which resolves to the Elastic IP with no DNS setup."
   type        = string

@@ -10,6 +10,23 @@ apt-get install -y docker.io docker-compose-v2 amazon-ecr-credential-helper
 snap install aws-cli --classic
 systemctl enable docker
 
+# Every container's output goes to CloudWatch, one stream per container. "non-blocking" keeps a
+# container running if CloudWatch is slow; Docker also keeps a capped local copy for docker logs.
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "log-driver": "awslogs",
+  "log-opts": {
+    "awslogs-region": "${region}",
+    "awslogs-group": "${log_group}",
+    "tag": "{{.Name}}",
+    "mode": "non-blocking",
+    "max-buffer-size": "4m"
+  }
+}
+JSON
+systemctl restart docker
+
 # docker pulls from ECR with the instance role.
 mkdir -p /root/.docker
 cat > /root/.docker/config.json <<'JSON'

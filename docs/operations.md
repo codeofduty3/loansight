@@ -171,6 +171,30 @@ The processing disk starts at 150 GB ([`infra/variables.tf`](../infra/variables.
 
 Check: on the instance, `df -h /` shows the new size.
 
+### Read the logs
+
+Every container on both instances sends its output to CloudWatch, one stream per container, and Airflow sends its task logs there too ([`infra/logs.tf`](../infra/logs.tf)). The logs are kept 30 days and can be read while an instance is stopped. You need to be in `loansight-developers`.
+
+| Log group | Holds |
+|---|---|
+| `/loansight/processing` | Airflow, Spark and Postgres containers on the processing instance |
+| `/loansight/airflow-tasks` | Airflow task logs, one stream per task try (I2 turns this on) |
+| `/loansight/api` | Caddy and the `api-production` and `api-staging` containers |
+
+1. Follow a group live, for example during a run.
+
+   ```bash
+   aws logs tail /loansight/processing --follow
+   ```
+
+2. Or search the last day for errors.
+
+   ```bash
+   aws logs tail /loansight/api --since 1d --filter-pattern ERROR
+   ```
+
+On the instance itself, `docker compose logs` still shows recent output from Docker's capped local copy.
+
 ## Backups and restore
 
 _TODO (P2, #34): What is backed up, when, and how to restore it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._

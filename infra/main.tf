@@ -10,6 +10,7 @@
 #   github_oidc.tf OIDC provider; CI roles that read the DVC remote and push the pipeline image;
 #                  role GitHub Actions deploys the API with
 #   iam.tf         groups loansight-dvc-writers and loansight-developers, and their members
+#   logs.tf        CloudWatch log groups for both instances and Airflow tasks; who can write and read
 #   budget.tf      monthly budget with an 80% email alert
 #   imports.tf     one-time imports of the DVC access created by hand (deleted after the first apply)
 

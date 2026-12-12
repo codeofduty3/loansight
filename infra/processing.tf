@@ -89,6 +89,8 @@ resource "aws_instance" "processing" {
     ecr_registry = local.ecr_registry
     image_repo   = aws_ecr_repository.pipeline.repository_url
     image_tag    = var.pipeline_image_tag
+    region       = var.region
+    log_group    = aws_cloudwatch_log_group.this["processing"].name
   })
 
   root_block_device {
@@ -106,7 +108,8 @@ resource "aws_instance" "processing" {
   tags = { Name = "loansight-processing" }
 
   # The first boot installs packages, so the route to the internet must exist first.
-  depends_on = [aws_route_table_association.public]
+  # Docker won't start a container whose log group doesn't exist.
+  depends_on = [aws_route_table_association.public, aws_cloudwatch_log_group.this]
 
   lifecycle {
     ignore_changes = [ami]
