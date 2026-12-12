@@ -53,28 +53,28 @@ data "aws_iam_policy_document" "api" {
   statement {
     sid       = "ListDataBucket"
     actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.data.arn]
+    resources = [data.aws_s3_bucket.data.arn]
   }
   statement {
     sid     = "ReadServing"
     actions = ["s3:GetObject"]
     resources = [
-      "${aws_s3_bucket.data.arn}/serving/*",
-      "${aws_s3_bucket.data.arn}/rag/*",
-      "${aws_s3_bucket.data.arn}/gold/*",
+      "${local.data_root}/serving/*",
+      "${local.data_root}/rag/*",
+      "${local.data_root}/gold/*",
     ]
   }
   statement {
     sid       = "NoHmdaContext"
     effect    = "Deny"
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.data.arn}/gold/hmda_context/*"]
+    resources = ["${local.data_root}/gold/hmda_context/*"]
   }
   # Written after each review and nightly, read to restore on startup (P2).
   statement {
     sid       = "Backups"
     actions   = ["s3:GetObject", "s3:PutObject"]
-    resources = ["${aws_s3_bucket.data.arn}/backups/*"]
+    resources = ["${local.data_root}/backups/*"]
   }
   statement {
     sid       = "EcrLogin"
@@ -115,7 +115,8 @@ resource "aws_instance" "api" {
     region          = var.region
     ecr_registry    = local.ecr_registry
     ecr_repository  = aws_ecr_repository.api.repository_url
-    bucket          = aws_s3_bucket.data.bucket
+    bucket          = data.aws_s3_bucket.data.bucket
+    data_prefix     = var.data_prefix
     production_host = local.api_hosts.production
     staging_host    = local.api_hosts.staging
     acme_email      = var.acme_email != "" ? var.acme_email : var.alert_email

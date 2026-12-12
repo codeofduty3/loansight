@@ -3,9 +3,9 @@ output "account_id" {
   value       = data.aws_caller_identity.current.account_id
 }
 
-output "data_bucket" {
-  description = "The data bucket (S3_BUCKET in pipeline/.env)."
-  value       = aws_s3_bucket.data.bucket
+output "data_root" {
+  description = "Where LoanSight's data lives: the course bucket and the loansight/ prefix."
+  value       = "s3://${data.aws_s3_bucket.data.bucket}/${var.data_prefix}"
 }
 
 output "ecr_repository_url" {

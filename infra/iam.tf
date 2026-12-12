@@ -8,23 +8,23 @@ data "aws_iam_policy_document" "dvc_push" {
   statement {
     sid       = "ListLoansightDvc"
     actions   = ["s3:ListBucket"]
-    resources = ["arn:aws:s3:::${var.dvc_bucket}"]
+    resources = [data.aws_s3_bucket.data.arn]
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = [var.dvc_prefix, "${var.dvc_prefix}/*"]
+      values   = ["${var.data_prefix}/dvc", "${var.data_prefix}/dvc/*"]
     }
   }
   statement {
     sid       = "ReadWriteLoansightDvcObjects"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
-    resources = ["arn:aws:s3:::${var.dvc_bucket}/${var.dvc_prefix}/*"]
+    resources = ["${local.dvc_root}/*"]
   }
 }
 
 resource "aws_iam_policy" "dvc_push" {
   name        = "LoansightDvcPush"
-  description = "LoanSight DVC remote: list, read, write (no delete) under ${var.dvc_prefix}/"
+  description = "LoanSight DVC remote: list, read, write (no delete) under ${var.data_prefix}/dvc/"
   policy      = data.aws_iam_policy_document.dvc_push.json
 }
 
@@ -45,21 +45,33 @@ resource "aws_iam_group" "developers" {
 
 data "aws_iam_policy_document" "developers" {
   statement {
-    sid       = "ListDataBucket"
-    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
-    resources = [aws_s3_bucket.data.arn]
+    sid       = "ListLoansight"
+    actions   = ["s3:ListBucket"]
+    resources = [data.aws_s3_bucket.data.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = local.data_list_prefixes
+    }
   }
   statement {
     sid       = "ReadWriteData"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
-    resources = ["${aws_s3_bucket.data.arn}/*"]
+    resources = ["${local.data_root}/*"]
   }
-  # The Terraform state is changed only through Terraform, by an admin.
+  # The Terraform state is changed only through Terraform, by an admin; the DVC remote keeps
+  # every version a commit may name, so nothing in it is deleted.
   statement {
     sid       = "NoStateWrites"
     effect    = "Deny"
     actions   = ["s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.data.arn}/tfstate/*"]
+    resources = ["${local.data_root}/tfstate/*"]
+  }
+  statement {
+    sid       = "NoDvcDeletes"
+    effect    = "Deny"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${local.dvc_root}/*"]
   }
   # Push an image of an unmerged branch to test it on the processing instance (make pipeline-image).
   statement {
@@ -110,7 +122,7 @@ data "aws_iam_policy_document" "developers" {
 
 resource "aws_iam_policy" "developers" {
   name        = "LoansightDevelopers"
-  description = "LoanSight data bucket (read and write), the processing instance (start, stop, Session Manager), push loansight-pipeline"
+  description = "LoanSight data under loansight/ (read and write), the processing instance (start, stop, Session Manager), push loansight-pipeline"
   policy      = data.aws_iam_policy_document.developers.json
 }
 

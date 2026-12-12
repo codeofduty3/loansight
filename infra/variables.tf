@@ -21,9 +21,16 @@ variable "environment" {
   }
 }
 
-variable "data_bucket_name" {
-  description = "The one S3 bucket for bronze/, silver/, gold/, serving/, rag/, models/, manifests/, logs/, backups/ and tfstate/."
+variable "data_bucket" {
+  description = "The course team's existing bucket. LoanSight uses only data_prefix in it; Terraform doesn't manage the bucket itself."
   type        = string
+  default     = "damg7245-codeofduty3"
+}
+
+variable "data_prefix" {
+  description = "LoanSight's folder in data_bucket: bronze/, silver/, gold/, serving/, rag/, models/, manifests/, logs/, backups/, dvc/ and tfstate/ go under it."
+  type        = string
+  default     = "loansight"
 }
 
 variable "budget_limit_usd" {
@@ -89,16 +96,4 @@ variable "developer_users" {
   description = "Existing IAM users in loansight-developers (data bucket, processing instance) and loansight-dvc-writers (DVC remote)."
   type        = list(string)
   default     = ["jashkahan", "jsepulveda1818"]
-}
-
-variable "dvc_bucket" {
-  description = "The course team's bucket that holds the DVC remote. Not managed here; it also holds another project's lantern/ folder."
-  type        = string
-  default     = "damg7245-codeofduty3"
-}
-
-variable "dvc_prefix" {
-  description = "The DVC remote's prefix in dvc_bucket."
-  type        = string
-  default     = "loansight/dvc"
 }

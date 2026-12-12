@@ -112,7 +112,7 @@ Terraform creates the instance stopped ([`infra/processing.tf`](../infra/process
    aws ssm start-session --target "$ID"
    ```
 
-4. The first time only, fill in the settings. The first start copies the template to `/opt/loansight/pipeline/.env` and waits. Set `S3_BUCKET=loansight-team10-data` and the Fannie Mae values; leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty, because the instance role is used. Then start the service.
+4. The first time only, fill in the settings. The first start copies the template to `/opt/loansight/pipeline/.env` and waits. `S3_BUCKET=damg7245-codeofduty3` and `S3_ROOT=loansight` are already set; fill in the Fannie Mae values; leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty, because the instance role is used. Then start the service.
 
    ```bash
    sudo nano /opt/loansight/pipeline/.env

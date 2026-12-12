@@ -74,7 +74,7 @@ COMPOSE
 for env in production staging; do
   cat > "$env.env" <<ENV
 LOANSIGHT_ENV=$env
-LOANSIGHT_SERVING_POINTER=s3://${bucket}/serving/current.json
+LOANSIGHT_SERVING_POINTER=s3://${bucket}/${data_prefix}/serving/current.json
 LOANSIGHT_S3_BUCKET=${bucket}
 LOANSIGHT_SERVING_CACHE_DIR=data/serving
 LOANSIGHT_SQLITE_PATH=data/loansight.sqlite

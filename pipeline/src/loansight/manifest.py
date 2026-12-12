@@ -1,6 +1,6 @@
 """Manifests: one JSON per ingested file/year in S3, recording what was loaded.
 
-Layout under s3://<bucket>/<prefix>/_manifests/:
+Layout under s3://<bucket>/<S3_ROOT>/<S3_PREFIX>/_manifests/:
   fannie_mae/<quarter>.json                     latest ingested release of that quarter
   fannie_mae/history/<quarter>/<release>.json   every release ever ingested
   hmda/<year>.json                              latest ingested version of that year

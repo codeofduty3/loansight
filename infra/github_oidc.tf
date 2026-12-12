@@ -47,17 +47,17 @@ data "aws_iam_policy_document" "dvc_read" {
   statement {
     sid       = "ListLoansightDvc"
     actions   = ["s3:ListBucket"]
-    resources = ["arn:aws:s3:::${var.dvc_bucket}"]
+    resources = [data.aws_s3_bucket.data.arn]
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = [var.dvc_prefix, "${var.dvc_prefix}/*"]
+      values   = ["${var.data_prefix}/dvc", "${var.data_prefix}/dvc/*"]
     }
   }
   statement {
     sid       = "ReadLoansightDvcObjects"
     actions   = ["s3:GetObject"]
-    resources = ["arn:aws:s3:::${var.dvc_bucket}/${var.dvc_prefix}/*"]
+    resources = ["${local.dvc_root}/*"]
   }
 }
 

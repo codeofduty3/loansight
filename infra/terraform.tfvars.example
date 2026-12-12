@@ -1,5 +1,4 @@
 # Copy to terraform.tfvars (git-ignored) and fill in.
-data_bucket_name = "loansight-team10-data"
 alert_email      = "team@example.com"
 budget_limit_usd = 100
 # Optional: a domain you own (add A records api. and staging-api. to the Elastic IP).

@@ -139,6 +139,7 @@ def fake_s3(monkeypatch):
 def api_env(monkeypatch, tmp_path):
     monkeypatch.setenv("SHARED_DIR", str(tmp_path / "shared"))
     monkeypatch.setenv("S3_BUCKET", "loansight-test")
+    monkeypatch.delenv("S3_ROOT", raising=False)
     monkeypatch.setenv("FANNIE_TOKEN_URL", TOKEN_URL)
     monkeypatch.setenv("FANNIE_CLIENT_ID", "id")
     monkeypatch.setenv("FANNIE_CLIENT_SECRET", "secret")
@@ -247,3 +248,45 @@ def test_dag_downloads_two_at_a_time():
 
     dag = dag_module.fannie_release()
     assert dag.get_task("download_zip").max_active_tis_per_dag == 2
+
+
+def test_s3_root_puts_every_key_under_it(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "course-bucket")
+    monkeypatch.setenv("S3_ROOT", "/loansight/")
+    monkeypatch.delenv("S3_PREFIX", raising=False)
+    monkeypatch.delenv("SILVER_PREFIX", raising=False)
+    cfg = get_settings()
+    assert cfg.key("fannie_mae", "zip", "r", "2019Q1.zip") == "loansight/bronze/fannie_mae/zip/r/2019Q1.zip"
+    assert cfg.path(release.LATEST_KEY) == "loansight/manifests/latest.json"
+    assert cfg.path("gold/loans") == "loansight/gold/loans"
+    assert cfg.s3_uri("hmda") == "s3://course-bucket/loansight/bronze/hmda"
+    assert cfg.silver_s3a() == "s3a://course-bucket/loansight/silver"
+
+
+def test_without_s3_root_keys_are_unchanged(monkeypatch):
+    monkeypatch.delenv("S3_ROOT", raising=False)
+    monkeypatch.delenv("S3_PREFIX", raising=False)
+    cfg = get_settings()
+    assert cfg.key("hmda") == "bronze/hmda"
+    assert cfg.path(release.LATEST_KEY) == "manifests/latest.json"
+
+
+def test_release_run_writes_under_s3_root(api_env, fake_s3, monkeypatch):
+    monkeypatch.setenv("S3_ROOT", "loansight")
+    monkeypatch.setenv("FANNIE_QUARTERS", "2019Q1-2019Q2")
+    cfg = get_settings()
+    fake = FakeFannieApi(["2019Q1", "2019Q2"])
+
+    manifest = release.run(cfg, source_for(fake), max_parallel=2)
+
+    assert manifest is not None
+    assert sorted(fake_s3["files"]) == [
+        f"loansight/bronze/fannie_mae/zip/{RELEASE_DATE}/2019Q1.zip",
+        f"loansight/bronze/fannie_mae/zip/{RELEASE_DATE}/2019Q2.zip",
+    ]
+    assert sorted(fake_s3["json"]) == [
+        f"loansight/manifests/{RELEASE_DATE}.json",
+        "loansight/manifests/latest.json",
+    ]
+    # The next run reads the latest release from under the root, so it sees nothing new.
+    assert release.detect(cfg, source_for(fake)) is None

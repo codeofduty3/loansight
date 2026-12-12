@@ -1,6 +1,6 @@
 # Resources from proposal Section 5.3 (Infrastructure). The table of what each one is and why is in
 # docs/architecture.md (AWS resources).
-#   s3.tf          data bucket, public access block, encryption, TLS-only policy, lifecycle rules
+#   s3.tf          the existing course bucket, looked up; LoanSight uses only loansight/ in it
 #   ecr.tf         loansight-api and loansight-pipeline repositories (keep the last 10 images each)
 #   network.tf     default VPC and subnet, Ubuntu image, shared EC2 trust and Session Manager policy
 #   api.tf         API instance, Elastic IP, security group (80/443 in), IAM role; Caddy + Compose

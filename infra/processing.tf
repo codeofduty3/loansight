@@ -27,21 +27,22 @@ resource "aws_iam_role" "processing" {
 }
 
 data "aws_iam_policy_document" "processing" {
+  # The pipeline checks the bucket with HeadBucket (check_bucket), which needs ListBucket with no prefix.
   statement {
     sid       = "ListDataBucket"
     actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
-    resources = [aws_s3_bucket.data.arn]
+    resources = [data.aws_s3_bucket.data.arn]
   }
   statement {
     sid       = "ReadWriteData"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
-    resources = ["${aws_s3_bucket.data.arn}/*"]
+    resources = ["${local.data_root}/*"]
   }
   statement {
-    sid       = "NoStateWrites"
+    sid       = "NoStateOrDvcWrites"
     effect    = "Deny"
     actions   = ["s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.data.arn}/tfstate/*"]
+    resources = ["${local.data_root}/tfstate/*", "${local.dvc_root}/*"]
   }
   statement {
     sid       = "EcrLogin"

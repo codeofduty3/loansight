@@ -30,9 +30,10 @@ rebuild.
 
 ## Quick start (local PC)
 
-1. **S3 bucket and credentials.** Create a bucket (`aws s3 mb s3://loansight-team10-data`)
-   and an IAM user/role with `s3:ListBucket` on the bucket and `s3:GetObject`,
-   `s3:PutObject`, `s3:DeleteObject` on `bucket/*` (Spark deletes its temporary files).
+1. **S3 bucket and credentials.** The data goes under `loansight/` in the course bucket
+   `damg7245-codeofduty3` (`S3_BUCKET` and `S3_ROOT` in `.env.example`). Your IAM user needs
+   to be in the group `loansight-developers` ([`infra/iam.tf`](../infra/iam.tf)), which can
+   read, write and delete under `loansight/` (Spark deletes its temporary files).
 2. **Config.** `cp .env.example .env` and fill in the AWS keys, `S3_BUCKET`, and the
    Fannie Mae API values (see below). On Linux also set `AIRFLOW_UID=$(id -u)`.
 3. **Start.** `docker compose up -d --build`. The first build takes several minutes
