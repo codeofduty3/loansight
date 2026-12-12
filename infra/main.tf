@@ -13,6 +13,5 @@
 #   logs.tf        CloudWatch log groups for both instances and Airflow tasks; who can write and read
 #   parameters.tf  who can read and write the pipeline settings in Parameter Store (not the values)
 #   budget.tf      monthly budget with an 80% email alert
-#   imports.tf     one-time imports of the DVC access created by hand (deleted after the first apply)
 
 data "aws_caller_identity" "current" {}

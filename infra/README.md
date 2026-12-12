@@ -35,7 +35,7 @@ LoanSight's data, its DVC remote and this Terraform state all live under `loansi
    terraform init -backend-config="bucket=damg7245-codeofduty3"
    ```
 
-2. Apply. [`imports.tf`](imports.tf) imports the DVC access that was created by hand before Terraform (the OIDC provider, `loansight-ci-dvc-read`, `LoansightDvcPush`, `loansight-dvc-writers` and its members). In an account where those don't exist, delete `imports.tf` first.
+2. Apply. The first apply in this account (Dec 12 2026) also imported the DVC access that was created by hand before Terraform (the OIDC provider, `loansight-ci-dvc-read`, `LoansightDvcPush`, `loansight-dvc-writers` and its members), through a one-time `imports.tf` that was then deleted. In a new account Terraform creates them.
 
    ```bash
    terraform apply
