@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Processing instance written (D2 numbers; start, connect and stop from I1); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Processing instance written (D2 numbers; start, connect, first run on AWS, logs and disk from I1); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -155,21 +155,74 @@ Check: `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].
 
 If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again. If the service failed, `journalctl` in step 5 shows why; a missing tag shows as `manifest unknown` from `docker pull`.
 
-### Grow the disk
+### First run on AWS
 
-The processing disk starts at 150 GB ([`infra/variables.tf`](../infra/variables.tf), `processing_disk_gb`). Grow it when `df -h /` on the instance shows it close to full during a run. A disk can't be made smaller again, so grow it in modest steps. You need admin credentials for Terraform.
+The first time the pipeline runs on the processing instance is the backfill (D5): every quarter from 2019Q1 is downloaded and loaded, then gold is built for every past quarter-end. The steps of the backfill itself are in [Backfill](#backfill); this list covers getting the instance ready for it and running it there.
 
-1. Raise `processing_disk_gb` in `infra/terraform.tfvars`, for example to `200`.
+What you need first:
 
-2. Apply. AWS enlarges the disk in place; nothing is lost.
+- Terraform applied (I1), and your IAM user in `loansight-developers`, signed in with `aws login`.
+- The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) and Docker on your laptop.
+- Your branch based on `staging` after I1 merged, so its image has the code inside it and writes under `S3_ROOT`. If it was branched earlier, rebase it.
+- The Fannie Mae API values (`FANNIE_*`), as on your PC.
+
+1. Push an image of your branch from your laptop. It is tagged with the branch name, `/` turned into `-`; the last line printed is the command for step 3.
 
    ```bash
-   cd infra && terraform apply
+   make pipeline-image
    ```
 
-3. Restart the instance (stop, then start, as above). Ubuntu extends the filesystem to the new size when it boots.
+2. Start the instance and open a shell, as in [Start, connect and stop](#start-connect-and-stop) steps 1–3.
 
-Check: on the instance, `df -h /` shows the new size.
+3. Point the instance at your image. The first start copies the settings template to `.env` and waits.
+
+   ```bash
+   echo julio-17-backfill | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline
+   ```
+
+4. Fill in `/opt/loansight/pipeline/.env`:
+   - the `FANNIE_*` API values;
+   - `AIRFLOW_JWT_SECRET`: any long random string;
+   - leave `FANNIE_QUARTERS` unset, so the whole release loads;
+   - raise the `SPARK_*` values for the instance's 8 vCPU and 64 GB. The template's values are for a 12 GB PC, where the two largest quarters ran out of memory when loaded together. Leave about a core and a few GB for Airflow, Postgres and the operating system.
+
+   ```bash
+   sudo nano /opt/loansight/pipeline/.env
+   ```
+
+   ```bash
+   sudo systemctl restart loansight-pipeline
+   ```
+
+5. Open the Airflow UI through a port forward ([Start, connect and stop](#start-connect-and-stop) step 6), and in a second terminal follow the logs.
+
+   ```bash
+   aws logs tail /loansight/processing --follow
+   ```
+
+6. Run the backfill as in [Backfill](#backfill). On the instance the `airflow` commands run in the scheduler container:
+
+   ```bash
+   cd /opt/loansight/pipeline && sudo docker compose exec airflow-scheduler airflow dags list
+   ```
+
+   The manifests are under `loansight/` in the bucket (`s3://damg7245-codeofduty3/loansight/manifests/`). On the first run there is no `latest.json` to delete.
+
+7. While the two largest quarters (2020Q4 to 2021Q2) load, check the disk and note the peak in issue #14. If it nears full, see [Grow the disk](#grow-the-disk).
+
+   ```bash
+   df -h /
+   ```
+
+8. Stop the instance when the backfill is done. Until I2 it doesn't stop itself, and it costs about $0.50 an hour while it runs.
+
+   ```bash
+   aws ec2 stop-instances --instance-ids "$ID"
+   ```
+
+Check: `s3://damg7245-codeofduty3/loansight/manifests/` has the release's manifest with every quarter `status: ok`, and `loansight/gold/loan_snapshots/` has a `release=` folder per quarter-end.
+
+If a step fails, the error is in `/loansight/processing` or, once I2 turns on remote task logs, `/loansight/airflow-tasks`; [Backfill](#backfill) says how to rerun failed quarters.
 
 ### Read the logs
 
@@ -194,6 +247,22 @@ Every container on both instances sends its output to CloudWatch, one stream per
    ```
 
 On the instance itself, `docker compose logs` still shows recent output from Docker's capped local copy.
+
+### Grow the disk
+
+The processing disk starts at 150 GB ([`infra/variables.tf`](../infra/variables.tf), `processing_disk_gb`). Grow it when `df -h /` on the instance shows it close to full during a run. A disk can't be made smaller again, so grow it in modest steps. You need admin credentials for Terraform.
+
+1. Raise `processing_disk_gb` in `infra/terraform.tfvars`, for example to `200`.
+
+2. Apply. AWS enlarges the disk in place; nothing is lost.
+
+   ```bash
+   cd infra && terraform apply
+   ```
+
+3. Restart the instance (stop, then start, as above). Ubuntu extends the filesystem to the new size when it boots.
+
+Check: on the instance, `df -h /` shows the new size.
 
 ## Backups and restore
 
