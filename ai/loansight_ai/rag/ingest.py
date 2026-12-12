@@ -1,8 +1,11 @@
-"""Build the guidance index from the Selling Guide and Servicing Guide sections listed in corpus.yaml.
+"""Build the guidance index from the sources in corpus.yaml: Selling Guide and Servicing Guide sections,
+and the loan performance glossary (a PDF).
 
 Pipeline: fetch (cached HTML, polite delay) -> extract ``#topic_content`` -> split by subsection
 headings -> word-bounded chunks with overlap -> embed (reusing vectors of unchanged chunks by content
-hash) -> write ``rag/{corpus_version}/`` -> flip ``rag/current.json`` atomically.
+hash) -> write ``rag/{corpus_version}/`` -> flip ``rag/current.json`` atomically. The glossary is split
+into one entry per field instead. Its site blocks scripts, so it is saved by hand in ``rag/raw/`` and is
+not downloaded again; replacing the file re-embeds the fields whose text changed.
 
 Re-running with unchanged sources is a no-op ("corpus unchanged"). ``rag_refresh`` is the weekly Airflow
 task (proposal 5.3): it downloads every page again and reports whether anything changed. It has no Airflow
@@ -37,6 +40,12 @@ CHUNK_WORDS = 220
 OVERLAP_WORDS = 40
 USER_AGENT = "loansight-rag-ingest/0.1 (academic project)"
 TITLE_RE = re.compile(r"^(?P<id>[A-Z]\d[\w.\-]*),?\s+(?P<title>.*?)\s*(\((?P<date>\d{2}/\d{2}/\d{4})\))?$")
+# Glossary PDF: each page repeats the table header (ending in these words) and a footer with the edition date.
+GLOSSARY_HEADER_END = "Type Max Length"
+GLOSSARY_FOOTER_RE = re.compile(r"©\s*\d{4} Fannie Mae\s+Page \d+ of \d+\s+(?P<date>\d{1,2}/\d{1,2}/\d{4})")
+# In the column layout, a row starts with its field position and the first line of its Field Name cell.
+GLOSSARY_NAME_RE = re.compile(r"^\s+(?P<pos>\d{1,3})\s{2,}(?P<name>\S.*?)(?:\s{2,}|$)")
+DESCRIPTION_START_RE = re.compile(r"\s(?:A|An|The|For|Indicates)\s")
 
 
 def fetch(url: str, cache: Path, refresh: bool) -> str:
@@ -100,10 +109,113 @@ def chunk_words(text: str, size: int = CHUNK_WORDS, overlap: int = OVERLAP_WORDS
     return [" ".join(words[i : i + size]) for i in range(0, max(1, len(words) - overlap), step)]
 
 
+def read_pdf_pages(path: Path) -> list[tuple[str, str]]:
+    """Each page's text twice: in reading order, and in the column layout (it keeps the Field Name cell)."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(path)
+    return [(pg.extract_text() or "", pg.extract_text(extraction_mode="layout") or "") for pg in reader.pages]
+
+
+def _field_names(layout: str) -> dict[int, str]:
+    """Field name by position. A wrapped name cell continues on the lines above and below its number."""
+    lines = layout.splitlines()
+    names = {}
+    for i, line in enumerate(lines):
+        m = GLOSSARY_NAME_RE.match(line)
+        if not m:
+            continue
+        start, end = m.start("name"), m.end("name")
+        rest = line[end:]
+        stop = (
+            end + len(rest) - len(rest.lstrip()) if rest.strip() else end + 2
+        )  # where the description starts
+
+        def cell(j: int, start: int = start, stop: int = stop) -> str:
+            if j < 0 or j >= len(lines) or GLOSSARY_NAME_RE.match(lines[j]):
+                return ""
+            return lines[j][start:stop].strip()
+
+        parts = [m.group("name")]
+        j = i - 1
+        while cell(j):
+            parts.insert(0, cell(j))
+            j -= 1
+        j = i + 1
+        while cell(j):
+            parts.append(cell(j))
+            j += 1
+        names[int(m.group("pos"))] = " ".join(" ".join(parts).split())
+    return names
+
+
+def parse_glossary(pages: list[tuple[str, str]]) -> tuple[str | None, list[tuple[int, int, str, str]]]:
+    """Return (edition date, [(position, page, field name, text), ...]) from the glossary's pages.
+
+    Fields are numbered 1, 2, 3, ... in order, so a field starts at the line that begins with the next
+    number (a number alone on its line when the name cell wraps). The availability ticks are dropped.
+    """
+    date = None
+    names: dict[int, str] = {}
+    fields: list[tuple[int, int, list[str]]] = []
+    for page_no, (plain, layout) in enumerate(pages, 1):
+        names.update(_field_names(layout))
+        if m := GLOSSARY_FOOTER_RE.search(plain):
+            date = date or m.group("date")
+        body = GLOSSARY_FOOTER_RE.sub(" ", plain).split(GLOSSARY_HEADER_END, 1)[-1]
+        for line in body.splitlines():
+            s = line.strip()
+            if m := re.match(rf"{len(fields) + 1}(?:\s+(?!=)(\S.*))?$", s):
+                fields.append((len(fields) + 1, page_no, [m.group(1) or ""]))
+            elif fields and s:
+                fields[-1][2].append(s)
+    if not fields:
+        raise ValueError("glossary layout changed: no numbered fields found")
+    out = []
+    for pos, page_no, lines in fields:
+        text = " ".join(" ".join(lines).replace("√", " ").split())
+        name = names.get(pos, "")
+        if not name or not text.startswith(name):  # the layout mixed the name with the description
+            m = DESCRIPTION_START_RE.search(text)
+            name = text[: m.start()] if m else " ".join(text.split()[:4])
+        out.append((pos, page_no, name, text))
+    if date:
+        month, day, year = date.split("/")
+        date = f"{int(month):02d}/{int(day):02d}/{year}"
+    return date, out
+
+
+def glossary_rows(src: dict, raw_dir: Path) -> list[dict]:
+    path = raw_dir / src["file"]
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found: open {src['url']} in a browser and save the PDF there")
+    date, fields = parse_glossary(read_pdf_pages(path))
+    rows = []
+    for pos, page_no, name, text in fields:
+        for n, piece in enumerate(chunk_words(text)):
+            body = f"{src['doc']} field {pos}: {piece}"
+            rows.append(
+                {
+                    "chunk_id": f"{src['id']}-{pos}#{n}",
+                    "doc": src["doc"],
+                    "section_id": f"Field {pos}",
+                    "title": name,
+                    "url": f"{src['url']}#page={page_no}",
+                    "effective_date": date,
+                    "topics": list(src.get("topics", {}).get(pos, [])),
+                    "text": body,
+                    "content_hash": hashlib.sha256(body.encode()).hexdigest(),
+                }
+            )
+    log.info("%s (%s): %d fields, %d chunks", src["doc"], date, len(fields), len(rows))
+    return rows
+
+
 def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
     rows = []
-    sections = [(src, sec) for src in corpus["sources"] for sec in src["sections"]]
-    ids = [sec["id"] for _, sec in sections]
+    sections = [(src, sec) for src in corpus["sources"] for sec in src.get("sections", [])]
+    pdfs = [src for src in corpus["sources"] if "file" in src]
+    ids = [sec["id"] for _, sec in sections] + [src["id"] for src in pdfs]
     if len(ids) != len(set(ids)):
         raise ValueError("section ids must be unique across guides: they name the cached page and the chunks")
     for src, sec in sections:
@@ -129,6 +241,8 @@ def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
                 )
                 n += 1
         log.info("%s %s %s: %d chunks", src["doc"], sec["id"], title, n)
+    for src in pdfs:
+        rows.extend(glossary_rows(src, raw_dir))
     if not rows:
         raise RuntimeError("corpus produced no chunks")
     return pd.DataFrame(rows)
@@ -197,6 +311,8 @@ def rag_refresh(
     corpus_file: Path = PACKAGE_ROOT / "rag" / "corpus.yaml",
 ) -> dict:
     """Weekly Airflow task: download every source page again and rebuild only if a passage changed.
+
+    The glossary PDF is read from ``rag/raw/``, where it was saved by hand (its site blocks scripts).
 
     Returns a JSON-safe summary (``corpus_version``, ``changed``, ``embedded``, ``reused``, ``chunks``,
     ``sections``) that the DAG can pass on. A page that can't be fetched or parsed raises, and the index

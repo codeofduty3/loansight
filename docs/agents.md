@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) written except the glossary; the other sections are filled in as the work lands
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) written; the other sections are filled in as the work lands
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -98,22 +98,21 @@ whenever the fixture has been pulled.
 
 ## Guidance index (RAG)
 
-_TODO (A4, #28): the glossary. The rest of this section is as built._
-
-The guidance index holds passages from Fannie Mae's Selling Guide and Servicing Guide, embedded so the Risk
-Explainer can cite the ones that fit a loan. The agents reach it only through the `search_guidance` MCP tool
+The guidance index holds passages from Fannie Mae's Selling Guide, its Servicing Guide and its loan
+performance glossary, embedded so the Risk Explainer can cite the ones that fit a loan. The agents reach it only through the `search_guidance` MCP tool
 ([MCP tools](#mcp-tools)). Code: [`ai/loansight_ai/rag/`](../ai/loansight_ai/rag/) (`corpus.yaml` the sources,
 `ingest.py` the build, `index.py` the search).
 
-**Sources.** [`corpus.yaml`](../ai/loansight_ai/rag/corpus.yaml) lists each guide, with the name a citation
-shows (`doc`) and its site, then the guide's sections. Each section has topics, which `search_guidance` can
-filter on. Counts are from `rag_refresh` on 2026-12-12 (`corpus_version` `2ea8e14ec480`: 184 chunks from 19
-sections).
+**Sources.** [`corpus.yaml`](../ai/loansight_ai/rag/corpus.yaml) lists each source, with the name a citation
+shows (`doc`): for a guide, its site and sections; for the glossary, its link and file. Each section or
+glossary field has topics, which `search_guidance` can filter on. Counts are from `rag_refresh` on
+2026-12-12 (`corpus_version` `c7eecde6b767`: 307 chunks from 19 guide sections and 118 glossary fields).
 
 | Guide (`doc`) | Sections | Topics | Chunks |
 |---|---|---|---|
 | `Selling Guide` | Credit scores (B3-5.1-01, B3-5.1-02), debt-to-income (B3-6-02), loan-to-value (B2-1.2-01), mortgage insurance (B7-1-01, B7-1-02), cash-out and limited cash-out refinance (B2-1.3-03, B2-1.3-02), occupancy (B2-1.1-01), HomeReady (B5-6-01), manufactured housing (B5-2-02) | One per model driver: `credit_score`, `dti`, `ltv`, `mortgage_insurance`, `cash_out`, `loan_purpose`, `occupancy`, `special_program`, `first_time_homebuyer`, `property_type` | 94 |
 | `Servicing Guide` | Managing delinquencies (A4-2.1-01), imminent default (D2-1-01), contacting the borrower (D2-2-02), choosing a workout option (D2-3.1-01), forbearance plan (D2-3.2-01), repayment plan (D2-3.2-02), payment deferral (D2-3.2-04), Flex Modification (D2-3.2-06) | The payment-trouble tiers: `delinquency` (tiers 1, 2 and 4), `forbearance` (tier 3), `workout` | 90 |
+| `Loan Performance Glossary` | The Single-Family Loan Performance Dataset and CRT Glossary and File Layout, 11/9/2026 edition ([PDF](https://capitalmarkets.fanniemae.com/media/6931/display)): all 118 fields, one section each (`Field 1` to `Field 118`) | 21 fields have one: for example `delinquency` on Current Loan Delinquency Status (field 40) and Loan Payment History (41), `forbearance` and `workout` on Borrower Assistance Plan (102), `workout` on Modification Flag (42) and the payment deferral fields (106–109), `dti` on Debt-To-Income (23) | 123 |
 
 **How a build works** (`python -m loansight_ai.rag.ingest`, from `ai/`):
 
@@ -130,14 +129,27 @@ sections).
 6. Write `rag/{corpus_version}/chunks.parquet` and `embeddings.npy`, then replace `rag/current.json`
    atomically. Earlier versions stay in `rag/`.
 
+**The glossary** is a PDF, and its site answers scripts with HTTP 403, so it is downloaded once in a browser
+and saved as `rag/raw/glossary.pdf`. It isn't in Git. The build reads it with `pypdf` instead of steps 1–3:
+
+- Split it into fields. Fields are numbered 1 to 118 in order, so a field starts at the line that begins with
+  the next number. The field name comes from the Field Name column of the page layout, or, when the name cell
+  wraps into the description, from the words before the description starts.
+- One chunk per field, cut at 220 words like the guides (a long field gets more than one), in the form
+  `Loan Performance Glossary field 40: Current Loan Delinquency Status The number of months…`. `section_id`
+  is `Field 40`, `title` the field name, and `url` the PDF's link with `#page=` the page the field is on. The
+  page footer gives the effective date.
+- If the file is missing, the build stops with an error that names the link to download it from.
+
 On 2026-12-12 the first build with the Servicing Guide embedded its 90 new chunks and reused the 92 Selling
 Guide vectors; a second run embedded nothing. [`ai/tests/test_rag.py`](../ai/tests/test_rag.py) checks both
 cases, and that a change to one subsection re-embeds only that passage.
 
 **Weekly refresh.** `rag_refresh()` in [`ingest.py`](../ai/loansight_ai/rag/ingest.py) is the `rag_refresh`
 task of the weekly run (proposal 5.3; Julio wires it into Airflow in D7). It runs the build above with
-`--refresh`, so every page is downloaded again rather than read from `rag/raw/`, and it has no Airflow
-imports. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no
+`--refresh`, so every guide page is downloaded again rather than read from `rag/raw/`, and it has no Airflow
+imports. The glossary is read from its saved file each time; replacing the file with a new edition
+re-embeds only the fields whose text changed. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no
 passage changed, so the run can stop there), `embedded` and `reused`. A page that can't be fetched after 3
 tries, or whose layout no longer has `#topic_content`, stops the task with an error, and the index in use stays
 as it was.
@@ -146,17 +158,21 @@ as it was.
 |---|---|---|---|---|
 | First `rag_refresh` | true | 10 | 174 | Fannie Mae had updated three Selling Guide sections since their pages were cached: B2-1.3-02 (dated 12/09/2026, 7 passages), B2-1.1-01 (11/04/2026, 2) and B2-1.2-01 (1) |
 | Second `rag_refresh` | false | 0 | 184 | No page changed |
+| `rag_refresh` with the glossary added | true | 123 | 184 | The glossary's 118 fields, as 123 chunks |
+| The next `rag_refresh` | false | 0 | 307 | No page or file changed |
 
 | Setting | Value | Why |
 |---|---|---|
 | Chunk size | 220 words, 40 words of overlap | Holds one point of a subsection with its context; the overlap keeps a sentence cut at a boundary in one chunk |
 | `LOANSIGHT_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` (fastembed, local ONNX, 384 dimensions) | Free, no rate limits, runs on CPU inside the API container |
 | `LOANSIGHT_RAG_DIR` | `ai/var/rag` (out of Git) | The index is built from the guides, so it isn't stored in the repo |
+| Glossary file | `rag/raw/glossary.pdf`, saved by hand | Fannie Mae's site answers scripts with HTTP 403 |
 | Search | Exact cosine similarity on the normalized vectors; with `topics`, only chunks that have one of them, or every chunk when none has | At a few hundred chunks this takes under a millisecond and needs no vector database |
 
 | Proposal 5.5 | As built | Why |
 |---|---|---|
-| `search_guidance` returns `{doc, section, page, text, score}` | Returns `chunk_id`, `doc`, `section_id`, `title`, `url`, `text` and `score`; no page | The guides are web pages, so a passage has a URL instead of a page number. `Citation` in `openapi.yaml` has `chunk_id`, `doc`, `section_id`, `title` and `url` |
+| `search_guidance` returns `{doc, section, page, text, score}` | Returns `chunk_id`, `doc`, `section_id`, `title`, `url`, `text` and `score`; a glossary passage's page is in its `url` (`#page=4`) | The guides are web pages, so their passages have a URL instead of a page number. `Citation` in `openapi.yaml` has `chunk_id`, `doc`, `section_id`, `title` and `url`, with no page |
+| Proposal 5.3: `rag_refresh` hashes the Selling Guide, Servicing Guide and glossary | It downloads the two guides each run; the glossary is read from a copy saved by hand | Fannie Mae's site answers scripts with HTTP 403 (tried on 2026-12-12). A new edition is saved over the file by hand |
 
 ## Guardrails
 
