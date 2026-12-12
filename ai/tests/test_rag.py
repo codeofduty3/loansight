@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import numpy as np
 import pandas as pd
 import pytest
 import yaml
 
+from loansight_ai.config import Settings
+from loansight_ai.rag import ingest as ingest_module
 from loansight_ai.rag.index import GuidanceIndex
-from loansight_ai.rag.ingest import chunk_words, ingest
+from loansight_ai.rag.ingest import chunk_words, ingest, rag_refresh
 from tests.fakes import HashEmbedder
 
 CORPUS = {
@@ -121,8 +124,11 @@ def test_second_run_with_no_source_changes_reembeds_nothing(tmp_path, corpus):
     assert emb.embedded == [first["chunks"]]
     second = run(tmp_path, corpus, emb)
     assert emb.embedded == [first["chunks"]]  # no embedding call at all
-    assert second == first
-    assert json.loads((tmp_path / "rag" / "current.json").read_text()) == first
+    assert (first["changed"], first["embedded"], first["reused"]) == (True, first["chunks"], 0)
+    assert (second["changed"], second["embedded"], second["reused"]) == (False, 0, first["chunks"])
+    assert second["corpus_version"] == first["corpus_version"]
+    pointer = json.loads((tmp_path / "rag" / "current.json").read_text())
+    assert pointer == {k: v for k, v in first.items() if k not in ("changed", "embedded", "reused")}
 
 
 def test_only_changed_passages_are_reembedded(tmp_path, corpus):
@@ -137,6 +143,7 @@ def test_only_changed_passages_are_reembedded(tmp_path, corpus):
 
     assert second["corpus_version"] != first["corpus_version"]
     assert emb.embedded == [first["chunks"], 1]  # only the "Terms" passage
+    assert (second["embedded"], second["reused"]) == (1, first["chunks"] - 1)
     assert (tmp_path / "rag" / first["corpus_version"]).is_dir()  # the old version stays until cleaned up
     new = GuidanceIndex.load(tmp_path / "rag", HashEmbedder())
     assert new.corpus_version == second["corpus_version"]
@@ -150,3 +157,68 @@ def test_section_ids_must_be_unique_across_guides(tmp_path, corpus):
     corpus.write_text(yaml.safe_dump(dup))
     with pytest.raises(ValueError, match="unique"):
         run(tmp_path, corpus, CountingEmbedder())
+
+
+class FakeSite:
+    """Stands in for the guide sites: serves PAGES by section ID and counts downloads."""
+
+    def __init__(self, pages: dict[str, str]):
+        self.pages = dict(pages)
+        self.fail: set[str] = set()
+        self.downloads = 0
+
+    def get(self, url, **kwargs):
+        self.downloads += 1
+        sid = url.rstrip("/").split("/")[-2].upper()
+        req = httpx.Request("GET", url)
+        if sid in self.fail:
+            return httpx.Response(503, request=req)
+        return httpx.Response(200, text=self.pages[sid], request=req)
+
+
+@pytest.fixture
+def site(monkeypatch):
+    fake = FakeSite(PAGES)
+    monkeypatch.setattr(ingest_module.httpx, "get", fake.get)
+    monkeypatch.setattr(ingest_module.time, "sleep", lambda s: None)
+    return fake
+
+
+def refresh(tmp_path, corpus, embedder) -> dict:
+    settings = Settings(rag_dir=tmp_path / "rag", embedding_model="hash")
+    return rag_refresh(settings, embedder, corpus_file=corpus)
+
+
+def test_rag_refresh_downloads_every_page_and_reembeds_nothing_when_unchanged(tmp_path, corpus, site):
+    emb = CountingEmbedder()
+    first = refresh(tmp_path, corpus, emb)
+    second = refresh(tmp_path, corpus, emb)
+    assert site.downloads == 2 * len(PAGES)  # each run reads the sites again, not the cached pages
+    assert first["changed"] is True
+    assert (second["changed"], second["embedded"]) == (False, 0)
+    assert emb.embedded == [first["chunks"]]
+    json.dumps([first, second])  # the DAG can pass the summary on
+
+
+def test_rag_refresh_picks_up_a_changed_page(tmp_path, corpus, site):
+    emb = CountingEmbedder()
+    first = refresh(tmp_path, corpus, emb)
+    site.pages["D2-3.2-02"] = page(
+        "D2-3.2-02", "Repayment Plan", {"Overview of the plan": words("plan", 100)}
+    )
+    second = refresh(tmp_path, corpus, emb)
+    assert second["changed"] is True
+    assert second["corpus_version"] != first["corpus_version"]
+    assert (second["embedded"], second["reused"]) == (1, first["chunks"] - 1)
+    assert GuidanceIndex.load(tmp_path / "rag", HashEmbedder()).corpus_version == second["corpus_version"]
+
+
+def test_rag_refresh_keeps_the_index_when_a_page_cannot_be_fetched(tmp_path, corpus, site):
+    first = refresh(tmp_path, corpus, CountingEmbedder())
+    site.fail.add("D2-3.2-01")
+    with pytest.raises(RuntimeError, match="could not fetch"):
+        refresh(tmp_path, corpus, CountingEmbedder())
+    assert (
+        json.loads((tmp_path / "rag" / "current.json").read_text())["corpus_version"]
+        == first["corpus_version"]
+    )

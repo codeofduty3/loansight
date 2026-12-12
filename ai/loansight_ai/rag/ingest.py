@@ -4,8 +4,9 @@ Pipeline: fetch (cached HTML, polite delay) -> extract ``#topic_content`` -> spl
 headings -> word-bounded chunks with overlap -> embed (reusing vectors of unchanged chunks by content
 hash) -> write ``rag/{corpus_version}/`` -> flip ``rag/current.json`` atomically.
 
-Re-running with unchanged sources is a no-op ("corpus unchanged"), which is what the weekly
-``embed_corpus`` Airflow task relies on.
+Re-running with unchanged sources is a no-op ("corpus unchanged"). ``rag_refresh`` is the weekly Airflow
+task (proposal 5.3): it downloads every page again and reports whether anything changed. It has no Airflow
+imports, so it runs the same way in tests, from the command line and in the DAG.
 
 Usage:
     python -m loansight_ai.rag.ingest [--refresh]   # --refresh re-downloads instead of using cached HTML
@@ -27,7 +28,7 @@ import pandas as pd
 import yaml
 from bs4 import BeautifulSoup
 
-from loansight_ai.config import PACKAGE_ROOT, get_settings
+from loansight_ai.config import PACKAGE_ROOT, Settings, get_settings
 from loansight_ai.fileio import atomic_write_json
 from loansight_ai.rag.index import Embedder, FastEmbedder
 
@@ -133,7 +134,10 @@ def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def embed_with_cache(chunks: pd.DataFrame, rag_dir: Path, embedder: Embedder, model_name: str) -> np.ndarray:
+def embed_with_cache(
+    chunks: pd.DataFrame, rag_dir: Path, embedder: Embedder, model_name: str
+) -> tuple[np.ndarray, int]:
+    """Embed the chunks whose content hash isn't in the current index; return the vectors and that count."""
     cached: dict[str, np.ndarray] = {}
     ptr = rag_dir / "current.json"
     if ptr.exists():
@@ -153,7 +157,7 @@ def embed_with_cache(chunks: pd.DataFrame, rag_dir: Path, embedder: Embedder, mo
         else:
             out.append(new[j])
             j += 1
-    return np.stack(out).astype(np.float32)
+    return np.stack(out).astype(np.float32), len(todo)
 
 
 def ingest(
@@ -163,14 +167,15 @@ def ingest(
     refresh: bool = False,
     corpus_file: Path = PACKAGE_ROOT / "rag" / "corpus.yaml",
 ) -> dict:
+    """Build the index; return the pointer plus this run's ``changed``, ``embedded`` and ``reused``."""
     corpus = yaml.safe_load(corpus_file.read_text())
     chunks = build_chunks(corpus, rag_dir / "raw", refresh)
     version = hashlib.sha256((model_name + "".join(chunks.content_hash)).encode()).hexdigest()[:12]
     ptr = rag_dir / "current.json"
     if ptr.exists() and json.loads(ptr.read_text()).get("corpus_version") == version:
         log.info("corpus unchanged (%s)", version)
-        return json.loads(ptr.read_text())
-    emb = embed_with_cache(chunks, rag_dir, embedder, model_name)
+        return {**json.loads(ptr.read_text()), "changed": False, "embedded": 0, "reused": len(chunks)}
+    emb, embedded = embed_with_cache(chunks, rag_dir, embedder, model_name)
     d = rag_dir / version
     d.mkdir(parents=True, exist_ok=True)
     chunks.to_parquet(d / "chunks.parquet", index=False)
@@ -183,7 +188,30 @@ def ingest(
         "sections": chunks.section_id.nunique(),
     }
     atomic_write_json(ptr, pointer)
-    return pointer
+    return {**pointer, "changed": True, "embedded": embedded, "reused": len(chunks) - embedded}
+
+
+def rag_refresh(
+    settings: Settings | None = None,
+    embedder: Embedder | None = None,
+    corpus_file: Path = PACKAGE_ROOT / "rag" / "corpus.yaml",
+) -> dict:
+    """Weekly Airflow task: download every source page again and rebuild only if a passage changed.
+
+    Returns a JSON-safe summary (``corpus_version``, ``changed``, ``embedded``, ``reused``, ``chunks``,
+    ``sections``) that the DAG can pass on. A page that can't be fetched or parsed raises, and the index
+    in use stays as it was.
+    """
+    s = settings or get_settings()
+    emb = embedder or FastEmbedder(s.embedding_model, s.hf_cache_dir)
+    out = ingest(s.rag_dir, emb, s.embedding_model, refresh=True, corpus_file=corpus_file)
+    log.info(
+        "rag_refresh: %s, %d embedded, %d reused",
+        f"new version {out['corpus_version']}" if out["changed"] else "no source changed",
+        out["embedded"],
+        out["reused"],
+    )
+    return out
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -196,7 +224,12 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     ptr = ingest(s.rag_dir, FastEmbedder(s.embedding_model, s.hf_cache_dir), s.embedding_model, a.refresh)
     log.info(
-        "guidance index %s: %d chunks from %d sections", ptr["corpus_version"], ptr["chunks"], ptr["sections"]
+        "guidance index %s: %d chunks from %d sections (%d embedded, %d reused)",
+        ptr["corpus_version"],
+        ptr["chunks"],
+        ptr["sections"],
+        ptr["embedded"],
+        ptr["reused"],
     )
 
 

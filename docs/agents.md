@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) written except the glossary and `rag_refresh`; the other sections are filled in as the work lands
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) written except the glossary; the other sections are filled in as the work lands
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -98,7 +98,7 @@ whenever the fixture has been pulled.
 
 ## Guidance index (RAG)
 
-_TODO (A4, #28): the glossary and the `rag_refresh` task. The rest of this section is as built._
+_TODO (A4, #28): the glossary. The rest of this section is as built._
 
 The guidance index holds passages from Fannie Mae's Selling Guide and Servicing Guide, embedded so the Risk
 Explainer can cite the ones that fit a loan. The agents reach it only through the `search_guidance` MCP tool
@@ -107,12 +107,12 @@ Explainer can cite the ones that fit a loan. The agents reach it only through th
 
 **Sources.** [`corpus.yaml`](../ai/loansight_ai/rag/corpus.yaml) lists each guide, with the name a citation
 shows (`doc`) and its site, then the guide's sections. Each section has topics, which `search_guidance` can
-filter on. Counts are from the build on 2026-12-12 (`corpus_version` `91a99d50aff4`: 182 chunks from 19
+filter on. Counts are from `rag_refresh` on 2026-12-12 (`corpus_version` `2ea8e14ec480`: 184 chunks from 19
 sections).
 
 | Guide (`doc`) | Sections | Topics | Chunks |
 |---|---|---|---|
-| `Selling Guide` | Credit scores (B3-5.1-01, B3-5.1-02), debt-to-income (B3-6-02), loan-to-value (B2-1.2-01), mortgage insurance (B7-1-01, B7-1-02), cash-out and limited cash-out refinance (B2-1.3-03, B2-1.3-02), occupancy (B2-1.1-01), HomeReady (B5-6-01), manufactured housing (B5-2-02) | One per model driver: `credit_score`, `dti`, `ltv`, `mortgage_insurance`, `cash_out`, `loan_purpose`, `occupancy`, `special_program`, `first_time_homebuyer`, `property_type` | 92 |
+| `Selling Guide` | Credit scores (B3-5.1-01, B3-5.1-02), debt-to-income (B3-6-02), loan-to-value (B2-1.2-01), mortgage insurance (B7-1-01, B7-1-02), cash-out and limited cash-out refinance (B2-1.3-03, B2-1.3-02), occupancy (B2-1.1-01), HomeReady (B5-6-01), manufactured housing (B5-2-02) | One per model driver: `credit_score`, `dti`, `ltv`, `mortgage_insurance`, `cash_out`, `loan_purpose`, `occupancy`, `special_program`, `first_time_homebuyer`, `property_type` | 94 |
 | `Servicing Guide` | Managing delinquencies (A4-2.1-01), imminent default (D2-1-01), contacting the borrower (D2-2-02), choosing a workout option (D2-3.1-01), forbearance plan (D2-3.2-01), repayment plan (D2-3.2-02), payment deferral (D2-3.2-04), Flex Modification (D2-3.2-06) | The payment-trouble tiers: `delinquency` (tiers 1, 2 and 4), `forbearance` (tier 3), `workout` | 90 |
 
 **How a build works** (`python -m loansight_ai.rag.ingest`, from `ai/`):
@@ -133,6 +133,19 @@ sections).
 On 2026-12-12 the first build with the Servicing Guide embedded its 90 new chunks and reused the 92 Selling
 Guide vectors; a second run embedded nothing. [`ai/tests/test_rag.py`](../ai/tests/test_rag.py) checks both
 cases, and that a change to one subsection re-embeds only that passage.
+
+**Weekly refresh.** `rag_refresh()` in [`ingest.py`](../ai/loansight_ai/rag/ingest.py) is the `rag_refresh`
+task of the weekly run (proposal 5.3; Julio wires it into Airflow in D7). It runs the build above with
+`--refresh`, so every page is downloaded again rather than read from `rag/raw/`, and it has no Airflow
+imports. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no
+passage changed, so the run can stop there), `embedded` and `reused`. A page that can't be fetched after 3
+tries, or whose layout no longer has `#topic_content`, stops the task with an error, and the index in use stays
+as it was.
+
+| Run (2026-12-12) | `changed` | `embedded` | `reused` | Why |
+|---|---|---|---|---|
+| First `rag_refresh` | true | 10 | 174 | Fannie Mae had updated three Selling Guide sections since their pages were cached: B2-1.3-02 (dated 12/09/2026, 7 passages), B2-1.1-01 (11/04/2026, 2) and B2-1.2-01 (1) |
+| Second `rag_refresh` | false | 0 | 184 | No page changed |
 
 | Setting | Value | Why |
 |---|---|---|
