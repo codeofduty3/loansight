@@ -1,6 +1,6 @@
 # Architecture
 
-**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** stub, filled in as the work lands
+**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1); the other sections are filled in as their issues land
 
 How the parts of LoanSight fit together and where each one runs.
 
@@ -32,11 +32,41 @@ _TODO (D7, #19): Each DAG, what starts it and its tasks in order. Replace the ex
 
 ## AWS resources (Terraform)
 
-_TODO (I1, #38): Every AWS resource Terraform creates. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Every AWS resource LoanSight uses is defined in Terraform in [`infra/`](../infra/), in `us-east-1`. The state is kept in the data bucket under `tfstate/`. An admin applies changes from a laptop after the PR merges; CI only checks formatting and validity. How to apply, and the first apply in a new account, are in [`infra/README.md`](../infra/README.md).
+
+Both instances run Ubuntu 24.04 in the default VPC (`us-east-1a`), require IMDSv2 and have no SSH port or key pair: the team connects with Session Manager. Neither instance can write `tfstate/`.
 
 | Resource | Name | Purpose | Terraform file |
 |---|---|---|---|
-| _[S3 bucket]_ | _[the data bucket]_ | _[Bronze, silver, gold, serving]_ | _[`infra/main.tf`]_ |
+| S3 bucket | `loansight-team10-data` (`data_bucket_name`) | The one bucket: `bronze/`, `silver/`, `gold/`, `serving/`, `rag/`, `models/`, `manifests/`, `logs/`, `backups/`, `tfstate/`. Public access blocked, SSE-S3, HTTPS only, bucket owner owns every object | [`infra/s3.tf`](../infra/s3.tf) |
+| S3 lifecycle rules | on the data bucket | `bronze/fannie_mae/zip/` deleted after 100 days, `backups/` after 30 days, unfinished uploads after 7 days | [`infra/s3.tf`](../infra/s3.tf) |
+| ECR repository | `loansight-api` | The API image, pushed by `deploy.yml`; keeps the last 10 images, scans on push | [`infra/ecr.tf`](../infra/ecr.tf) |
+| EC2 instance | `loansight-api` | t3.medium, 30 GB gp3. Caddy and two API containers, production and staging, from `/opt/loansight/compose.yaml`; always on | [`infra/api.tf`](../infra/api.tf), [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl) |
+| Elastic IP | `loansight-api` | Fixed address for the API. The hostnames are `api.<ip>.sslip.io` and `staging-api.<ip>.sslip.io` (output `api_urls`), or `api.` and `staging-api.` under `api_domain` when it is set | [`infra/api.tf`](../infra/api.tf) |
+| Security group | `loansight-api` | In: 80 (certificate challenge, redirect) and 443. Out: 80 and 443 | [`infra/api.tf`](../infra/api.tf) |
+| IAM role and instance profile | `loansight-api` | Read `serving/`, `rag/` and `gold/` but not `gold/hmda_context/`; read and write `backups/`; list the bucket (for `/health`); pull `loansight-api` from ECR; Session Manager | [`infra/api.tf`](../infra/api.tf) |
+| EC2 instance | `loansight-processing` | r6i.2xlarge, 200 GB gp3. Airflow and Spark in Docker Compose; the repo is cloned to `/opt/loansight`. Powers off after its first boot and stops, not terminates, when shut down from inside | [`infra/processing.tf`](../infra/processing.tf), [`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl) |
+| Security group | `loansight-processing` | No inbound. Out: 80 and 443 | [`infra/processing.tf`](../infra/processing.tf) |
+| IAM role and instance profile | `loansight-processing` | Read and write the data bucket (except `tfstate/`); stop its own instance; Session Manager | [`infra/processing.tf`](../infra/processing.tf) |
+| OIDC identity provider | `token.actions.githubusercontent.com` | Lets GitHub Actions sign in to AWS without keys | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
+| IAM role | `loansight-ci-dvc-read` | CI reads the test fixture under `loansight/dvc/` in the course bucket; any workflow in `codeofduty3/loansight` can assume it (repo variable `AWS_CI_ROLE_ARN`) | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
+| IAM role | `loansight-github-deploy` | `deploy.yml` (I3) pushes the API image and restarts the containers through SSM `AWS-RunShellScript` on the API instance; only jobs in the `staging` or `production` GitHub environment can assume it | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
+| IAM policy and group | `LoansightDvcPush`, `loansight-dvc-writers` | List, read and write (no delete) under `loansight/dvc/` in the course bucket | [`infra/iam.tf`](../infra/iam.tf) |
+| IAM policy and group | `LoansightDevelopers`, `loansight-developers` | Read and write the data bucket (except `tfstate/`); start, stop and Session Manager (shell or port forward) on the processing instance | [`infra/iam.tf`](../infra/iam.tf) |
+| Group memberships | `jashkahan`, `jsepulveda1818` (`developer_users`) | Kahan and Julio, in both groups. The IAM users themselves aren't managed here | [`infra/iam.tf`](../infra/iam.tf) |
+| Budget | `loansight-monthly` | Email to `alert_email` when actual monthly cost passes 80% of `budget_limit_usd` | [`infra/budget.tf`](../infra/budget.tf) |
+
+The EventBridge schedule that starts the processing instance on Mondays is I2 (`infra/schedule.tf`, not built yet).
+
+| Proposal | As built | Why |
+|---|---|---|
+| One API environment on the API instance | Production and staging containers on the same instance, one hostname each | Staging needs its own API, and two containers fit in 4 GiB: the API and MCP server used about 570 MB together on prototype data ([AI spec 10](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#10-deployment)), and each container is capped at 1.5 GB; a second instance would double the cost |
+| A DNS name for the API | `<ip>.sslip.io` hostnames by default | No domain is registered; sslip.io resolves to the Elastic IP, so Caddy gets real certificates with no DNS setup. `api_domain` switches to a real domain |
+| Outbound HTTPS only | Outbound 80 and 443 | The Ubuntu package mirror serves over HTTP |
+| Processing instance and its role in I2 | In I1 | Julio needed the pipeline on AWS for D2 (#14) before I2; I2 keeps the schedule and the end-to-end run |
+| Team access not listed | `loansight-developers` group | Kahan and Julio work on the bucket and the processing instance without admin rights |
+| DVC access created by `infra/bootstrap/dvc_access.sh` | Imported into `github_oidc.tf` and `iam.tf`; script deleted | One place defines all access |
+| Bucket: public access block and encryption | Also HTTPS-only policy, owner-enforced objects, abort unfinished uploads after 7 days | A failed multi-GB upload otherwise leaves billed parts |
 
 ## Environments: staging and production
 

@@ -2,3 +2,6 @@
 data_bucket_name = "loansight-team10-data"
 alert_email      = "team@example.com"
 budget_limit_usd = 100
+# Optional: a domain you own (add A records api. and staging-api. to the Elastic IP).
+# Left out, the API is served at api.<ip>.sslip.io and staging-api.<ip>.sslip.io.
+# api_domain = "example.com"

@@ -1,11 +1,14 @@
-# Resources from proposal Section 5.3 (Infrastructure), added in issues I1 and I2:
-#   s3.tf          data bucket, public access block, encryption, lifecycle rules
+# Resources from proposal Section 5.3 (Infrastructure). The table of what each one is and why is in
+# docs/architecture.md (AWS resources).
+#   s3.tf          data bucket, public access block, encryption, TLS-only policy, lifecycle rules
 #   ecr.tf         loansight-api repository (keep the last 10 images)
-#   api.tf         API instance, Elastic IP, security group (80/443 in), IAM role
+#   network.tf     default VPC and subnet, Ubuntu image, shared EC2 trust and Session Manager policy
+#   api.tf         API instance, Elastic IP, security group (80/443 in), IAM role; Caddy + Compose
 #   processing.tf  processing instance, security group (no inbound), IAM role that can stop only itself
-#   schedule.tf    EventBridge Scheduler: start the processing instance Mondays 06:00 UTC
-#   github_oidc.tf role that GitHub Actions assumes to push images and deploy (no AWS keys in GitHub);
-#                  import the OIDC provider and CI role from bootstrap/dvc_access.sh
+#   schedule.tf    (I2) EventBridge Scheduler: start the processing instance Mondays 06:00 UTC
+#   github_oidc.tf OIDC provider; CI role that reads the DVC remote; role GitHub Actions deploys with
+#   iam.tf         groups loansight-dvc-writers and loansight-developers, and their members
 #   budget.tf      monthly budget with an 80% email alert
+#   imports.tf     one-time imports of the DVC access created by hand (deleted after the first apply)
 
 data "aws_caller_identity" "current" {}

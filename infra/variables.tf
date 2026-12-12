@@ -4,6 +4,12 @@ variable "region" {
   default     = "us-east-1"
 }
 
+variable "availability_zone" {
+  description = "Zone both instances run in (its default subnet is used). r6i and t3 are offered in us-east-1a."
+  type        = string
+  default     = "us-east-1a"
+}
+
 variable "environment" {
   description = "Deployment environment tag."
   type        = string
@@ -35,4 +41,58 @@ variable "github_repository" {
   description = "owner/name of the repository whose Actions may deploy through OIDC."
   type        = string
   default     = "codeofduty3/loansight"
+}
+
+variable "github_oidc_subject_prefix" {
+  description = "The repository's immutable OIDC subject (gh api repos/codeofduty3/loansight/actions/oidc/customization/sub). Trust policies accept it and the plain repo:owner/name form."
+  type        = string
+  default     = "repo:codeofduty3@333109906/loansight@1483809169"
+}
+
+variable "api_instance_type" {
+  description = "API instance: Caddy and two API containers (production and staging)."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "processing_instance_type" {
+  description = "Processing instance: Airflow and Spark in Docker Compose. Confirmed for the download in D2 (#14)."
+  type        = string
+  default     = "r6i.2xlarge"
+}
+
+variable "processing_disk_gb" {
+  description = "Processing instance disk. Two unzipped quarters at once peak near 50 GB (D2, Dec 8 2026)."
+  type        = number
+  default     = 200
+}
+
+variable "api_domain" {
+  description = "Domain for the API hostnames (api.<domain>, staging-api.<domain>). Empty: <ip>.sslip.io, which resolves to the Elastic IP with no DNS setup."
+  type        = string
+  default     = ""
+}
+
+variable "acme_email" {
+  description = "Email Let's Encrypt sends certificate notices to. Empty: alert_email."
+  type        = string
+  default     = ""
+}
+
+variable "developer_users" {
+  description = "Existing IAM users in loansight-developers (data bucket, processing instance) and loansight-dvc-writers (DVC remote)."
+  type        = list(string)
+  default     = ["jashkahan", "jsepulveda1818"]
+}
+
+variable "dvc_bucket" {
+  description = "The course team's bucket that holds the DVC remote. Not managed here; it also holds another project's lantern/ folder."
+  type        = string
+  default     = "damg7245-codeofduty3"
+}
+
+variable "dvc_prefix" {
+  description = "The DVC remote's prefix in dvc_bucket."
+  type        = string
+  default     = "loansight/dvc"
 }

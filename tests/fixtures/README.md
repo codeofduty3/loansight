@@ -12,7 +12,7 @@ Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), b
 
 ### Get it
 
-You need AWS credentials that can read `loansight/dvc/` in the `damg7245-codeofduty3` bucket, and the repo tools from `make setup`, which include DVC. Team members get that through the IAM group `loansight-dvc-writers` ([`infra/bootstrap/dvc_access.sh`](../../infra/bootstrap/dvc_access.sh)); put your IAM user's access key in `~/.aws/credentials` or sign in with `aws login`.
+You need AWS credentials that can read `loansight/dvc/` in the `damg7245-codeofduty3` bucket, and the repo tools from `make setup`, which include DVC. Team members get that through the IAM group `loansight-dvc-writers` ([`infra/iam.tf`](../../infra/iam.tf)); put your IAM user's access key in `~/.aws/credentials` or sign in with `aws login`.
 
 ```bash
 make fixture-pull
@@ -22,7 +22,7 @@ It downloads the `.duckdb` that `loansight_fixture.duckdb.dvc` names from the DV
 
 In S3 the remote looks like `files/md5/1e/aa7f8b…`: DVC names each file by its MD5, so the folder has no file names. The `.dvc` file in Git is what says which object is the fixture. The remote is private: the bucket's policy makes only `lantern/` public (another project's files), so don't put LoanSight files there. Fannie Mae data isn't ours to publish.
 
-CI pulls the fixture the same way before it runs the `common`, `ai` and `api` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS through GitHub OIDC as the read-only role `loansight-ci-dvc-read`, whose ARN is in the repo variable `AWS_CI_ROLE_ARN`; [`infra/bootstrap/dvc_access.sh`](../../infra/bootstrap/dvc_access.sh) creates both. Without that variable, CI skips the pull and the fixture tests.
+CI pulls the fixture the same way before it runs the `common`, `ai` and `api` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS through GitHub OIDC as the read-only role `loansight-ci-dvc-read`, whose ARN is in the repo variable `AWS_CI_ROLE_ARN`; [`infra/github_oidc.tf`](../../infra/github_oidc.tf) defines the role, and Terraform's `ci_dvc_read_role_arn` output is the ARN to set. Without that variable, CI skips the pull and the fixture tests.
 
 ### Rebuild it
 

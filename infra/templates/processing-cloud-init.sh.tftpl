@@ -1,0 +1,16 @@
+#!/bin/bash
+# Processing instance first boot (infra/processing.tf): Docker, the AWS CLI and a clone of the repo
+# in /opt/loansight, then power off. The instance is stopped except during runs.
+set -euxo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io docker-compose-v2 git
+snap install aws-cli --classic
+systemctl enable --now docker
+usermod -aG docker ubuntu
+
+git clone https://github.com/${repository}.git /opt/loansight
+chown -R ubuntu:ubuntu /opt/loansight
+
+shutdown -h now

@@ -1,32 +1,67 @@
 # `infra/`: Terraform
 
-**Owners:** Dany (I1: S3, IAM, ECR, API instance, OIDC, budget), Julio (I2: processing instance, EventBridge)
+**Owners:** Dany (I1: S3, IAM, ECR, the API and processing instances, OIDC, budget), Julio (I2: EventBridge schedule)
 
-Every AWS resource is defined here, except the DVC access below, which was created before Terraform. The plan of files is in [`main.tf`](main.tf); the resource table is in [`docs/architecture.md`](../docs/architecture.md).
+Every AWS resource LoanSight uses is defined here. The file plan is in [`main.tf`](main.tf); the table of resources, with what each is for, is in [Architecture: AWS resources](../docs/architecture.md#aws-resources-terraform).
+
+CI runs `terraform fmt -check` and `terraform validate` (without the backend) on every PR that touches `infra/`. It never runs `apply`: an admin applies from a laptop, after the PR is merged, with their own credentials (`aws login`).
+
+## Apply a change
+
+You need Terraform 1.9 or newer, admin credentials for account 910869613869 and `infra/terraform.tfvars` (copy [`terraform.tfvars.example`](terraform.tfvars.example)).
 
 ```bash
 cd infra
-cp terraform.tfvars.example terraform.tfvars
-# First time only: the state bucket must exist. If it doesn't yet:
-#   aws s3 mb s3://<data bucket> --region us-east-1
-terraform init -backend-config="bucket=<data bucket>"
+terraform init -backend-config="bucket=loansight-team10-data"
+```
+
+```bash
 terraform plan
+```
+
+```bash
 terraform apply
 ```
 
-CI runs `terraform fmt -check` and `terraform validate` (without the backend) on every PR that touches `infra/`. It never runs `apply`; apply from a laptop with your own AWS credentials, after the PR is merged.
+Check: a second `terraform plan` says `No changes`.
 
-## Created by hand, to import
+## First apply in a new account
 
-[`bootstrap/dvc_access.sh`](bootstrap/dvc_access.sh) creates access to the DVC remote `s3://damg7245-codeofduty3/loansight/dvc/` (the test fixture, [`tests/fixtures/README.md`](../tests/fixtures/README.md)) before Terraform exists. An admin runs it once with `aws login`; rerunning it changes nothing that already exists. I1 should import these resources into `github_oidc.tf` and the IAM files, then delete the script:
+The state is kept in the data bucket itself (`tfstate/loansight.tfstate`), so the bucket has to exist before `terraform init`, and Terraform takes it over with an import.
 
-| Resource | Name | Access |
-|---|---|---|
-| IAM policy and group | `LoansightDvcPush`, `loansight-dvc-writers` (Kahan, Julio) | List, read and write under `loansight/dvc/`; no delete |
-| OIDC identity provider | `token.actions.githubusercontent.com` | Lets GitHub Actions sign in without AWS keys |
-| IAM role | `loansight-ci-dvc-read` | Read under `loansight/dvc/`; only workflows in `codeofduty3/loansight` can assume it |
-| Repo variable | `AWS_CI_ROLE_ARN` | The role's ARN; CI pulls the fixture when it is set |
+1. Create the bucket.
 
-The bucket belongs to the course team and also holds another project's public `lantern/` folder; the script doesn't change the bucket policy or anything under `lantern/`.
+   ```bash
+   aws s3 mb s3://loansight-team10-data --region us-east-1
+   ```
 
-Never put secrets in `.tf` or `.tfvars` files. API keys for Fannie Mae, FFIEC and the LLM providers are environment variables on the instances (see [`docs/operations.md`](../docs/operations.md)).
+2. Initialize, then import the bucket.
+
+   ```bash
+   terraform init -backend-config="bucket=loansight-team10-data"
+   ```
+
+   ```bash
+   terraform import aws_s3_bucket.data loansight-team10-data
+   ```
+
+3. Apply. [`imports.tf`](imports.tf) imports the DVC access that was created by hand before Terraform (the OIDC provider, `loansight-ci-dvc-read`, `LoansightDvcPush`, `loansight-dvc-writers` and its members). In an account where those don't exist, delete `imports.tf` first.
+
+   ```bash
+   terraform apply
+   ```
+
+4. Set the repository variable CI uses to pull the fixture, if it isn't set yet.
+
+   ```bash
+   gh variable set AWS_CI_ROLE_ARN --repo codeofduty3/loansight --body "$(terraform output -raw ci_dvc_read_role_arn)"
+   ```
+
+Check: `terraform plan` says `No changes`, and `terraform output api_urls` lists the two API hostnames.
+
+## What isn't here
+
+- The DVC bucket `damg7245-codeofduty3` belongs to the course team and also holds another project's public `lantern/` folder. Terraform manages only the IAM access to `loansight/dvc/` in it, never the bucket or its policy.
+- The IAM users themselves. Terraform manages only their group memberships (`developer_users` in [`variables.tf`](variables.tf)).
+- Secrets. Never put them in `.tf` or `.tfvars` files. The API key and the LLM keys reach the API instance through `deploy.yml` (I3); the Fannie Mae keys go in `pipeline/.env` on the processing instance (see [`docs/operations.md`](../docs/operations.md)).
+- The Streamlit apps, set up in Streamlit Community Cloud.

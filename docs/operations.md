@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** stub, filled in as the work lands
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Processing instance written (D2 numbers; start, connect and stop from I1); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -81,6 +81,50 @@ the live API, MinIO standing in for S3 on a local machine):**
 - r6i.2xlarge with 200 GB gp3 stands, with the margin above. Spark memory, the serving-file
   size (5 GB limit) and loan lookup time are measured when D3/D4/D7 build those steps;
   the numbers land here and in issue #14.
+
+### Start, connect and stop
+
+Terraform creates the instance stopped ([`infra/processing.tf`](../infra/processing.tf)); start it for a run or a test, and stop it afterwards, because it costs by the hour while running. It has no SSH port: you connect with Session Manager. You need to be in the IAM group `loansight-developers` (Kahan and Julio are), credentials for your IAM user (`aws login`), and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
+
+1. Find the instance ID.
+
+   ```bash
+   ID=$(aws ec2 describe-instances --filters Name=tag:Name,Values=loansight-processing --query 'Reservations[].Instances[].InstanceId' --output text)
+   ```
+
+2. Start it and wait until it runs.
+
+   ```bash
+   aws ec2 start-instances --instance-ids "$ID" && aws ec2 wait instance-running --instance-ids "$ID"
+   ```
+
+3. Open a shell. The repo is in `/opt/loansight`; switch to `ubuntu`, which owns it and can run Docker.
+
+   ```bash
+   aws ssm start-session --target "$ID"
+   ```
+
+   ```bash
+   sudo -iu ubuntu
+   ```
+
+4. On the instance, set up and start the pipeline as in [`pipeline/README.md`](../pipeline/README.md). In `pipeline/.env`, set `S3_BUCKET=loansight-team10-data`, leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty (the instance role is used), and delete `docker-compose.override.yml`, which adds LocalStack.
+
+5. To open the Airflow UI, forward its port from a second terminal on your laptop, then browse to http://localhost:8080 (8081 for Spark).
+
+   ```bash
+   aws ssm start-session --target "$ID" --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080
+   ```
+
+6. Stop it when you're done. From the instance, `sudo shutdown -h now` also stops it.
+
+   ```bash
+   aws ec2 stop-instances --instance-ids "$ID"
+   ```
+
+Check: `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name'` says `stopped`.
+
+If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again.
 
 ## Backups and restore
 
