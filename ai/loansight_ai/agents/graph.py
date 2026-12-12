@@ -146,13 +146,14 @@ class LoanSightAgents:
         self.s = settings
         self.llm = llm
         self.data = data
-        self._schema: tuple[str, str, str] | None = None  # (data_version, live_release, schema text)
+        # (data_version, live_release, served_releases, schema text)
+        self._schema: tuple[str, str, list[str], str] | None = None
         self.graph = self._build()
 
     # ================================================================== public API
-    async def ask(self, question: str, trace_id: str) -> AgentState:
+    async def ask(self, question: str, trace_id: str, release: str | None = None) -> AgentState:
         return await self.graph.ainvoke(
-            {"entry": "ask", "question": question, "trace_id": trace_id, "warnings": []}
+            {"entry": "ask", "question": question, "release": release, "trace_id": trace_id, "warnings": []}
         )
 
     async def explain(self, trace_id: str, loan_id: str, release: str | None = None) -> AgentState:
@@ -174,7 +175,7 @@ class LoanSightAgents:
     async def guard_input(self, state: AgentState) -> AgentState:
         r = check_input(state["question"], self.s.max_question_chars)
         if not r.allowed:
-            return {"next": END, "status": "refused", "route": f"guardrail:{r.category}", "answer": r.message}
+            return {"next": END, "status": "refused", "route": "guardrail", "answer": r.message}
         return {"next": "route", "question": r.text}
 
     async def route(self, state: AgentState) -> AgentState:
@@ -215,20 +216,32 @@ class LoanSightAgents:
         return {"next": nxt, "route": d.route, "warnings": state_w}
 
     # ================================================================== Portfolio Analyst
-    async def _schema_text(self) -> tuple[str, str, str]:
+    async def _schema_text(self) -> tuple[str, str, list[str], str]:
         if self._schema is None:
             ov = await self.data.call("schema_overview")
             if not ov.get("ok"):
                 raise RuntimeError(f"schema_overview failed: {ov.get('error_code')}: {ov.get('error')}")
-            self._schema = (ov["data_version"], ov["live_release"], prompts.schema_text(ov))
+            self._schema = (
+                ov["data_version"],
+                ov["live_release"],
+                ov["served_releases"],
+                prompts.schema_text(ov),
+            )
         return self._schema
 
     async def plan_sql(self, state: AgentState) -> AgentState:
-        data_version, live_release, schema = await self._schema_text()
+        data_version, live_release, served, schema = await self._schema_text()
+        release = state.get("release") or live_release
+        if release not in served:
+            return {
+                "next": END,
+                "status": "answered",
+                "answer": f"Release {release} is not served; served releases: {', '.join(served)}.",
+            }
         try:
             plan = await self.llm.complete_json(
                 "llm-large",
-                prompts.analyst_system(schema, live_release),
+                prompts.analyst_system(schema, release),
                 prompts.analyst_user(state["question"], state.get("sql_failures")),
                 SQLPlan,
                 agent=ANALYST,
@@ -246,7 +259,7 @@ class LoanSightAgents:
                 "into a query. Please retry shortly or use the portfolio dashboard.",
                 "warnings": _warn(state, str(e)),
             }
-        return {"next": "run_sql", "sql_result": {"pending_sql": plan.sql}}
+        return {"next": "run_sql", "release": release, "sql_result": {"pending_sql": plan.sql}}
 
     async def run_sql(self, state: AgentState) -> AgentState:
         sql = state["sql_result"]["pending_sql"]
@@ -271,7 +284,7 @@ class LoanSightAgents:
         last = failures[-1]
         return {
             "next": END,
-            "status": "fallback",
+            "status": "error",
             "fallback_used": True,
             "sql_failures": failures,
             "sql_result": {"sql_executed": last["sql"]},
@@ -345,7 +358,7 @@ class LoanSightAgents:
         if not loan_id:
             return {
                 "next": END,
-                "status": "clarify",
+                "status": "answered",
                 "answer": "To explain a loan's risk I need its 12-digit loan ID, for example "
                 "'explain loan 100000012345'.",
             }
@@ -356,7 +369,7 @@ class LoanSightAgents:
             known = res.get("error_code") in ("not_found", "not_listed", "release_not_served")
             return {
                 "next": END,
-                "status": "clarify" if known else "error",
+                "status": "answered" if known else "error",
                 "lookup_error": res.get("error_code"),
                 "answer": res.get("error", "loan lookup failed"),
             }

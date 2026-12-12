@@ -17,7 +17,8 @@ Routes:
   between releases, default rates and balances by state, metro or acquisition year, model versions,
   flag rates by state, and general risk questions that do not name one loan.
 - "explainer": requests to explain why ONE specific loan is on the list, named by its loan ID
-  (e.g. "explain loan 100000012345", "why is loan 100000012345 flagged?").
+  (e.g. "explain loan 100000012345", "why is loan 100000012345 flagged?"). Also a question about one
+  specific loan that gives no loan ID: the assistant then asks for the ID.
 - "out_of_scope": anything else: general chat, other topics, advice to approve or deny a borrower,
   predictions about individuals' personal characteristics, and the review queue or analysts' review
   decisions (they are not in the data the assistant can read).
@@ -25,16 +26,17 @@ Routes:
 Return {"route": ..., "confidence": 0-1, "reason": "<one sentence>"}."""
 
 
-def analyst_system(schema_text: str, live_release: str) -> str:
-    live = f"DATE '{live_release}-01'"
+def analyst_system(schema_text: str, release: str) -> str:
+    """``release``: the release the analyst is viewing (the live one unless the request names another)."""
+    live = f"DATE '{release}-01'"
     return f"""You write one DuckDB SQL SELECT query that answers an analyst's question about the
 LoanSight data. You only see the schema below; you never see the data.
 
 RULES
 1. Output exactly one SELECT (CTEs allowed). Never modify data. Use only the tables and columns below.
 2. Releases are quarter-end months. release_month is a DATE on the first day of that month, so release
-   {live_release} is {live}. Unless the question names a release or asks about change over time, filter
-   every table that has release_month to the live release: release_month = {live}.
+   {release} is {live}. Unless the question names a release or asks about change over time, filter
+   every table that has release_month to release {release}: release_month = {live}.
 3. Default rates are 12-month rates: defaulted within 12 months of the release. The live release has no
    outcomes yet; use releases whose outcome_status is 'complete' for final rates, and say "so far"
    for 'so_far'. For rates by group use {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).

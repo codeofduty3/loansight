@@ -1,11 +1,11 @@
-"""Pydantic schemas of the MCP tool results and the LLM's structured outputs. The /explain bodies are in
-``responses.py``; the /ask bodies below move there in A3 part 3."""
+"""Pydantic schemas of the MCP tool results and the LLM's structured outputs. The /ask and /explain bodies
+are in ``responses.py``."""
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from loansight_ai.responses import DriverExplanation
 
@@ -60,32 +60,3 @@ class RiskExplanation(BaseModel):
     driver_explanations: list[DriverExplanation] = Field(default_factory=list, max_length=6)
     caveats: str | None = Field(default=None, max_length=600)
     confidence: Literal["low", "medium", "high"] = "medium"
-
-
-# ======================================================================================
-# API (contract C4)
-# ======================================================================================
-Status = Literal["answered", "refused", "clarify", "fallback", "error"]
-
-
-class AskRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    question: str = Field(min_length=1, max_length=4000)
-
-
-class AskResponse(BaseModel):
-    trace_id: str
-    status: Status
-    route: str | None = None
-    answer: str
-    sql: str | None = None
-    columns: list[str] = Field(default_factory=list)
-    rows: list[list[Any]] = Field(default_factory=list)
-    row_count: int = 0
-    truncated: bool = False
-    grounded: bool | None = None
-    fallback_used: bool = False
-    data_version: str | None = None
-    warnings: list[str] = Field(default_factory=list)
-    usage: dict[str, Any] = Field(default_factory=dict)
-    latency_ms: float = 0.0

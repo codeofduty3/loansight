@@ -9,7 +9,7 @@ from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api.routes import create_app
 from loansight_ai.api.service import AIService, mcp_env
 from loansight_ai.mcp_server.service import DataService
-from loansight_ai.responses import ExplainResponse
+from loansight_ai.responses import AskResponse, ExplainResponse
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
 from tests.serving_fake import EXITED, LIVE, MODEL_1, MODEL_VERSION, RELEASES, UNLISTED
 from tests.test_agents import ANALYST, GOOD_SQL, citing_explanation
@@ -43,17 +43,40 @@ def test_ask_contract(client):
     r = client.post("/ask", json={"question": "How many active loans are there by state?"})
     body = r.json()
     assert r.status_code == 200
-    assert body["status"] == "answered"
-    assert body["grounded"] is True
+    assert r.headers["X-Trace-Id"] == body["trace_id"]
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"], body["grounded"]) == ("answered", "analyst", True)
+    assert body["release"] == LIVE
     assert body["sql"].startswith("SELECT")
-    assert body["row_count"] == 2
+    assert (body["row_count"], body["truncated"]) == (2, False)
+    assert body["columns"] == ["property_state", "active_loans"]
+    assert (body["explanation"], body["citations"]) == (None, [])
     assert body["data_version"]
 
 
 def test_ask_refusal(client):
     body = client.post("/ask", json={"question": "Default rate for Hispanic borrowers?"}).json()
-    assert body["status"] == "refused"
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"], body["grounded"]) == ("refused", "guardrail", None)
+    assert body["release"] == LIVE
     assert body["sql"] is None
+    assert "row_count" not in body
+
+
+def test_ask_about_one_loan_returns_its_explanation(client):
+    body = client.post("/ask", json={"question": f"Why is loan {MODEL_1} flagged?"}).json()
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"]) == ("answered", "explainer")
+    assert body["explanation"]["loan_id"] == MODEL_1
+    assert body["explanation"]["template"] is False
+    assert body["citations"]
+    assert body["sql"] is None
+
+
+def test_ask_request_limits(client):
+    assert client.post("/ask", json={"question": "x" * 501}).status_code == 422
+    assert client.post("/ask", json={"question": "tiers", "release": "2026-05"}).status_code == 422
+    assert client.post("/ask", json={"question": "tiers", "sql": "SELECT 1"}).status_code == 422
 
 
 def test_explain_contract(client):
