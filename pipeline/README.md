@@ -18,16 +18,22 @@ HMDA ──► S3 bronze/_manifests/hmda/<year>.json  (size, sha256, row counts,
 
 ## Running in AWS (required for the project)
 
-The raw-file ETL runs in the cloud on one EC2 server: see **`deploy/ec2/README.md`**
-for the step-by-step setup (S3 bucket, IAM role, server, VS Code Remote-SSH). On
-EC2 the server's IAM role gives S3 access, so leave the AWS keys in `.env` empty.
-The steps below are for running the same stack on your own PC.
+The pipeline runs on the processing instance that Terraform creates
+([`infra/processing.tf`](../infra/processing.tf)). The instance has no copy of this
+folder: it runs the pipeline image, which holds the code and `docker-compose.yaml`,
+built by [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml) on each merge
+(`make pipeline-image` pushes an unmerged branch). How to start it, connect and switch
+images: [Operations: Processing instance](../docs/operations.md#start-connect-and-stop).
+The steps below are for running the same stack on your own PC, where
+`docker-compose.override.yml` mounts the code over the image so edits apply without a
+rebuild.
 
 ## Quick start (local PC)
 
-1. **S3 bucket and credentials.** Create a bucket (`aws s3 mb s3://loansight-team10-data`)
-   and an IAM user/role with `s3:ListBucket` on the bucket and `s3:GetObject`,
-   `s3:PutObject`, `s3:DeleteObject` on `bucket/*` (Spark deletes its temporary files).
+1. **S3 bucket and credentials.** The data goes under `loansight/` in the course bucket
+   `damg7245-codeofduty3` (`S3_BUCKET` and `S3_ROOT` in `.env.example`). Your IAM user needs
+   to be in the group `loansight-developers` ([`infra/iam.tf`](../infra/iam.tf)), which can
+   read, write and delete under `loansight/` (Spark deletes its temporary files).
 2. **Config.** `cp .env.example .env` and fill in the AWS keys, `S3_BUCKET`, and the
    Fannie Mae API values (see below). On Linux also set `AIRFLOW_UID=$(id -u)`.
 3. **Start.** `docker compose up -d --build`. The first build takes several minutes

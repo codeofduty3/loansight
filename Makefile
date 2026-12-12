@@ -7,7 +7,7 @@ AWS_ENV = eval "$$(aws configure export-credentials --format env 2>/dev/null)";
 COMPONENTS := common risk api app pipeline ai
 PRESENT := $(foreach c,$(COMPONENTS),$(if $(wildcard $(c)/pyproject.toml $(c)/requirements-dev.txt $(c)/requirements.txt),$(c)))
 
-.PHONY: help setup lint format links test test-repo $(addprefix test-,$(COMPONENTS)) fixture fixture-pull fixture-inputs-push fixture-hmda api app tf-check clean
+.PHONY: help setup lint format links test test-repo $(addprefix test-,$(COMPONENTS)) fixture fixture-pull fixture-inputs-push fixture-hmda api app pipeline-image tf-check clean
 
 help:  ## List the targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -68,6 +68,22 @@ api:  ## Run the API locally on :8000 (needs api/.env)
 
 app:  ## Run the Streamlit app locally on :8501 (needs app/.streamlit/secrets.toml)
 	cd app && .venv/bin/streamlit run Home.py
+
+# Push the pipeline image of the current commit, to run an unmerged branch on the processing
+# instance. Needs Docker, AWS credentials in loansight-developers (aws login) and pipeline/ and
+# common/ committed, so the image matches its sha- tag.
+ECR_REGISTRY = $(shell aws sts get-caller-identity --query Account --output text).dkr.ecr.us-east-1.amazonaws.com
+SHA = $(shell git rev-parse HEAD)
+TAG ?= $(subst /,-,$(shell git rev-parse --abbrev-ref HEAD))
+
+pipeline-image:  ## Build and push the pipeline image as sha-<commit> and TAG (default: the branch name)
+	@test -z "$$(git status --porcelain -- pipeline common)" || { echo "commit your pipeline/ and common/ changes first" >&2; exit 1; }
+	aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin $(ECR_REGISTRY)
+	docker build --platform linux/amd64 -f pipeline/docker/Dockerfile --build-arg GIT_SHA=$(SHA) \
+	  -t $(ECR_REGISTRY)/loansight-pipeline:sha-$(SHA) -t $(ECR_REGISTRY)/loansight-pipeline:$(TAG) .
+	docker push $(ECR_REGISTRY)/loansight-pipeline:sha-$(SHA)
+	docker push $(ECR_REGISTRY)/loansight-pipeline:$(TAG)
+	@echo "On the instance: echo $(TAG) | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline"
 
 tf-check:  ## terraform fmt and validate, without the backend
 	cd infra && terraform fmt -check -recursive && terraform init -backend=false -input=false >/dev/null && terraform validate

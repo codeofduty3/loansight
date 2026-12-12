@@ -1,5 +1,9 @@
 # One image for every service: Airflow (api-server, scheduler, dag-processor)
-# and the Spark standalone master/worker. Same Python + same PySpark everywhere,
+# and the Spark standalone master/worker. Build from the repo root:
+#   docker build -f pipeline/docker/Dockerfile -t loansight-pipeline .
+# The image holds the code and the Compose file, so a server runs it with no checkout
+# (infra/processing.tf). Locally, docker-compose.override.yml mounts the code over it.
+# Same Python + same PySpark everywhere,
 # so the Spark driver (in the scheduler) and executors (in the worker) match.
 ARG AIRFLOW_VERSION=3.1.7
 ARG PYTHON_VERSION=3.11
@@ -17,13 +21,13 @@ RUN apt-get update \
 ENV JAVA_HOME=/opt/java
 
 USER airflow
-COPY requirements.txt /tmp/requirements.txt
+COPY pipeline/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" -r /tmp/requirements.txt \
       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt" \
  && python -c "import os, pyspark; print(os.path.dirname(pyspark.__file__))" > /tmp/spark_home
 
 # hadoop-aws + AWS SDK jars matching PySpark's Hadoop version (for s3a://).
-COPY docker/fetch_s3a_jars.py /tmp/fetch_s3a_jars.py
+COPY pipeline/docker/fetch_s3a_jars.py /tmp/fetch_s3a_jars.py
 RUN python /tmp/fetch_s3a_jars.py /tmp/s3a-jars
 
 USER root
@@ -37,5 +41,15 @@ ENV SPARK_HOME=/opt/spark \
     PYSPARK_PYTHON=python \
     SPARK_WORKER_DIR=/tmp/spark-work \
     SPARK_LOCAL_DIRS=/tmp/spark-local \
-    PYTHONPATH=/opt/airflow/src
+    PYTHONPATH=/opt/airflow/src:/opt/airflow/common
 USER airflow
+
+# The code, last so a code change doesn't rebuild the layers above.
+COPY --chown=airflow:0 common/loansight_common /opt/airflow/common/loansight_common
+COPY --chown=airflow:0 pipeline/src /opt/airflow/src
+COPY --chown=airflow:0 pipeline/spark_jobs /opt/airflow/spark_jobs
+COPY --chown=airflow:0 pipeline/dags /opt/airflow/dags
+# What a server needs to run the stack: the processing instance copies these out of the image.
+COPY pipeline/docker-compose.yaml pipeline/.env.example /opt/loansight-pipeline/
+ARG GIT_SHA=unknown
+ENV LOANSIGHT_PIPELINE_SHA=${GIT_SHA}

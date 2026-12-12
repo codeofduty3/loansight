@@ -77,8 +77,8 @@ def gold_marts():
     def publish_to_s3(metrics: dict) -> dict:
         from loansight import storage
 
-        uris = storage.sync_dir(cfg, str(SAMPLES / "gold"), "gold/loans")
-        manifest = storage.put_json(cfg, "gold/_manifests/loans.json", metrics)
+        uris = storage.sync_dir(cfg, str(SAMPLES / "gold"), cfg.path("gold/loans"))
+        manifest = storage.put_json(cfg, cfg.path("gold/_manifests/loans.json"), metrics)
         log.info("published gold file + %s", manifest)
         return {"files": uris, "manifest": manifest}
 

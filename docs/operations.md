@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** stub, filled in as the work lands
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Processing instance written (D2 numbers; start, connect, first run on AWS, logs and disk from I1); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -81,6 +81,216 @@ the live API, MinIO standing in for S3 on a local machine):**
 - r6i.2xlarge with 200 GB gp3 stands, with the margin above. Spark memory, the serving-file
   size (5 GB limit) and loan lookup time are measured when D3/D4/D7 build those steps;
   the numbers land here and in issue #14.
+- **As built (I1, Dec 12 2026):** the disk starts at 150 GB, not 200, because a disk can grow
+  but never shrink. Estimated peak is about 75 GB before Spark's temporary files: the OS and
+  image (about 8 GB), all 30 zips while silver runs (16.7 GB) and the two largest quarters
+  unzipped (about 50 GB). Spark's temporary files aren't measured yet; grow the disk as below
+  if a run comes close to filling it (`df -h /` on the instance).
+
+### Start, connect and stop
+
+The instance holds no code. It runs the pipeline image, which has Airflow, Spark, the pipeline code and its Compose file inside it. On every boot the `loansight-pipeline` service pulls the image tag named in `/opt/loansight/pipeline/image-tag` from ECR (`loansight-pipeline`), copies the Compose file out of it and starts the stack in `/opt/loansight/pipeline` ([`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl)). The tag is `staging` unless you change it.
+
+| Image tag | Pushed by | When |
+|---|---|---|
+| `staging`, `main` | [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml) | A merge to that branch that changes `pipeline/` or `common/` |
+| `sha-<commit>` | `pipeline-image.yml` and `make pipeline-image` | Every push; one tag per commit, to pin or roll back |
+| your branch name | `make pipeline-image`, from your laptop | You want to test a branch that isn't merged |
+
+Terraform creates the instance stopped ([`infra/processing.tf`](../infra/processing.tf)). Start it for a run or a test, and stop it afterwards, because it costs by the hour while running. It has no SSH port: you connect with Session Manager. You need to be in the IAM group `loansight-developers` (Kahan and Julio are), credentials for your IAM user (`aws login`), and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
+
+1. Find the instance ID.
+
+   ```bash
+   ID=$(aws ec2 describe-instances --filters Name=tag:Name,Values=loansight-processing --query 'Reservations[].Instances[].InstanceId' --output text)
+   ```
+
+2. Start it and wait until it runs. The pipeline starts by itself.
+
+   ```bash
+   aws ec2 start-instances --instance-ids "$ID" && aws ec2 wait instance-running --instance-ids "$ID"
+   ```
+
+3. Open a shell.
+
+   ```bash
+   aws ssm start-session --target "$ID"
+   ```
+
+4. The first time only, set the pipeline settings in Parameter Store. They can be set from your laptop at any time; see [Pipeline settings](#pipeline-settings). While there are none, the service writes nothing and waits. Then start the service.
+
+   ```bash
+   sudo systemctl restart loansight-pipeline
+   ```
+
+5. Check which image is running.
+
+   ```bash
+   sudo journalctl -u loansight-pipeline -n 20 --no-pager
+   ```
+
+   The last lines say `starting <image> (<digest>)`. To run another image, push it (the table above), write its tag and restart:
+
+   ```bash
+   echo julio-14-measure-release | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline
+   ```
+
+6. To open the Airflow UI, forward its port from a second terminal on your laptop, then browse to http://localhost:8080 (8081 for Spark).
+
+   ```bash
+   aws ssm start-session --target "$ID" --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080
+   ```
+
+7. Stop it when you're done. From the instance, `sudo shutdown -h now` also stops it.
+
+   ```bash
+   aws ec2 stop-instances --instance-ids "$ID"
+   ```
+
+Check: `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name'` says `stopped`.
+
+If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again. If the service failed, `journalctl` in step 5 shows why; a missing tag shows as `manifest unknown` from `docker pull`.
+
+### Pipeline settings
+
+The pipeline's settings and secrets live in SSM Parameter Store, one parameter per `.env` variable, under `/loansight/pipeline/` ([`infra/parameters.tf`](../infra/parameters.tf)). On every start the `loansight-pipeline` service writes `/opt/loansight/pipeline/.env`: the template from the image ([`pipeline/.env.example`](../pipeline/.env.example)) with each parameter laid over the variable of the same name. Because `.env` is rewritten on every start, change a setting in Parameter Store and restart the service, not in the file. The values never pass through Terraform, so they are not in its state. You need to be in `loansight-developers`.
+
+| Parameter | Type | Value |
+|---|---|---|
+| `/loansight/pipeline/FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET` | `SecureString` | The Fannie Mae API credentials |
+| `/loansight/pipeline/FANNIE_TOKEN_URL`, `FANNIE_TOKEN_SCOPE`, `FANNIE_API_BASE`, `FANNIE_LIST_PATH`, `FANNIE_FILE_URL_PATH`, `FANNIE_EXTRA_HEADERS` | `String` | The other Fannie Mae API values, as on your PC |
+| `/loansight/pipeline/AIRFLOW_JWT_SECRET` | `SecureString` | Any long random string |
+| `/loansight/pipeline/SPARK_*` | `String` | Sizes for the instance, when the template's PC sizes are too small |
+| Any other variable in the template | `String` | Only to change its value |
+
+`S3_BUCKET=damg7245-codeofduty3` and `S3_ROOT=loansight` come from the template. Don't set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `S3_ENDPOINT_URL`: the instance uses its role. A value can't contain a single quote or a line break; the service stops with an error if one does.
+
+1. Set a secret without leaving it in your shell history: type it at the prompt.
+
+   ```bash
+   read -rs V && aws ssm put-parameter --name /loansight/pipeline/FANNIE_CLIENT_SECRET --type SecureString --overwrite --value "$V"; unset V
+   ```
+
+2. Set a plain setting.
+
+   ```bash
+   aws ssm put-parameter --name /loansight/pipeline/SPARK_WORKER_MEMORY --type String --overwrite --value 48g
+   ```
+
+3. List what is set, without the secret values.
+
+   ```bash
+   aws ssm get-parameters-by-path --path /loansight/pipeline/ --query 'Parameters[].[Name,Type]' --output table
+   ```
+
+4. If the instance is running, restart the service so it picks them up. The last lines of its log name every setting it applied (`wrote .env: ...`).
+
+   ```bash
+   sudo systemctl restart loansight-pipeline && sudo journalctl -u loansight-pipeline -n 20 --no-pager
+   ```
+
+To remove a setting, so the template's value applies again: `aws ssm delete-parameter --name /loansight/pipeline/<VAR>`.
+
+### First run on AWS
+
+The first time the pipeline runs on the processing instance is the backfill (D5): every quarter from 2019Q1 is downloaded and loaded, then gold is built for every past quarter-end. The steps of the backfill itself are in [Backfill](#backfill); this list covers getting the instance ready for it and running it there.
+
+What you need first:
+
+- Terraform applied (I1), and your IAM user in `loansight-developers`, signed in with `aws login`.
+- The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) and Docker on your laptop.
+- Your branch based on `staging` after I1 merged, so its image has the code inside it and writes under `S3_ROOT`. If it was branched earlier, rebase it.
+- The Fannie Mae API values (`FANNIE_*`), as on your PC.
+
+1. Push an image of your branch from your laptop. It is tagged with the branch name, `/` turned into `-`; the last line printed is the command for step 4.
+
+   ```bash
+   make pipeline-image
+   ```
+
+2. Start the instance and open a shell, as in [Start, connect and stop](#start-connect-and-stop) steps 1–3.
+
+3. Set the settings in Parameter Store, as in [Pipeline settings](#pipeline-settings):
+   - the `FANNIE_*` API values;
+   - `AIRFLOW_JWT_SECRET`: any long random string, as a `SecureString`;
+   - leave `FANNIE_QUARTERS` unset, so the whole release loads;
+   - raise the `SPARK_*` values for the instance's 8 vCPU and 64 GB. The template's values are for a 12 GB PC, where the two largest quarters ran out of memory when loaded together. Leave about a core and a few GB for Airflow, Postgres and the operating system.
+
+4. Point the instance at your image. The service pulls it, writes `.env` and starts the stack.
+
+   ```bash
+   echo julio-17-backfill | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline
+   ```
+
+5. Open the Airflow UI through a port forward ([Start, connect and stop](#start-connect-and-stop) step 6), and in a second terminal follow the logs.
+
+   ```bash
+   aws logs tail /loansight/processing --follow
+   ```
+
+6. Run the backfill as in [Backfill](#backfill). On the instance the `airflow` commands run in the scheduler container:
+
+   ```bash
+   cd /opt/loansight/pipeline && sudo docker compose exec airflow-scheduler airflow dags list
+   ```
+
+   The manifests are under `loansight/` in the bucket (`s3://damg7245-codeofduty3/loansight/manifests/`). On the first run there is no `latest.json` to delete.
+
+7. While the two largest quarters (2020Q4 to 2021Q2) load, check the disk and note the peak in issue #14. If it nears full, see [Grow the disk](#grow-the-disk).
+
+   ```bash
+   df -h /
+   ```
+
+8. Stop the instance when the backfill is done. Until I2 it doesn't stop itself, and it costs about $0.50 an hour while it runs.
+
+   ```bash
+   aws ec2 stop-instances --instance-ids "$ID"
+   ```
+
+Check: `s3://damg7245-codeofduty3/loansight/manifests/` has the release's manifest with every quarter `status: ok`, and `loansight/gold/loan_snapshots/` has a `release=` folder per quarter-end.
+
+If a step fails, the error is in `/loansight/processing` or, once I2 turns on remote task logs, `/loansight/airflow-tasks`; [Backfill](#backfill) says how to rerun failed quarters.
+
+### Read the logs
+
+Every container on both instances sends its output to CloudWatch, one stream per container, and Airflow sends its task logs there too ([`infra/logs.tf`](../infra/logs.tf)). The logs are kept 30 days and can be read while an instance is stopped. You need to be in `loansight-developers`.
+
+| Log group | Holds |
+|---|---|
+| `/loansight/processing` | Airflow, Spark and Postgres containers on the processing instance |
+| `/loansight/airflow-tasks` | Airflow task logs, one stream per task try (I2 turns this on) |
+| `/loansight/api` | Caddy and the `api-production` and `api-staging` containers |
+
+1. Follow a group live, for example during a run.
+
+   ```bash
+   aws logs tail /loansight/processing --follow
+   ```
+
+2. Or search the last day for errors.
+
+   ```bash
+   aws logs tail /loansight/api --since 1d --filter-pattern ERROR
+   ```
+
+On the instance itself, `docker compose logs` still shows recent output from Docker's capped local copy.
+
+### Grow the disk
+
+The processing disk starts at 150 GB ([`infra/variables.tf`](../infra/variables.tf), `processing_disk_gb`). Grow it when `df -h /` on the instance shows it close to full during a run. A disk can't be made smaller again, so grow it in modest steps. You need admin credentials for Terraform.
+
+1. Raise `processing_disk_gb` in `infra/terraform.tfvars`, for example to `200`.
+
+2. Apply. AWS enlarges the disk in place; nothing is lost.
+
+   ```bash
+   cd infra && terraform apply
+   ```
+
+3. Restart the instance (stop, then start, as above). Ubuntu extends the filesystem to the new size when it boots.
+
+Check: on the instance, `df -h /` shows the new size.
 
 ## Backups and restore
 

@@ -66,7 +66,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 | Tue Dec 8 | Ingestion to the final design (D1) · measure one release (D2) | LiteLLM, drop `/score` (A1) · response shape and fallback (A3) | Serving contract and fixture (S2) · rules engine (R1) |
 | Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · 14-release dry run (R3) · API skeleton (P1) · Terraform (I1) |
 | Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–4 (U1) · `deploy.yml` (I3) |
-| Fri Dec 11 morning | Processing instance on AWS (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
+| Fri Dec 11 morning | Pipeline on AWS, weekly schedule (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
 | Fri Dec 11 noon | **Feature freeze** | | |
 | Fri Dec 11 afternoon | End-to-end on staging and bug bash (T1, everyone) · promote to `main` (T2) · cost report (Z1, Kahan) · docs and README (Z2) · video (Z3) · final report (Z4) · **submit** | | |
 | Dec 12–18 | Buffer only | | |
@@ -657,10 +657,10 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 ## M7 Deployment
 
-### I1 Terraform: S3, IAM, ECR, API instance, OIDC, budget ([#38](https://github.com/codeofduty3/loansight/issues/38))
+### I1 Terraform: S3, IAM, ECR, API and processing instances, OIDC, budget ([#38](https://github.com/codeofduty3/loansight/issues/38))
 **Owner:** Dany · **Due:** Dec 9 · **Milestone:** M7 Deployment · **Labels:** P0, area:infra
 
-**Goal:** every AWS resource the API needs, in code.
+**Goal:** every AWS resource the API and the pipeline run on, in code, with team access to them, so the pipeline can be tested on AWS (D2) before I2 schedules it.
 
 **Read first**
 - [Proposal 5.3 Infrastructure (Terraform)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#infrastructure-terraform)
@@ -668,14 +668,20 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [EC2 IAM policy (prototype)](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/deploy/ec2/iam-policy.json)
 
 **Checklist**
-- [ ] `s3.tf`, `ecr.tf`, `api.tf`, `github_oidc.tf`, `budget.tf` as in the proposal's table; state in `tfstate/`
+- [ ] `s3.tf`, `ecr.tf`, `api.tf`, `processing.tf`, `github_oidc.tf`, `budget.tf` as in the proposal's table, except the bucket: the data stays under `loansight/` in the existing course bucket `damg7245-codeofduty3`, which `s3.tf` looks up without changing its bucket-wide settings, and every role is limited to that prefix; state in `loansight/tfstate/`
+- [ ] `processing.tf` (moved from I2 so D2 can run on AWS): r6i.2xlarge, 200 GB gp3, no inbound, Session Manager, a role that reads and writes the data bucket and can stop only its own instance; it is created stopped
+- [ ] The processing instance runs a released image, not a copy of the code: ECR `loansight-pipeline` with the code and Compose file inside, pushed by `pipeline-image.yml` on merges to `staging` and `main` (and `make pipeline-image` for a branch); a service on the instance pulls the tag in `image-tag` and starts the stack on every boot
+- [ ] The pipeline writes every key under `S3_ROOT=loansight` (manifests and gold were at the bucket's top level)
+- [ ] CloudWatch: every container's output on both instances to `/loansight/api` and `/loansight/processing` (Docker's `awslogs` driver, capped local copy), and the group `/loansight/airflow-tasks` for I2; 30-day retention
+- [ ] Parameter Store: the pipeline's settings and secrets under `/loansight/pipeline/` (one per `.env` variable), set by the team with `aws ssm put-parameter`; the processing instance writes `.env` from them on every start. Terraform grants the access (`parameters.tf`) but never holds the values
+- [ ] Group `loansight-developers` (Kahan, Julio): read and write the data bucket; start, stop and Session Manager on the processing instance
 - [ ] Caddy with HTTPS for the production and staging subdomains; Session Manager, no SSH
-- [ ] Import the DVC access created by hand for S2 ([#12](https://github.com/codeofduty3/loansight/issues/12)) with [`infra/bootstrap/dvc_access.sh`](https://github.com/codeofduty3/loansight/blob/staging/infra/bootstrap/dvc_access.sh), listed under "Created by hand, to import" in `infra/README.md`: the GitHub OIDC provider and the role `loansight-ci-dvc-read` into `github_oidc.tf`, and the policy `LoansightDvcPush` and group `loansight-dvc-writers` into the IAM files; then delete the script. The bucket `damg7245-codeofduty3` isn't the data bucket in `s3.tf` and also holds another project's public `lantern/` folder, so don't manage its bucket policy
-- [ ] Docs: the AWS resources section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md)
+- [ ] Import the DVC access created by hand for S2 ([#12](https://github.com/codeofduty3/loansight/issues/12)) with [`infra/bootstrap/dvc_access.sh`](https://github.com/codeofduty3/loansight/blob/staging/infra/bootstrap/dvc_access.sh), listed under "Created by hand, to import" in `infra/README.md`: the GitHub OIDC provider and the role `loansight-ci-dvc-read` into `github_oidc.tf`, and the policy `LoansightDvcPush` and group `loansight-dvc-writers` into the IAM files; then delete the script. The bucket `damg7245-codeofduty3` also holds another project's public `lantern/` folder, so don't manage its bucket policy or any other bucket-wide setting
+- [ ] Docs: the AWS resources section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md), and the start, connect and stop steps in the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md)
 
 **Done when:** `terraform apply` creates everything from scratch, and `terraform plan` afterwards shows no changes.
 
-### I2 Processing instance and EventBridge; run on AWS ([#39](https://github.com/codeofduty3/loansight/issues/39))
+### I2 EventBridge schedule; run the pipeline on AWS ([#39](https://github.com/codeofduty3/loansight/issues/39))
 **Owner:** Julio · **Due:** Dec 11 (morning) · **Milestone:** M7 Deployment · **Labels:** P0, area:infra, area:data · **Depends on:** I1, D7
 
 **Goal:** the weekly pipeline runs on AWS by itself and stops itself.
@@ -686,9 +692,9 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Ingestion README: Running in AWS](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/README.md#running-in-aws-required-for-the-project)
 
 **Checklist**
-- [ ] `processing.tf` and `schedule.tf`: the instance, an IAM role that can stop only itself, the Monday 06:00 UTC schedule, Airflow logs to S3
+- [ ] `schedule.tf`: the Monday 06:00 UTC schedule, with a role that can start only the processing instance; Airflow task logs to CloudWatch, not S3: set `AIRFLOW__LOGGING__REMOTE_LOGGING=True`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER=cloudwatch://arn:aws:logs:us-east-1:910869613869:log-group:/loansight/airflow-tasks` and `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID=aws_default` (I1 creates the group and the permissions; the image already has the Amazon provider). The instance, its role and team access moved to I1 ([#38](https://github.com/codeofduty3/loansight/issues/38)) so D2 could run on AWS first; the instance runs the pipeline image I1 builds (see the processing-instance section of `docs/operations.md`). Stop it at the end of `weekly_run`
 - [ ] One real `weekly_run` end to end on AWS; the instance stops itself afterwards
-- [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md) (start, stop, Session Manager, logs)
+- [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md): the weekly schedule, the pipeline setup and the logs (I1 writes start, connect and stop)
 
 **Done when:** a scheduled run completes and the instance is stopped afterwards.
 

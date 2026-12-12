@@ -13,7 +13,7 @@ Manual-trigger DAG (schedule=None). Three steps:
                           train_stack parquet and a metrics JSON.
 
 After the report, publish_to_s3 copies the silver parquet + metrics to
-s3://<bucket>/silver/train_stack/ so teammates can read it from the bucket.
+s3://<bucket>/<S3_ROOT>/silver/train_stack/ so teammates can read it from the bucket.
 
 Settings (in .env): TRAIN_STACK_QUARTERS, TRAIN_STACK_COLUMNS.
 Output: <shared>/samples/train_stack_spark/*.parquet (read it with DuckDB:
@@ -129,8 +129,8 @@ def train_stack():
     def publish_to_s3(metrics: dict) -> dict:
         from loansight import storage
 
-        uris = storage.sync_dir(cfg, str(SAMPLES / "train_stack_spark"), "silver/train_stack")
-        manifest = storage.put_json(cfg, "silver/_manifests/train_stack.json", metrics)
+        uris = storage.sync_dir(cfg, str(SAMPLES / "train_stack_spark"), cfg.path("silver/train_stack"))
+        manifest = storage.put_json(cfg, cfg.path("silver/_manifests/train_stack.json"), metrics)
         log.info("published %d silver files + %s", len(uris), manifest)
         return {"files": uris, "manifest": manifest}
 

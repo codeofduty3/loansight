@@ -1,16 +1,22 @@
-# Local-only override: adds LocalStack as an S3 stand-in so the stack runs with no AWS.
+# Local-only override: mounts the code over the image so edits apply without a rebuild, and adds
+# LocalStack as an S3 stand-in so the stack runs with no AWS.
 # docker compose merges this with docker-compose.yaml automatically.
-# Delete this file (and S3_ENDPOINT_URL / the test keys in .env) for real AWS runs.
+# The processing instance never has this file: it runs the image as released.
+x-code-mounts: &code-mounts
+  - ./dags:/opt/airflow/dags
+  - ./src:/opt/airflow/src
+  - ./spark_jobs:/opt/airflow/spark_jobs
+  - ../common:/opt/airflow/common
+
 services:
-  # In this image, the `airflow` console script fails under the root init user
-  # (module lookup misses /home/airflow/.local); `python -m airflow` works.
-  airflow-init:
-    command:
-      - -c
-      - |
-        mkdir -p /opt/shared/landing /opt/shared/staging /opt/shared/drop/fannie_mae /opt/airflow/logs
-        chown -R "${AIRFLOW_UID:-50000}:0" /opt/shared /opt/airflow/logs
-        python -m airflow db migrate
+  airflow-apiserver:
+    volumes: *code-mounts
+  airflow-scheduler:
+    volumes: *code-mounts
+  airflow-dag-processor:
+    volumes: *code-mounts
+  spark-worker:
+    volumes: *code-mounts
 
   localstack:
     # v4 = last license-free community line; newer tags demand an auth token.

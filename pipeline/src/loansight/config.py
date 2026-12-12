@@ -60,8 +60,10 @@ def expand_years(spec: str) -> list[int]:
 
 @dataclass(frozen=True)
 class Settings:
-    # S3 (bronze layer). Leave S3_ENDPOINT_URL empty for real AWS S3.
+    # S3. Leave S3_ENDPOINT_URL empty for real AWS S3. Every key goes under S3_ROOT (loansight in the
+    # course bucket, where infra/ limits every role to loansight/); bronze is S3_PREFIX under it.
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "loansight-data"))
+    s3_root: str = field(default_factory=lambda: _env("S3_ROOT").strip("/"))
     s3_prefix: str = field(default_factory=lambda: _env("S3_PREFIX", "bronze").strip("/"))
     silver_prefix: str = field(default_factory=lambda: _env("SILVER_PREFIX", "silver").strip("/"))
     s3_endpoint_url: str = field(default_factory=lambda: _env("S3_ENDPOINT_URL"))
@@ -119,8 +121,13 @@ class Settings:
         # HMDA for year N is published the following year, so N can be at most this year - 1.
         return date.today().year - 1
 
+    def path(self, *parts: str) -> str:
+        """A key under S3_ROOT: path("manifests", "latest.json") -> loansight/manifests/latest.json."""
+        return "/".join(p for p in [self.s3_root, *[p.strip("/") for p in parts]] if p)
+
     def key(self, *parts: str) -> str:
-        return "/".join([self.s3_prefix, *[p.strip("/") for p in parts]])
+        """A bronze key: S3_ROOT/S3_PREFIX/parts."""
+        return self.path(self.s3_prefix, *parts)
 
     def s3_uri(self, *parts: str) -> str:
         return f"s3://{self.s3_bucket}/{self.key(*parts)}"
@@ -129,8 +136,8 @@ class Settings:
         return f"s3a://{self.s3_bucket}/{self.key(*parts)}"
 
     def silver_s3a(self) -> str:
-        """Root of the silver layer, e.g. s3a://bucket/silver (tables live under it)."""
-        return f"s3a://{self.s3_bucket}/{self.silver_prefix}"
+        """Root of the silver layer, e.g. s3a://bucket/loansight/silver (tables live under it)."""
+        return f"s3a://{self.s3_bucket}/{self.path(self.silver_prefix)}"
 
 
 def get_settings() -> Settings:
