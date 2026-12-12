@@ -69,8 +69,10 @@ def test_shipped_config_matches_the_design():
     assert all(models[f"{a}-fallback"].startswith("openrouter/") for a in ("llm-small", "llm-large"))
     assert all(m.endswith(":free") for name, m in models.items() if name.endswith("-fallback"))
     assert all("api_key" not in d["litellm_params"] for d in cfg["model_list"])  # keys come from the env
+    assert all(d["litellm_params"].get("rpm") for d in cfg["model_list"])  # a request limit on every key
     rs = cfg["router_settings"]
     assert (rs["timeout"], rs["num_retries"]) == (30, 2)
+    assert rs["routing_strategy"] == "usage-based-routing-v2"  # the strategy that enforces rpm and tpm
     assert rs["fallbacks"] == [{"llm-small": ["llm-small-fallback"]}, {"llm-large": ["llm-large-fallback"]}]
 
 
@@ -178,6 +180,26 @@ async def test_cache_hit_is_logged_without_tokens(tmp_path):
     assert g.store.usage_by_trace("t-c2")["cache_hits"] == 1
     await route(g, "t-c3", user="a different question")
     assert g.store.calls("t-c3")[0]["cache_hit"] == 0
+
+
+async def test_cache_is_kept_apart_per_model(tmp_path):
+    await route(gateway(tmp_path, config(), cache=True), "t-m1")
+    cfg = config()
+    cfg["model_list"][0]["litellm_params"]["model"] = "groq/another-model"
+    g = gateway(tmp_path, cfg, cache=True)  # same cache file, new model behind llm-small
+    await route(g, "t-m2")
+    assert g.store.calls("t-m2")[0]["cache_hit"] == 0
+
+
+async def test_a_deployment_at_its_rpm_limit_hands_over_to_the_fallback(tmp_path):
+    cfg = config()
+    cfg["model_list"][0]["litellm_params"]["rpm"] = 1
+    cfg["router_settings"]["routing_strategy"] = "usage-based-routing-v2"
+    g = gateway(tmp_path, cfg)
+    await route(g, "t-r1")
+    await route(g, "t-r2")  # same minute: llm-small is at its limit
+    assert [c["model"] for c in g.store.calls("t-r1")] == [SMALL]
+    assert [c["model"] for c in g.store.calls("t-r2")] == [SMALL_FALLBACK]
 
 
 async def test_schema_output_rejected_falls_back_to_json_mode(tmp_path, monkeypatch):
