@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) and Guardrails (A5) written; the other sections are filled in as the work lands
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5), as built on 2026-12-12. P3 adds confirmation for expensive queries and the label on low-confidence answers
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -8,27 +8,97 @@ The LLM layer: routing, the two agents, the MCP tools they use, and the guardrai
 
 ## Router
 
-_TODO (A5, #29): How a question is routed. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+`POST /ask` runs one LangGraph graph ([`graph.py`](../ai/loansight_ai/agents/graph.py), diagram at
+`GET /ai/graph`). After the input checks ([Guardrails](#guardrails)), the `route` node picks the agent. A
+question that contains a 12-digit number is taken as a loan ID and goes straight to the Risk Explainer with no
+LLM call. Any other question goes to the router model, which returns `RouteDecision{route, confidence,
+reason}` from a fixed prompt (`ROUTER_SYSTEM` in [`prompts.py`](../ai/loansight_ai/agents/prompts.py)). The
+response's `route` field says which way the question went.
 
 | Route | When | Goes to | Model alias |
 |---|---|---|---|
-| _[`portfolio`]_ | _[A question about the whole book or a group of loans]_ | _[Portfolio Analyst]_ | _[`llm-small`]_ |
+| `guardrail` | The input checks refused the question (before routing) | `status: refused`, with the guardrail's message | none |
+| `explainer` | The question contains a 12-digit loan ID | Risk Explainer | none |
+| `analyst` | A question the data can answer: loans on the list, tiers, ranks, movement between releases, default rates and balances by state, metro or acquisition year, model versions, flag rates, and general risk questions that name no loan | Portfolio Analyst | `llm-small` |
+| `explainer` | Why one loan is on the list, by its ID; or a question about one loan with no ID | Risk Explainer, which asks for the 12-digit loan ID when there is none | `llm-small` |
+| `out_of_scope` | Anything else: general chat, advice to approve or deny a borrower, guesses about a person's characteristics, the review queue and review decisions (not in the data) | `status: refused`, with a message saying what LoanSight can answer | `llm-small` |
+
+| Setting | Value | Why |
+|---|---|---|
+| `LOANSIGHT_ROUTER_MIN_CONFIDENCE` | 0.6 | Below it, the question still goes where the router sent it, with a "low routing confidence" warning |
+| Router model unavailable | The question goes to the Portfolio Analyst, with a warning | Proposal 5.5: a data question is the likelier case, and refusing would block every question while a provider is down |
+
+| Proposal 5.5 | As built | Why |
+|---|---|---|
+| Routes `analyst`, `explainer`, `out_of_scope` | The same three; the response's `route` can also be `guardrail`, and a question about one loan without its ID goes to the Risk Explainer, which asks for the ID | `AskResponse.route` in `openapi.yaml` 0.2.0; the ID request keeps a question about one loan from being sent to SQL (A3) |
 
 ## Risk Explainer
 
-_TODO (A5, #29): What the Risk Explainer reads and writes, then its settings. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+The Risk Explainer says why one loan is on the payment-trouble list: its tier and the rule behind it, its
+place in the tier and what orders the tier, its payment record and, when a model scored it, the probability and
+the main drivers, with guide passages it can cite. It runs for `POST /explain` and for `/ask` questions routed
+to it. It reads the stored facts and never scores or flags a loan.
+
+1. `load_loan`: MCP `get_loan` for the loan at the requested release (the live one by default). A loan that is
+   not found, not on the list or at a release not served ends here: `/explain` answers 404 and `/ask` answers
+   with the reason.
+2. `retrieve`: one `search_guidance` call for the tier and one per driver
+   ([How the Risk Explainer searches it](#guidance-index-rag)); at most 6 distinct passages.
+3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages; it returns
+   `RiskExplanation{narrative, driver_explanations[{feature, explanation, citation_ids}], caveats,
+   confidence}`. The tier is explained in an item with `feature` `tier`.
+4. `check_explanation`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
+   `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
+
+The API returns it as `FlagExplanation` with its `citations` ([`responses.py`](../ai/loansight_ai/responses.py),
+`openapi.yaml`). The loan's facts in it (`tier`, `reason`, `order_source`, `pd_calibrated`, `top_drivers`) come
+from the serving file, never from the LLM.
 
 | Setting | Value | Why |
 |---|---|---|
-| _[Model alias]_ | _[`llm-large`]_ | _[Needs to cite guidance passages accurately]_ |
+| Model alias | `llm-large` | The explanation has to use the loan's numbers exactly and cite passages |
+| Loan facts sent to the LLM | `LOAN_FACTS` in `graph.py`: ID, acquisition quarter, state, credit score, LTV, DTI, original and current rate and balance, purpose, occupancy, property type, loan age, months behind now, late months in the last 12, months since the last late payment, forbearance now and in the last 6 months, modified, outcome | What the narrative may talk about; the same facts are the grounding evidence |
+| Passages | Tier search 3, each driver 2, at most 4 drivers, at most 6 in all | Enough guidance for 3–5 sentences without crowding the prompt |
+| `max_tokens` | 2,500 | `gpt-oss` reasons before answering; the narrative is 3–5 sentences |
+| Rewrites | 1 (`MAX_REWRITES`) | Then the template, which is always safe |
+| Response cache | Scoped by the serving file's SHA-256 | A repeated `/explain` at the same data costs no tokens ([Model configuration](#model-configuration-litellm)) |
+
+| Proposal 5.5 | As built | Why |
+|---|---|---|
+| `FlagExplanation` has `list` (payment-trouble or hidden-risk) | No `list`; `tier` is always set, with `order_source` | The one-list design (Dec 11) has no hidden-risk list (`openapi.yaml` 0.2.0) |
+| Explanations cite passages per driver | They also cite the tier's passages, in an item with `feature` `tier` | A loan in a rule-ordered tier has no drivers, so it would have nothing to cite (A4) |
 
 ## Portfolio Analyst
 
-_TODO (A5, #29): How a question becomes SQL and an answer, then its settings. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+The Portfolio Analyst answers a data question with SQL over the serving file: the LLM writes the query, the MCP
+server checks and runs it, and the LLM describes the rows. The SQL, columns and rows always go back with the
+answer, so the analyst can check them.
+
+1. `plan_sql`: `llm-large` with `analyst_system` (rules, the schema from MCP `schema_overview`, 3 examples, then
+   the release) and the question; it returns `SQLPlan{sql, rationale}`. The schema prompt is built once per
+   serving file and rebuilt when `run_sql` reports a new `data_version`. A release that isn't served is
+   answered with the list of served releases, and no SQL is written.
+2. `run_sql`: MCP `run_sql` ([MCP tools](#mcp-tools)). An error goes back to `plan_sql` with the failed SQL
+   and the message, up to 3 attempts in all.
+3. `narrate`: `llm-large` with `NARRATE_SYSTEM`, the question, the SQL and at most the first 50 rows; it
+   returns `Narrative{answer, caveats}`.
+4. `check_narrative`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
+   `grounded: true`. Fail: one rewrite, then the rows alone with a message (`status: fallback`,
+   `grounded: false`).
 
 | Setting | Value | Why |
 |---|---|---|
-| _[SQL retries]_ | _[2]_ | _[Fixes most validator rejections without looping]_ |
+| Model alias | `llm-large` (SQL and narrative) | SQL over this schema needs the larger model |
+| SQL attempts | 3 (`MAX_SQL_ATTEMPTS`) | AI spec 8: most validator errors are fixed on the first retry |
+| `LOANSIGHT_SQL_MAX_ROWS` | 200 | `LIMIT` ≤ 200 (`openapi.yaml`, proposal 5.5); `truncated` says when it cut the result |
+| `LOANSIGHT_SQL_ROWS_TO_LLM` | 50 | Proposal 5.5: the narrative sees at most 50 rows; the app shows them all |
+| `LOANSIGHT_SQL_TIMEOUT_S` | 10 | Proposal 5.5: per-query timeout on the DuckDB connection |
+| Release | The request's `release`, or the live one | Every table with `release_month` is filtered to it unless the question asks across releases |
+
+| Proposal 5.5 | As built | Why |
+|---|---|---|
+| The schema is cached per release | Cached per serving file (`data_version`), and the release goes last in the prompt | One schema covers every served release; with the release last, the provider can cache the rest of the prompt ([Model configuration](#model-configuration-litellm)) |
+| The analyst may also call `list_tables` and `describe_table` | It reads `schema_overview` only | One call gives every table, column and code; the graph decides which tools run, so the LLM never calls tools itself |
 
 ## MCP tools
 
@@ -239,11 +309,32 @@ they cost nothing and give the same result every time. Code:
 
 ## Fallbacks
 
-_TODO (A5, #29): What the user sees when something fails. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+When an LLM call or a check fails, the app still gets something to show: `/ask` returns 200 with a `status`
+and a message, and `/explain` returns the template explanation. The response's `status`, `fallback_used` and
+`warnings` say what happened. Each case is handled in [`graph.py`](../ai/loansight_ai/agents/graph.py) unless
+the table says otherwise.
 
 | Failure | What the user sees | Where it's handled |
 |---|---|---|
-| _[Every LLM provider down]_ | _[The flag and reasons, without a narrative]_ | _[`ai/loansight_ai/agents/graph.py`]_ |
+| Every LLM provider down (no key, outage, every model at its limit) | `/explain`: the template explanation from the loan's facts (`status: fallback`, `template: true`, `grounded: null`). `/ask`: as in the rows below | `LLMUnavailable` from the [gateway](../ai/loansight_ai/llm/gateway.py), after retries and the fallback model |
+| Router model unavailable | The question goes to the Portfolio Analyst, with a warning | `route` |
+| SQL model unavailable | `status: fallback` and a message to retry; no SQL | `plan_sql` |
+| No valid SQL after 3 attempts, or the MCP server down | `status: error` and the last SQL tried, for manual review | `run_sql` |
+| Narrative model unavailable | The rows without a narrative (`status: fallback`, `grounded: null`) | `narrate` |
+| Narrative fails its checks twice | The rows, with "the generated summary was withheld" (`status: fallback`, `grounded: false`) | `check_narrative` |
+| Explanation model unavailable or its output invalid after one repair | The template explanation | `explain_node` |
+| Explanation fails its checks twice | The template explanation, with the problems in `warnings` | `check_explanation` |
+| Guidance index unavailable | The explanation without citations, with a warning | `retrieve` |
+| Loan not found, not on the list, or the release not served | `/explain`: 404. `/ask`: an answer saying why | `load_loan`; [`routes.py`](../ai/loansight_ai/api/routes.py) |
+| Request over 60 seconds | `/ask`: `status: error`, "the request timed out". `/explain`: 500 | `routes.py` (`agent_timeout_s`) |
+
+The template explanation is built only from the serving file: the tier and its rule, the loan's place in the
+tier and what orders it, and, when a model scored the loan, the probability and its top 3 drivers in plain words
+(`test_api.py::test_explain_when_every_llm_provider_fails`).
+
+| Proposal 5.6 | As built | Why |
+|---|---|---|
+| Fallbacks for model retraining and pipeline tasks | Not in this page | They belong to the pipeline ([model.md](model.md), [operations.md](operations.md)) |
 
 ## Model configuration (LiteLLM)
 

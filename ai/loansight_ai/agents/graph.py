@@ -463,6 +463,7 @@ class LoanSightAgents:
                 agent=EXPLAINER,
                 node="explain",
                 trace_id=state["trace_id"],
+                cache_scope=state.get("data_version") or "",
                 max_tokens=2500,
             )
         except LLMUnavailable as e:
