@@ -69,9 +69,9 @@ variable "processing_instance_type" {
 }
 
 variable "processing_disk_gb" {
-  description = "Processing instance disk, in GB. Two unzipped quarters at once peak near 50 GB (D2, Dec 8 2026), plus zips, Spark temporary files and the image. A disk can grow but never shrink, so it starts at 100; raise this and apply to grow it (docs/operations.md)."
+  description = "Processing instance disk, in GB. Estimated peak about 75 GB before Spark's temporary files: the OS and image (about 8), all 30 zips (16.7, D2) and the two largest quarters unzipped at once (about 50, D2). A disk can grow but never shrink; raise this and apply to grow it (docs/operations.md)."
   type        = number
-  default     = 100
+  default     = 150
 }
 
 variable "pipeline_image_tag" {
