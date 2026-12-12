@@ -81,6 +81,9 @@ the live API, MinIO standing in for S3 on a local machine):**
 - r6i.2xlarge with 200 GB gp3 stands, with the margin above. Spark memory, the serving-file
   size (5 GB limit) and loan lookup time are measured when D3/D4/D7 build those steps;
   the numbers land here and in issue #14.
+- **As built (I1, Dec 12 2026):** the disk starts at 100 GB, not 200, because a disk can grow
+  but never shrink. Spark's temporary files aren't measured yet; grow it as below if a run
+  comes close to filling it (`df -h /` on the instance).
 
 ### Start, connect and stop
 
@@ -149,6 +152,22 @@ Terraform creates the instance stopped ([`infra/processing.tf`](../infra/process
 Check: `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name'` says `stopped`.
 
 If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again. If the service failed, `journalctl` in step 5 shows why; a missing tag shows as `manifest unknown` from `docker pull`.
+
+### Grow the disk
+
+The processing disk starts at 100 GB ([`infra/variables.tf`](../infra/variables.tf), `processing_disk_gb`). Grow it when `df -h /` on the instance shows it close to full during a run. A disk can't be made smaller again, so grow it in modest steps. You need admin credentials for Terraform.
+
+1. Raise `processing_disk_gb` in `infra/terraform.tfvars`, for example to `150`.
+
+2. Apply. AWS enlarges the disk in place; nothing is lost.
+
+   ```bash
+   cd infra && terraform apply
+   ```
+
+3. Restart the instance (stop, then start, as above). Ubuntu extends the filesystem to the new size when it boots.
+
+Check: on the instance, `df -h /` shows the new size.
 
 ## Backups and restore
 
