@@ -38,11 +38,52 @@ cd /opt/loansight/pipeline
 # The tag to run. Change it to test another image, then: sudo systemctl restart loansight-pipeline
 echo "${image_tag}" > image-tag
 
+cat > merge_env.py <<'MERGE'
+"""Write .env: the template from the image with every Parameter Store setting laid over it.
+
+stdin is the JSON from `aws ssm get-parameters-by-path`. Each parameter's last path segment is the
+variable name (/loansight/pipeline/FANNIE_CLIENT_ID sets FANNIE_CLIENT_ID). Exits 3 if there are none.
+"""
+
+import json
+import os
+import re
+import sys
+
+template, out = sys.argv[1], sys.argv[2]
+params = {}
+for p in json.load(sys.stdin).get("Parameters", []):
+    name = p["Name"].rsplit("/", 1)[-1]
+    value = p["Value"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        sys.exit(p["Name"] + ": the last part of the name must be a variable name")
+    if "'" in value or "\n" in value:
+        sys.exit(p["Name"] + ": a value can't contain a single quote or a line break")
+    params[name] = value
+if not params:
+    sys.exit(3)
+lines = [
+    line
+    for line in open(template).read().splitlines()
+    if line.split("=", 1)[0].strip() not in params
+]
+lines += ["", "# From Parameter Store /loansight/pipeline/"]
+# Single quotes: Compose takes the value as written, with no $ interpolation.
+lines += [name + "='" + params[name] + "'" for name in sorted(params)]
+os.umask(0o077)
+with open(out + ".tmp", "w") as f:
+    f.write("\n".join(lines) + "\n")
+os.replace(out + ".tmp", out)
+print("wrote " + out + ": " + ", ".join(sorted(params)))
+MERGE
+
 cat > start.sh <<'START'
 #!/bin/bash
-# Pull the pipeline image for the tag in image-tag, copy its Compose file out and start the stack.
+# Pull the pipeline image for the tag in image-tag, copy its Compose file out, write .env from
+# Parameter Store and start the stack.
 set -euo pipefail
 cd /opt/loansight/pipeline
+export AWS_DEFAULT_REGION=${region}
 image="${image_repo}:$(tr -d '[:space:]' < image-tag)"
 docker pull "$image"
 # Pin the exact image pulled, so every service runs the same build.
@@ -51,10 +92,15 @@ id=$(docker create "$PIPELINE_IMAGE")
 docker cp "$id:/opt/loansight-pipeline/docker-compose.yaml" docker-compose.yaml
 docker cp "$id:/opt/loansight-pipeline/.env.example" .env.example
 docker rm "$id" >/dev/null
-if [ ! -f .env ]; then
-  cp .env.example .env
-  echo "No .env yet: fill in /opt/loansight/pipeline/.env, then sudo systemctl restart loansight-pipeline" >&2
+# .env is rewritten on every start: change a setting in Parameter Store, not in the file.
+status=0
+aws ssm get-parameters-by-path --path /loansight/pipeline/ --recursive --with-decryption --output json \
+  | python3 merge_env.py .env.example .env || status=$?
+if [ "$status" = 3 ]; then
+  echo "No settings under /loansight/pipeline/ in Parameter Store: set them (docs/operations.md), then sudo systemctl restart loansight-pipeline" >&2
   exit 0
+elif [ "$status" != 0 ]; then
+  exit "$status"
 fi
 echo "starting $image ($PIPELINE_IMAGE)"
 docker compose up -d --no-build --remove-orphans

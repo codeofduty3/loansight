@@ -117,11 +117,7 @@ Terraform creates the instance stopped ([`infra/processing.tf`](../infra/process
    aws ssm start-session --target "$ID"
    ```
 
-4. The first time only, fill in the settings. The first start copies the template to `/opt/loansight/pipeline/.env` and waits. `S3_BUCKET=damg7245-codeofduty3` and `S3_ROOT=loansight` are already set; fill in the Fannie Mae values; leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty, because the instance role is used. Then start the service.
-
-   ```bash
-   sudo nano /opt/loansight/pipeline/.env
-   ```
+4. The first time only, set the pipeline settings in Parameter Store. They can be set from your laptop at any time; see [Pipeline settings](#pipeline-settings). While there are none, the service writes nothing and waits. Then start the service.
 
    ```bash
    sudo systemctl restart loansight-pipeline
@@ -155,6 +151,46 @@ Check: `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].
 
 If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again. If the service failed, `journalctl` in step 5 shows why; a missing tag shows as `manifest unknown` from `docker pull`.
 
+### Pipeline settings
+
+The pipeline's settings and secrets live in SSM Parameter Store, one parameter per `.env` variable, under `/loansight/pipeline/` ([`infra/parameters.tf`](../infra/parameters.tf)). On every start the `loansight-pipeline` service writes `/opt/loansight/pipeline/.env`: the template from the image ([`pipeline/.env.example`](../pipeline/.env.example)) with each parameter laid over the variable of the same name. Because `.env` is rewritten on every start, change a setting in Parameter Store and restart the service, not in the file. The values never pass through Terraform, so they are not in its state. You need to be in `loansight-developers`.
+
+| Parameter | Type | Value |
+|---|---|---|
+| `/loansight/pipeline/FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET` | `SecureString` | The Fannie Mae API credentials |
+| `/loansight/pipeline/FANNIE_TOKEN_URL`, `FANNIE_TOKEN_SCOPE`, `FANNIE_API_BASE`, `FANNIE_LIST_PATH`, `FANNIE_FILE_URL_PATH`, `FANNIE_EXTRA_HEADERS` | `String` | The other Fannie Mae API values, as on your PC |
+| `/loansight/pipeline/AIRFLOW_JWT_SECRET` | `SecureString` | Any long random string |
+| `/loansight/pipeline/SPARK_*` | `String` | Sizes for the instance, when the template's PC sizes are too small |
+| Any other variable in the template | `String` | Only to change its value |
+
+`S3_BUCKET=damg7245-codeofduty3` and `S3_ROOT=loansight` come from the template. Don't set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `S3_ENDPOINT_URL`: the instance uses its role. A value can't contain a single quote or a line break; the service stops with an error if one does.
+
+1. Set a secret without leaving it in your shell history: type it at the prompt.
+
+   ```bash
+   read -rs V && aws ssm put-parameter --name /loansight/pipeline/FANNIE_CLIENT_SECRET --type SecureString --overwrite --value "$V"; unset V
+   ```
+
+2. Set a plain setting.
+
+   ```bash
+   aws ssm put-parameter --name /loansight/pipeline/SPARK_WORKER_MEMORY --type String --overwrite --value 48g
+   ```
+
+3. List what is set, without the secret values.
+
+   ```bash
+   aws ssm get-parameters-by-path --path /loansight/pipeline/ --query 'Parameters[].[Name,Type]' --output table
+   ```
+
+4. If the instance is running, restart the service so it picks them up. The last lines of its log name every setting it applied (`wrote .env: ...`).
+
+   ```bash
+   sudo systemctl restart loansight-pipeline && sudo journalctl -u loansight-pipeline -n 20 --no-pager
+   ```
+
+To remove a setting, so the template's value applies again: `aws ssm delete-parameter --name /loansight/pipeline/<VAR>`.
+
 ### First run on AWS
 
 The first time the pipeline runs on the processing instance is the backfill (D5): every quarter from 2019Q1 is downloaded and loaded, then gold is built for every past quarter-end. The steps of the backfill itself are in [Backfill](#backfill); this list covers getting the instance ready for it and running it there.
@@ -166,7 +202,7 @@ What you need first:
 - Your branch based on `staging` after I1 merged, so its image has the code inside it and writes under `S3_ROOT`. If it was branched earlier, rebase it.
 - The Fannie Mae API values (`FANNIE_*`), as on your PC.
 
-1. Push an image of your branch from your laptop. It is tagged with the branch name, `/` turned into `-`; the last line printed is the command for step 3.
+1. Push an image of your branch from your laptop. It is tagged with the branch name, `/` turned into `-`; the last line printed is the command for step 4.
 
    ```bash
    make pipeline-image
@@ -174,24 +210,16 @@ What you need first:
 
 2. Start the instance and open a shell, as in [Start, connect and stop](#start-connect-and-stop) steps 1–3.
 
-3. Point the instance at your image. The first start copies the settings template to `.env` and waits.
-
-   ```bash
-   echo julio-17-backfill | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline
-   ```
-
-4. Fill in `/opt/loansight/pipeline/.env`:
+3. Set the settings in Parameter Store, as in [Pipeline settings](#pipeline-settings):
    - the `FANNIE_*` API values;
-   - `AIRFLOW_JWT_SECRET`: any long random string;
+   - `AIRFLOW_JWT_SECRET`: any long random string, as a `SecureString`;
    - leave `FANNIE_QUARTERS` unset, so the whole release loads;
    - raise the `SPARK_*` values for the instance's 8 vCPU and 64 GB. The template's values are for a 12 GB PC, where the two largest quarters ran out of memory when loaded together. Leave about a core and a few GB for Airflow, Postgres and the operating system.
 
-   ```bash
-   sudo nano /opt/loansight/pipeline/.env
-   ```
+4. Point the instance at your image. The service pulls it, writes `.env` and starts the stack.
 
    ```bash
-   sudo systemctl restart loansight-pipeline
+   echo julio-17-backfill | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline
    ```
 
 5. Open the Airflow UI through a port forward ([Start, connect and stop](#start-connect-and-stop) step 6), and in a second terminal follow the logs.
