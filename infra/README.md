@@ -61,7 +61,7 @@ Check: `terraform plan` says `No changes`, and `terraform output api_urls` lists
 
 ## What isn't here
 
-- The bucket `damg7245-codeofduty3` itself. It belongs to the course team and also holds another project's public `lantern/` folder, so its public access settings, encryption, policy and lifecycle rules stay as they are. Terraform only gives roles access to `loansight/` in it.
+- The bucket `damg7245-codeofduty3` itself. It belongs to the course team and also holds another project's public `lantern/` folder, so its public access settings, encryption and policy stay as they are. Terraform gives roles access to `loansight/` only, and owns the bucket's lifecycle configuration, whose rules are all under `loansight/`: add a rule for another folder in [`s3.tf`](s3.tf), never in the console, or the next apply removes it.
 - The IAM users themselves. Terraform manages only their group memberships (`developer_users` in [`variables.tf`](variables.tf)).
 - Secrets. Never put them in `.tf` or `.tfvars` files. The API key and the LLM keys reach the API instance through `deploy.yml` (I3); the Fannie Mae keys go in `/opt/loansight/pipeline/.env` on the processing instance (see [`docs/operations.md`](../docs/operations.md)).
 - The Streamlit apps, set up in Streamlit Community Cloud.

@@ -19,7 +19,7 @@ locals {
 resource "aws_security_group" "api" {
   name        = "loansight-api"
   description = "LoanSight API: HTTP and HTTPS in (Caddy); no SSH"
-  vpc_id      = data.aws_vpc.default.id
+  vpc_id      = aws_vpc.main.id
 }
 
 resource "aws_vpc_security_group_ingress_rule" "api" {
@@ -107,7 +107,7 @@ resource "aws_iam_instance_profile" "api" {
 resource "aws_instance" "api" {
   ami                    = data.aws_ssm_parameter.ubuntu_ami.insecure_value
   instance_type          = var.api_instance_type
-  subnet_id              = data.aws_subnet.default.id
+  subnet_id              = aws_subnet.public.id
   vpc_security_group_ids = [aws_security_group.api.id]
   iam_instance_profile   = aws_iam_instance_profile.api.name
 
@@ -135,6 +135,9 @@ resource "aws_instance" "api" {
   }
 
   tags = { Name = "loansight-api" }
+
+  # The first boot installs packages, so the route to the internet must exist first.
+  depends_on = [aws_route_table_association.public]
 
   lifecycle {
     # A newer Ubuntu image must not replace a running instance; rebuild it on purpose with -replace.

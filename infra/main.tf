@@ -1,8 +1,8 @@
 # Resources from proposal Section 5.3 (Infrastructure). The table of what each one is and why is in
 # docs/architecture.md (AWS resources).
-#   s3.tf          the existing course bucket, looked up; LoanSight uses only loansight/ in it
+#   s3.tf          the existing course bucket, looked up; lifecycle rules under loansight/
 #   ecr.tf         loansight-api and loansight-pipeline repositories (keep the last 10 images each)
-#   network.tf     default VPC and subnet, Ubuntu image, shared EC2 trust and Session Manager policy
+#   network.tf     VPC, public subnet, internet gateway; Ubuntu image, shared EC2 trust and SSM policy
 #   api.tf         API instance, Elastic IP, security group (80/443 in), IAM role; Caddy + Compose
 #   processing.tf  processing instance (runs the pipeline image), security group (no inbound), IAM role
 #                  that can pull the image and stop only itself

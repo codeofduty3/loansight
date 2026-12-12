@@ -7,7 +7,7 @@
 resource "aws_security_group" "processing" {
   name        = "loansight-processing"
   description = "LoanSight processing: no inbound"
-  vpc_id      = data.aws_vpc.default.id
+  vpc_id      = aws_vpc.main.id
 }
 
 # HTTPS for S3, SSM, the Fannie Mae and HMDA APIs and image registries; HTTP for the Ubuntu mirror.
@@ -80,7 +80,7 @@ resource "aws_iam_instance_profile" "processing" {
 resource "aws_instance" "processing" {
   ami                                  = data.aws_ssm_parameter.ubuntu_ami.insecure_value
   instance_type                        = var.processing_instance_type
-  subnet_id                            = data.aws_subnet.default.id
+  subnet_id                            = aws_subnet.public.id
   vpc_security_group_ids               = [aws_security_group.processing.id]
   iam_instance_profile                 = aws_iam_instance_profile.processing.name
   instance_initiated_shutdown_behavior = "stop"
@@ -104,6 +104,9 @@ resource "aws_instance" "processing" {
   }
 
   tags = { Name = "loansight-processing" }
+
+  # The first boot installs packages, so the route to the internet must exist first.
+  depends_on = [aws_route_table_association.public]
 
   lifecycle {
     ignore_changes = [ami]

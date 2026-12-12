@@ -5,7 +5,7 @@ variable "region" {
 }
 
 variable "availability_zone" {
-  description = "Zone both instances run in (its default subnet is used). r6i and t3 are offered in us-east-1a."
+  description = "Zone of the public subnet both instances run in. r6i.2xlarge and t3.medium are offered in us-east-1a."
   type        = string
   default     = "us-east-1a"
 }
