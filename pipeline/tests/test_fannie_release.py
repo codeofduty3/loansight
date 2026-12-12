@@ -255,12 +255,14 @@ def test_s3_root_puts_every_key_under_it(monkeypatch):
     monkeypatch.setenv("S3_ROOT", "/loansight/")
     monkeypatch.delenv("S3_PREFIX", raising=False)
     monkeypatch.delenv("SILVER_PREFIX", raising=False)
+    monkeypatch.delenv("GOLD_PREFIX", raising=False)
     cfg = get_settings()
     assert cfg.key("fannie_mae", "zip", "r", "2019Q1.zip") == "loansight/bronze/fannie_mae/zip/r/2019Q1.zip"
     assert cfg.path(release.LATEST_KEY) == "loansight/manifests/latest.json"
     assert cfg.path("gold/loans") == "loansight/gold/loans"
     assert cfg.s3_uri("hmda") == "s3://course-bucket/loansight/bronze/hmda"
     assert cfg.silver_s3a() == "s3a://course-bucket/loansight/silver"
+    assert cfg.gold_s3a() == "s3a://course-bucket/loansight/gold"
 
 
 def test_without_s3_root_keys_are_unchanged(monkeypatch):
