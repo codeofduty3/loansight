@@ -1,6 +1,6 @@
 #!/bin/bash
-# Processing instance first boot (infra/processing.tf): Docker, the AWS CLI and a clone of the repo
-# in /opt/loansight, then power off. The instance is stopped except during runs.
+# Processing instance first boot (infra/processing.tf): Docker, the AWS CLI and a clone of the repo's
+# staging branch in /opt/loansight, then power off. The instance is stopped except during runs.
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -10,7 +10,8 @@ snap install aws-cli --classic
 systemctl enable --now docker
 usermod -aG docker ubuntu
 
-git clone https://github.com/${repository}.git /opt/loansight
+# staging, not the default branch (main): the pipeline work lands on staging first.
+git clone --branch staging https://github.com/${repository}.git /opt/loansight
 chown -R ubuntu:ubuntu /opt/loansight
 
 shutdown -h now

@@ -108,15 +108,21 @@ Terraform creates the instance stopped ([`infra/processing.tf`](../infra/process
    sudo -iu ubuntu
    ```
 
-4. On the instance, set up and start the pipeline as in [`pipeline/README.md`](../pipeline/README.md). In `pipeline/.env`, set `S3_BUCKET=loansight-team10-data`, leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty (the instance role is used), and delete `docker-compose.override.yml`, which adds LocalStack.
+4. Bring the code up to date. The first boot cloned `staging` into `/opt/loansight`, and nothing updates it after that. To test a branch that isn't merged yet, check out that branch instead.
 
-5. To open the Airflow UI, forward its port from a second terminal on your laptop, then browse to http://localhost:8080 (8081 for Spark).
+   ```bash
+   cd /opt/loansight && git fetch origin && git checkout staging && git pull --ff-only
+   ```
+
+5. On the instance, set up and start the pipeline as in [`pipeline/README.md`](../pipeline/README.md). In `pipeline/.env`, set `S3_BUCKET=loansight-team10-data`, leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty (the instance role is used), and delete `docker-compose.override.yml`, which adds LocalStack.
+
+6. To open the Airflow UI, forward its port from a second terminal on your laptop, then browse to http://localhost:8080 (8081 for Spark).
 
    ```bash
    aws ssm start-session --target "$ID" --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080
    ```
 
-6. Stop it when you're done. From the instance, `sudo shutdown -h now` also stops it.
+7. Stop it when you're done. From the instance, `sudo shutdown -h now` also stops it.
 
    ```bash
    aws ec2 stop-instances --instance-ids "$ID"
