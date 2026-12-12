@@ -1,5 +1,7 @@
 # Run the ingestion in AWS (one EC2 server)
 
+> **Superseded on AWS.** Terraform now creates the processing instance, its role and the team's access ([`infra/processing.tf`](../../../infra/processing.tf)); it runs the pipeline image instead of a copy of the code, and you connect with Session Manager, not SSH, as in [Operations: Start, connect and stop](../../../docs/operations.md#start-connect-and-stop). The steps below are the prototype's manual setup, kept for running on another machine.
+
 The whole stack (Airflow + Spark in Docker) runs on one EC2 server. The raw files
 download onto the server and go straight to S3, so nothing passes through your PC.
 Start the server when you test or run, and stop it afterwards. You pay only for

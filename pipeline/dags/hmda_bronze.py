@@ -60,7 +60,8 @@ cfg = get_settings()
 DAG_ID = "hmda_bronze"
 HMDA_BRONZE = Asset(cfg.s3_uri("hmda"), extra={"layer": "bronze", "source": "hmda"})
 HMDA_CONTEXT = Asset(
-    f"s3://{cfg.s3_bucket}/{cfg.gold_prefix}/hmda_context", extra={"layer": "gold", "source": "hmda"}
+    f"s3://{cfg.s3_bucket}/{cfg.path(cfg.gold_prefix, 'hmda_context')}",
+    extra={"layer": "gold", "source": "hmda"},
 )
 
 
@@ -228,6 +229,7 @@ def hmda_bronze():
             for stage, m in stage_metrics.items():
                 if m.get("status") != "ok":
                     raise RuntimeError(f"HMDA {stage} checks failed for {year}: {m}")
+            part = f"hmda_year={year}"
             body = {
                 "year": year,
                 "status": "ok",
@@ -244,8 +246,8 @@ def hmda_bronze():
                         "age62_bands",
                     )
                 },
-                "silver_s3_uri": f"s3://{cfg.s3_bucket}/{cfg.silver_prefix}/hmda_clean/hmda_year={year}",
-                "context_s3_uri": f"s3://{cfg.s3_bucket}/{cfg.gold_prefix}/hmda_context/hmda_year={year}",
+                "silver_s3_uri": f"s3://{cfg.s3_bucket}/{cfg.path(cfg.silver_prefix, 'hmda_clean', part)}",
+                "context_s3_uri": f"s3://{cfg.s3_bucket}/{cfg.path(cfg.gold_prefix, 'hmda_context', part)}",
                 "dag_run_id": ctx["run_id"],
             }
             written.append(manifest.write(cfg, "hmda_context", str(year), version, body))

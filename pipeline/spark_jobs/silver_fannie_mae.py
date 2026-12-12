@@ -13,6 +13,11 @@ Checks, in order (proposal 5.3 task table):
                    layouts.yaml -> exit 2, nothing written.
   reconcile_months past months vs silver (row counts + order-independent
                    fingerprints). All equal -> append only the new months.
+                   If the layout's silver columns differ from the ones the
+                   state recorded (a field added to layouts.yaml), the
+                   fingerprints can't be compared: the quarter is rewritten
+                   from the file ("relayout"), with every past month still
+                   required.
                    <= --max-changed-pct of past rows changed -> rewrite the
                    quarter (a Fannie Mae correction). More changed, a past
                    month missing, new months not contiguous, or an active loan
@@ -224,6 +229,21 @@ def main(argv: list[str] | None = None) -> int:
         if state is None:
             mode = "initial"
             new_months = file_months
+        elif state.get("columns") != perf_cols:
+            # A state written before columns were recorded, or by another layout: the
+            # fingerprints cover different columns, so rewrite the whole quarter.
+            missing = sorted(set(state["months"]) - set(new_profile))
+            if missing:
+                return fail(
+                    args.metrics_out,
+                    metrics,
+                    "failed_reconcile",
+                    EXIT_RECONCILE,
+                    f"past months missing from the file: {', '.join(missing)}",
+                )
+            mode = "relayout"
+            new_months = [m for m in file_months if m > state["last_month"]]
+            metrics["columns_before"] = state.get("columns")
         else:
             stored = state["months"]
             missing = sorted(set(stored) - set(new_profile))
@@ -325,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
             .option("compression", "snappy")
             .parquet(tmp_perf)
         )
-        wrote_orig = mode in ("initial", "rewrite")
+        wrote_orig = mode in ("initial", "rewrite", "relayout")
         if wrote_orig:
             first = F.row_number().over(Window.partitionBy("loan_id").orderBy("period"))
             orig = (
@@ -396,6 +416,7 @@ def main(argv: list[str] | None = None) -> int:
                 "quarter": args.quarter,
                 "release": args.release,
                 "last_month": file_months[-1],
+                "columns": perf_cols,
                 "months": new_profile,
                 "written_at": datetime.now(UTC).isoformat(timespec="seconds"),
             },

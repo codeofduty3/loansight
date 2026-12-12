@@ -5,7 +5,10 @@ positions as in pipeline/spark_jobs/layouts.yaml. No Fannie Mae data. Each
 folder is one scenario for the silver job's checks (see README.md).
 
 Release 1 (r1): 40 loans, months 2019-01..2019-06. Loan 05 prepays in April
-(zero-balance 01), loan 06 goes 30->120 days late, loan 07 enters forbearance.
+(zero-balance 01), loan 06 goes 30->120 days late, loan 07 enters forbearance,
+loan 10 is 30 days late in February and current again in March (a cure).
+Field 6 (servicer name) is filled except for loan 09; loan 11 moves to a new
+servicer in July.
 Release 2 (r2): the same rows plus months 2019-07..09; loan 08 defaults out
 (zero-balance 03) in September. The other folders are r1 or r2 with one thing
 broken, named for the check that must catch it.
@@ -27,6 +30,10 @@ PREPAYS = 5  # exits 042019 with zero-balance 01
 DELINQUENT = 6  # 30 -> 120 days late, stays in the book
 FORBEARANCE = 7  # f102 = F from 042019
 DEFAULTS = 8  # exits 092019 with zero-balance 03 (release 2 only)
+NO_SERVICER = 9  # field 6 blank in every month
+CURES = 10  # 30 days late in 022019, current from 032019
+TRANSFERRED = 11  # servicer changes from 072019
+SERVICERS = ["Big Bank, N.A.", "Other", "Mortgage Servicing LLC"]
 
 
 def loan_id(i: int) -> str:
@@ -70,9 +77,17 @@ def month_fields(i: int, age: int, month: str) -> dict[int, str]:
     dlq = 0
     if i == DELINQUENT and age >= 2:
         dlq = min(age - 1, 4)
+    if i == CURES and month == "022019":
+        dlq = 1
     forb = "F" if i == FORBEARANCE and month >= "042019" and month[2:] == "2019" else ""
+    servicer = SERVICERS[i % 3]
+    if i == TRANSFERRED and month >= "072019":
+        servicer = SERVICERS[(i + 1) % 3]
+    if i == NO_SERVICER:
+        servicer = ""
     return {
         3: month,
+        6: servicer,
         9: f"{3.5 + (i % 8) * 0.25:.3f}",
         12: f"{upb * (1 - 0.0015 * age):.2f}",
         16: str(age),

@@ -85,6 +85,53 @@ def test_point_in_time_later_months_change_nothing():
     assert behavior_features(later, T, orig_interest_rate=4.0) == f_before
 
 
+def test_consec_late_counts_back_to_the_last_current_month():
+    # Current 4 months back, late t-3 .. t: four months late in a row.
+    f = behavior_features(series({0: 3, 1: 2, 2: 1, 3: 1}), T, orig_interest_rate=4.5)
+    assert f["consec_late"] == 4
+    assert behavior_features(series({1: 1}), T, orig_interest_rate=4.5)["consec_late"] == 0  # current now
+
+
+def test_consec_late_caps_at_36_with_no_current_month_in_the_window():
+    f = behavior_features(series(dict.fromkeys(range(40), 1)), T, orig_interest_rate=4.5)
+    assert f["consec_late"] == 36
+
+
+def test_worst_dq_12m_window_and_cap():
+    f = behavior_features(series({2: 8, 12: 9}), T, orig_interest_rate=4.5)
+    assert f["worst_dq_12m"] == 6  # 8 months behind, capped; t-12 is outside the window
+    assert behavior_features(series({}), T, orig_interest_rate=4.5)["worst_dq_12m"] == 0
+
+
+def test_cures_count_a_current_month_after_a_late_one():
+    # Late t-5 and t-4, current t-3: one cure. Late t-1, current t: a second.
+    f = behavior_features(series({5: 1, 4: 2, 1: 1}), T, orig_interest_rate=4.5)
+    assert f["cures_36m"] == 2
+
+
+def test_cures_reach_back_to_t_minus_36_only_for_the_month_before():
+    # Late t-36, current t-35: a cure inside the window, as tested in issue #22.
+    assert behavior_features(series({36: 1}), T, orig_interest_rate=4.5)["cures_36m"] == 1
+    # Late t-37, current t-36: the cure month is outside the window.
+    assert behavior_features(series({37: 1}), T, orig_interest_rate=4.5)["cures_36m"] == 0
+    # A missing month t-36 means no cure for t-35, even if t-37 was late.
+    gap = [r for r in series({37: 1}) if r.month != add_months(T, -36)]
+    assert behavior_features(gap, T, orig_interest_rate=4.5)["cures_36m"] == 0
+
+
+def test_forbearance_months_in_the_last_12():
+    f = behavior_features(series({}, forb={0, 3, 11, 12, 20}), T, orig_interest_rate=4.5)
+    assert f["forb_months_12m"] == 3  # t, t-3, t-11
+
+
+def test_servicer_is_the_one_at_t():
+    history = series({})
+    history[0] = BehaviorMonth(T, 0, None, None, 120, 4.5, 200_000.0, servicer="New Servicer")
+    history[1] = BehaviorMonth(add_months(T, -1), 0, None, None, 119, 4.5, 200_000.0, servicer="Old")
+    assert behavior_features(history, T, orig_interest_rate=4.5)["servicer"] == "New Servicer"
+    assert behavior_features(series({}), T, orig_interest_rate=4.5)["servicer"] is None
+
+
 def test_requires_a_row_at_t():
     with pytest.raises(ValueError, match="eligibility"):
         behavior_features(series({})[1:], T, orig_interest_rate=4.0)

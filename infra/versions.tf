@@ -8,13 +8,12 @@ terraform {
     }
   }
 
-  # State lives in the data bucket under tfstate/ (proposal Section 5.3).
-  # The bucket must exist before the first `terraform init` with this backend; see infra/README.md.
+  # State lives in the data bucket under loansight/tfstate/ (proposal Section 5.3: tfstate/ in the data bucket).
   backend "s3" {
-    key          = "tfstate/loansight.tfstate"
+    key          = "loansight/tfstate/loansight.tfstate"
     region       = "us-east-1"
     use_lockfile = true
     encrypt      = true
-    # bucket is passed at init time: terraform init -backend-config="bucket=<data bucket>"
+    # bucket is passed at init time: terraform init -backend-config="bucket=damg7245-codeofduty3"
   }
 }

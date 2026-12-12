@@ -2,29 +2,63 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 
 from loansight_api import __version__
+from loansight_api.config import Settings, get_settings
+from loansight_api.health import health as run_health
+from loansight_api.models import Error, Health, ModelVersion, Release
+from loansight_api.releases import read_registry
 from loansight_api.security import require_api_key
+from loansight_api.serving import ServingRelease, ServingState
+
+SERVING_UNAVAILABLE = {503: {"model": Error, "description": "No serving file is loaded"}}
 
 
-class Health(BaseModel):
-    """Matches ``components.schemas.Health`` in ``docs/api/openapi.yaml``."""
-
-    status: Literal["ok", "degraded", "down"]
-    live_release: str | None = None
-    serving_file: Literal["ok", "missing"] | None = None
-    s3: Literal["ok", "unreachable"] | None = None
-    sqlite: Literal["ok", "restored", "error"] | None = None
-    last_backup_at: str | None = None
-    llm: Literal["ok", "fallback", "unavailable"] | None = None
+def get_state(request: Request) -> ServingState:
+    return request.app.state.serving
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="LoanSight API", version=__version__)
+def get_live(state: Annotated[ServingState, Depends(get_state)]) -> ServingRelease:
+    """The release a request reads from, taken once so a switch mid-request can't mix two files."""
+    live = state.current
+    if live is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no serving file is loaded")
+    return live
+
+
+async def _refresh_forever(state: ServingState, every: float) -> None:
+    while True:
+        await asyncio.sleep(every)
+        await asyncio.to_thread(state.refresh)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    state = ServingState(settings, **app.state.serving_options)
+    app.state.serving = state
+    await asyncio.to_thread(state.refresh)
+    task = asyncio.create_task(_refresh_forever(state, settings.serving_refresh_seconds))
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        state.close()
+
+
+def create_app(**serving_options) -> FastAPI:
+    """``serving_options`` go to :class:`ServingState` (tests pass a fake ``s3_client``)."""
+    app = FastAPI(title="LoanSight API", version=__version__, lifespan=lifespan)
+    app.state.serving_options = serving_options
 
     @app.get(
         "/health",
@@ -32,13 +66,41 @@ def create_app() -> FastAPI:
         operation_id="health",
         response_model=Health,
         response_model_exclude_none=True,
+        responses={503: {"model": Health, "description": "The serving file cannot be read"}},
     )
-    def health() -> Health:
-        # Issue P1 fills in the dependency checks (serving file, S3, SQLite, LLM).
-        return Health(status="ok")
+    def health(
+        state: Annotated[ServingState, Depends(get_state)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ):
+        result = run_health(state, settings)
+        if result.status == "down":
+            return JSONResponse(result.model_dump(exclude_none=True), status_code=503)
+        return result
 
     # Every other endpoint goes on this router, so it requires X-API-Key (issues P2, P3).
     protected = APIRouter(dependencies=[Depends(require_api_key)])
+
+    @protected.get(
+        "/releases",
+        tags=["Releases and model"],
+        operation_id="listReleases",
+        response_model=list[Release],
+        response_model_exclude_unset=True,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def list_releases(live: Annotated[ServingRelease, Depends(get_live)]) -> list[Release]:
+        return live.releases
+
+    @protected.get(
+        "/model/registry",
+        tags=["Releases and model"],
+        operation_id="modelRegistry",
+        response_model=list[ModelVersion],
+        responses=SERVING_UNAVAILABLE,
+    )
+    def model_registry(live: Annotated[ServingRelease, Depends(get_live)]) -> list[ModelVersion]:
+        return read_registry(live.cursor())
+
     app.include_router(protected)
     return app
 

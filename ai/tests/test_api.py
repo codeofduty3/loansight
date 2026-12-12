@@ -7,9 +7,11 @@ from fastapi.testclient import TestClient
 
 from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api.routes import create_app
-from loansight_ai.api.service import AIService
+from loansight_ai.api.service import AIService, mcp_env
 from loansight_ai.mcp_server.service import DataService
+from loansight_ai.responses import AskResponse, ExplainResponse
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
+from tests.serving_fake import EXITED, LIVE, MODEL_1, MODEL_VERSION, RELEASES, UNLISTED
 from tests.test_agents import ANALYST, GOOD_SQL, citing_explanation
 
 
@@ -38,41 +40,106 @@ def test_score_endpoint_is_gone(client):
 
 
 def test_ask_contract(client):
-    r = client.post("/ask", json={"question": "What is the default rate by quarter?"})
+    r = client.post("/ask", json={"question": "How many active loans are there by state?"})
     body = r.json()
     assert r.status_code == 200
-    assert body["status"] == "answered"
-    assert body["grounded"] is True
+    assert r.headers["X-Trace-Id"] == body["trace_id"]
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"], body["grounded"]) == ("answered", "analyst", True)
+    assert body["release"] == LIVE
     assert body["sql"].startswith("SELECT")
-    assert body["row_count"] == 2
+    assert (body["row_count"], body["truncated"]) == (2, False)
+    assert body["columns"] == ["property_state", "active_loans"]
+    assert (body["explanation"], body["citations"]) == (None, [])
     assert body["data_version"]
 
 
 def test_ask_refusal(client):
     body = client.post("/ask", json={"question": "Default rate for Hispanic borrowers?"}).json()
-    assert body["status"] == "refused"
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"], body["grounded"]) == ("refused", "guardrail", None)
+    assert body["release"] == LIVE
+    assert body["sql"] is None
+    assert "row_count" not in body
+
+
+def test_ask_about_one_loan_returns_its_explanation(client):
+    body = client.post("/ask", json={"question": f"Why is loan {MODEL_1} flagged?"}).json()
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"]) == ("answered", "explainer")
+    assert body["explanation"]["loan_id"] == MODEL_1
+    assert body["explanation"]["template"] is False
+    assert body["citations"]
     assert body["sql"] is None
 
 
-def _riskiest_loan(settings) -> str:
-    service = DataService(settings, embedder=HashEmbedder())
-    return service.run_sql("SELECT loan_id FROM loan_scores ORDER BY pd_calibrated DESC LIMIT 1")["rows"][0][
-        0
-    ]
+def test_ask_request_limits(client):
+    assert client.post("/ask", json={"question": "x" * 501}).status_code == 422
+    assert client.post("/ask", json={"question": "tiers", "release": "2026-05"}).status_code == 422
+    assert client.post("/ask", json={"question": "tiers", "sql": "SELECT 1"}).status_code == 422
 
 
-def test_explain_contract(client, settings):
-    r = client.post("/explain", json={"loan_id": _riskiest_loan(settings)})
+def test_explain_contract(client):
+    r = client.post("/explain", json={"loan_id": MODEL_1})
     body = r.json()
     assert r.status_code == 200
-    assert r.headers["X-Trace-Id"]
-    assert body["status"] == "answered"
-    assert body["score"]["risk_decile"] == 10
-    assert body["score"]["model_version"] == "test-model"
-    assert len(body["score"]["drivers"]) == 3
-    assert body["score"]["disclaimer"].startswith("Analytics only")
-    assert body["explanation"]["summary"]
-    assert all(c["url"].startswith("https://selling-guide.fanniemae.com") for c in body["citations"])
+    assert r.headers["X-Trace-Id"] == body["trace_id"]
+    ExplainResponse.model_validate(body)
+    assert (body["status"], body["grounded"], body["fallback_used"]) == ("answered", True, False)
+    assert (body["release"], body["confidence"]) == (LIVE, "high")
+    assert body["data_version"]
+    ex = body["explanation"]
+    assert (ex["loan_id"], ex["release"], ex["data_as_of"]) == (MODEL_1, LIVE, LIVE)
+    assert (ex["tier"], ex["order_source"], ex["template"]) == (4, "model", False)
+    assert [d["label"] for d in ex["top_drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
+    assert set(ex["top_drivers"][0]) == {"feature", "label", "contribution"}
+    assert ex["narrative"] == body["answer"]
+    assert body["citations"]
+    for c in body["citations"]:
+        assert set(c) == {"chunk_id", "doc", "section_id", "title", "url"}
+        assert c["url"].startswith(
+            ("https://selling-guide.fanniemae.com", "https://servicing-guide.fanniemae.com")
+        )
+
+
+def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
+    """Issue A3, done when: with no provider reachable (no Groq key, no OpenRouter key), /explain is still
+    a valid 200 response with the template explanation built from the loan's facts."""
+    for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY"):  # LiteLLM loads ai/.env into the environment
+        monkeypatch.delenv(key, raising=False)
+    svc = AIService(settings, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    with TestClient(create_app(svc)) as c:
+        r = c.post("/explain", json={"loan_id": MODEL_1})
+    body = r.json()
+    assert r.status_code == 200
+    ExplainResponse.model_validate(body)
+    assert (body["status"], body["fallback_used"], body["grounded"]) == ("fallback", True, None)
+    assert body["explanation"]["template"] is True
+    assert body["explanation"]["pd_calibrated"] is not None
+    assert "3.1%" in body["answer"]
+    assert body["citations"] == []
+    assert any("no LLM deployment available" in w for w in body["warnings"])
+    assert svc.gateway.providers == []  # no call left the machine
+
+
+def test_explain_an_earlier_release(client):
+    body = client.post("/explain", json={"loan_id": MODEL_1, "release": RELEASES[0]}).json()
+    assert body["release"] == body["explanation"]["release"] == RELEASES[0]
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {"loan_id": UNLISTED},  # active, not on the list
+        {"loan_id": EXITED},  # left the book before the served releases
+        {"loan_id": "999999999999"},  # no such loan
+        {"loan_id": MODEL_1, "release": "2019-03"},  # release not served
+    ],
+)
+def test_explain_404_when_the_loan_is_not_on_the_list_at_that_release(client, request_body):
+    r = client.post("/explain", json=request_body)
+    assert r.status_code == 404
+    assert r.json()["detail"]
 
 
 def test_explain_takes_a_loan_id_only(client):
@@ -80,12 +147,13 @@ def test_explain_takes_a_loan_id_only(client):
     profile = {"credit_score": 640, "orig_ltv": 95, "dti": 45}
     assert client.post("/explain", json={"profile": profile}).status_code == 422
     assert client.post("/explain", json={"loan_id": "1", "profile": profile}).status_code == 422
+    assert client.post("/explain", json={"loan_id": MODEL_1, "release": "2026-05"}).status_code == 422
 
 
 def test_health_and_graph(client):
     h = client.get("/health").json()
     assert h["mcp"] == "ok"
-    assert h["model_version"]
+    assert (h["model_version"], h["live_release"]) == (MODEL_VERSION, LIVE)
     assert h["guidance_corpus"] == "test"
     assert "plan_sql" in client.get("/ai/graph").text
 
@@ -93,9 +161,7 @@ def test_health_and_graph(client):
 def test_real_mcp_subprocess_end_to_end(settings):
     """Spawns `python -m loansight_ai.mcp_server` over stdio, exactly as in production."""
     llm = FakeLLM({"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
-    data = MCPDataClient(
-        env={"LOANSIGHT_VAR_DIR": str(settings.var_dir), "LOANSIGHT_RAG_DIR": str(settings.rag_dir)}
-    )
+    data = MCPDataClient(env=mcp_env(settings))
     svc = AIService(settings, llm=llm, data=data)
     with TestClient(create_app(svc)) as c:
         assert set(data.tools) == {
@@ -106,7 +172,7 @@ def test_real_mcp_subprocess_end_to_end(settings):
             "schema_overview",
             "run_sql",
         }  # the six tools of proposal 5.5; no score_loan
-        body = c.post("/ask", json={"question": "default rate by quarter"}).json()
+        body = c.post("/ask", json={"question": "active loans by state"}).json()
         assert body["status"] == "answered"
         assert body["row_count"] == 2
         assert c.get("/health").json()["mcp"] == "ok"

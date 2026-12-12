@@ -48,16 +48,32 @@ def test_fixture_has_complete_open_and_live_releases(con):
     assert live_outcomes == 0
 
 
-def test_fixture_has_both_lists_every_tier_and_a_review_queue(con):
+def test_fixture_has_every_tier_with_a_full_review_queue_and_both_order_sources(con):
     rows = con.execute("""
-        SELECT strftime(release_month, '%Y-%m'), list, count(DISTINCT tier),
-               count(*) FILTER (WHERE change_since_previous IN ('new', 'switched_list'))
+        SELECT strftime(release_month, '%Y-%m'), tier, count(*), min(rank_in_tier), max(rank_in_tier),
+               count(DISTINCT order_source)
         FROM watchlist GROUP BY 1, 2
     """).fetchall()
-    by = {(r, lst): (tiers, new) for r, lst, tiers, new in rows}
+    by = {(r, t): (n, lo, hi, sources) for r, t, n, lo, hi, sources in rows}
     for release in ("2025-06", "2025-12", "2026-06"):
-        assert by[(release, "trouble")][0] == 4
-        assert by[(release, "hidden")][1] > 0
+        for tier in (1, 2, 3, 4):
+            n, lo, hi, sources = by[(release, tier)]
+            assert n >= 50, (release, tier, n)  # the 50-loan review queue can fill
+            assert (lo, hi) == (1, n)
+            assert sources == 1  # one order per tier
+    sources = {r[0] for r in con.execute("SELECT DISTINCT order_source FROM watchlist").fetchall()}
+    assert sources == {"rule", "model"}
+
+
+def test_fixture_ranks_follow_tier_then_rank_in_tier(con):
+    bad = con.execute("""
+        SELECT count(*) FROM (
+            SELECT rank,
+                   row_number() OVER (PARTITION BY release_month ORDER BY tier, rank_in_tier) AS expected
+            FROM watchlist
+        ) WHERE rank <> expected
+    """).fetchone()[0]
+    assert bad == 0
 
 
 def test_fixture_covers_find_a_loan_cases(con):

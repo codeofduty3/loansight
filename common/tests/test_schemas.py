@@ -71,7 +71,22 @@ def test_watchlist_has_no_stored_review_queue():
     names = GOLD_TABLES["watchlist"].names
     assert "in_review_queue" not in names
     assert "queue_rank" not in names
-    assert {"previous_list", "previous_rank"} <= set(names)
+    assert {"previous_tier", "previous_rank"} <= set(names)
+
+
+def test_one_list_ordered_by_rule_or_model_per_tier():
+    watchlist = GOLD_TABLES["watchlist"]
+    assert "list" not in watchlist.names
+    assert watchlist.key == ("loan_id", "release_month")
+    assert watchlist.column("order_source").values == ("rule", "model")
+    assert not watchlist.column("tier").nullable
+    assert "switched_list" not in watchlist.column("change_since_previous").values
+    scores = GOLD_TABLES["loan_scores"]
+    assert {"rank_in_tier", "pd_calibrated"} <= set(scores.names)
+    assert not {"scorer", "risk_points", "rank_in_clean"} & set(scores.names)
+    assert "hidden_loans" not in SERVING_TABLES["portfolio_summary"].names
+    assert GOLD_TABLES["fairness_report"].column("scope").values == ("list", "queue")
+    assert GOLD_TABLES["model_registry"].column("decision").values == ("promoted", "kept_current")
 
 
 @pytest.mark.parametrize(
@@ -85,7 +100,7 @@ def test_watchlist_has_no_stored_review_queue():
         ("hmda_context", ["msa", "hmda_year", "applications", "originations", "denials"]),
         (
             "fairness_report",
-            ["release_month", "list", "active_loans", "flagged_loans", "mean_pd", "actual_rate"],
+            ["release_month", "scope", "active_loans", "flagged_loans", "mean_pd", "actual_rate"],
         ),
         ("fairness_report", ["recall"]),
     ],
@@ -224,9 +239,18 @@ def test_integer_enumeration():
     con = _empty_serving_file()
     con.execute(
         "INSERT INTO watchlist VALUES "
-        "('1', DATE '2026-06-01', 'trouble', 1, 5, NULL, 'late', NULL, NULL, 'new')"
+        "('1', DATE '2026-06-01', 1, 5, 1, 'rule', NULL, 'late', NULL, NULL, 'new')"
     )
     assert check_duckdb(con) == ["watchlist.tier: values not allowed: [5]"]
+
+
+def test_order_source_enumeration():
+    con = _empty_serving_file()
+    con.execute(
+        "INSERT INTO watchlist VALUES "
+        "('1', DATE '2026-06-01', 1, 1, 1, 'risk_points', NULL, 'late', NULL, NULL, 'new')"
+    )
+    assert check_duckdb(con) == ["watchlist.order_source: values not allowed: ['risk_points']"]
 
 
 def test_duplicate_keys():

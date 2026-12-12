@@ -8,21 +8,21 @@ Built by scripts, not by hand, so they can be regenerated when the schema change
 
 ## Serving file fixture
 
-Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. The API's default `LOANSIGHT_SERVING_POINTER` is `tests/fixtures/serving/current.json`.
+Every table in [`docs/data.md` Serving file](../../docs/data.md#serving-file), built from real loans in the 20% sample, so the API, the agents and the app can be built before the first `export_serving` run. `serving/current.json` points at it the way the real pointer points at `serving/{release}/loansight.duckdb`; its `path` is relative to this folder. It is the default `LOANSIGHT_SERVING_POINTER` of the API (`../tests/fixtures/serving/current.json`, relative to `api/`, where `make api` starts it) and of the AI service; `api/tests/test_fixture_file.py` runs the API on it and `ai/tests/test_fixture.py` the MCP tools and agents.
 
 ### Get it
 
-You need AWS credentials that can read `loansight/dvc/` in the `damg7245-codeofduty3` bucket, and the repo tools from `make setup`, which include DVC. Team members get that through the IAM group `loansight-dvc-writers` ([`infra/bootstrap/dvc_access.sh`](../../infra/bootstrap/dvc_access.sh)); put your IAM user's access key in `~/.aws/credentials` or sign in with `aws login`.
+You need AWS credentials that can read `loansight/dvc/` in the `damg7245-codeofduty3` bucket, and the repo tools from `make setup`, which include DVC. Team members get that through the IAM group `loansight-dvc-writers` ([`infra/iam.tf`](../../infra/iam.tf)); put your IAM user's access key in `~/.aws/credentials` or sign in with `aws login`.
 
 ```bash
 make fixture-pull
 ```
 
-It downloads the `.duckdb` that `loansight_fixture.duckdb.dvc` names from the DVC remote `s3://damg7245-codeofduty3/loansight/dvc/` (3.4 MB). Run it again after you pull a commit that changes the `.dvc` file. Without the file, `common/tests/test_fixture.py` skips with a message that says to run this target.
+It downloads the `.duckdb` that `loansight_fixture.duckdb.dvc` names from the DVC remote `s3://damg7245-codeofduty3/loansight/dvc/` (3.7 MB). Run it again after you pull a commit that changes the `.dvc` file. Without the file, `common/tests/test_fixture.py`, `ai/tests/test_fixture.py` and `api/tests/test_fixture_file.py` skip with a message that says to run this target.
 
 In S3 the remote looks like `files/md5/1e/aa7f8b…`: DVC names each file by its MD5, so the folder has no file names. The `.dvc` file in Git is what says which object is the fixture. The remote is private: the bucket's policy makes only `lantern/` public (another project's files), so don't put LoanSight files there. Fannie Mae data isn't ours to publish.
 
-CI pulls the fixture the same way before it runs the `common` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS through GitHub OIDC as the read-only role `loansight-ci-dvc-read`, whose ARN is in the repo variable `AWS_CI_ROLE_ARN`; [`infra/bootstrap/dvc_access.sh`](../../infra/bootstrap/dvc_access.sh) creates both. Without that variable, CI skips the pull and the fixture tests.
+CI pulls the fixture the same way before it runs the `common`, `ai` and `api` tests, and then requires it (`LOANSIGHT_REQUIRE_FIXTURE=1`). It signs in to AWS through GitHub OIDC as the read-only role `loansight-ci-dvc-read`, whose ARN is in the repo variable `AWS_CI_ROLE_ARN`; [`infra/github_oidc.tf`](../../infra/github_oidc.tf) defines the role, and Terraform's `ci_dvc_read_role_arn` output is the ARN to set. Without that variable, CI skips the pull and the fixture tests.
 
 ### Rebuild it
 
@@ -54,7 +54,7 @@ common/.venv/bin/python tests/fixtures/build_fixture.py --sample-dir /path/to/sa
 <a id="hmda-context"></a>The HMDA bands come straight from the pipeline's `gold/hmda_context` table (D6, #18), so the fixture and production share one definition — there is nothing to recompute here. To refresh a year (or add a new one), copy its partition out of the lake into `inputs/`:
 
 ```bash
-aws s3 cp --recursive s3://<bucket>/gold/hmda_context/hmda_year=2025 \
+aws s3 cp --recursive s3://damg7245-codeofduty3/loansight/gold/hmda_context/hmda_year=2025 \
   tests/fixtures/inputs/hmda_context/hmda_year=2025
 ```
 
@@ -68,17 +68,19 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-10 from the 20% sample (data through June 2026). The file is 3.42 MB.
+Built on 2026-12-11 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
 
-| Release | Outcomes | Active loans | Payment-trouble list | Hidden-risk list | New to the hidden list |
-|---|---|---|---|---|---|
-| 2025-06 | `complete` | 3,903 | 858 | 122 | 53 |
-| 2025-12 | `so_far` (6 months) | 3,737 | 868 | 115 | 51 |
-| 2026-06 (live) | `so_far` (0 months) | 3,595 | 845 | 110 | 41 |
+| Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
+|---|---|---|---|---|---|---|---|---|
+| 2025-06 | `complete` | 4,251 | 1,083 | 110 | 211 | 71 | 691 | 200 |
+| 2025-12 | `so_far` (6 months) | 4,075 | 1,118 | 170 | 243 | 71 | 634 | 251 |
+| 2026-06 (live) | `so_far` (0 months) | 3,904 | 1,057 | 105 | 237 | 64 | 651 | 189 |
 
-`loan_index` has 4,299 loans: the 4,000 active in June 2025, plus 299 that left the book before then (prepaid, defaulted or another exit), for Find a loan. `loan_history` has 61,429 loan-months.
+Every tier has at least 50 loans in every release, so each tier's 50-loan review queue can fill. Tier 1 is in the rule order and tiers 2–4 in the model order (`order_source`), so the app and API see both.
 
-The three releases aren't consecutive quarters. Three consecutive quarters ending at the live release can't include one whose 12-month outcomes are complete. The fixture also computes March 2025, September 2025 and March 2026, so `previous_list`, `change_since_previous` and `list_movement` refer to the quarter before each served release, as they will in the real file.
+`loan_index` has 4,699 loans: the 4,400 active in June 2025, plus 299 that left the book before then (prepaid, defaulted or another exit), for Find a loan. `loan_history` has 73,891 loan-months.
+
+The three releases aren't consecutive quarters. Three consecutive quarters ending at the live release can't include one whose 12-month outcomes are complete. The fixture also computes March 2025, September 2025 and March 2026, so `previous_tier`, `previous_rank`, `change_since_previous` and `list_movement` refer to the quarter before each served release, as they will in the real file.
 
 ### Metro codes changed in 2025
 
@@ -89,10 +91,10 @@ Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during th
 | Part | Real? | How it's made |
 |---|---|---|
 | Loans and monthly history | Yes | 20% sample, picked by MD5 of the loan ID, so a rebuild picks the same loans |
-| Snapshot features, outcomes, rules R1–R4 and R9, tiers, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4 |
-| Which loans | **Not a random sample** | Of the loans active in June 2025, 1,500 that were 30+ days late or in forbearance in some month from June 2024 to June 2026 and 2,500 that never were, plus 300 that left the book before June 2025. Payment trouble is oversampled so both lists have rows |
-| Hidden-risk list size | **Not production** | Top 4% of clean loans (production: 0.5%), so the 50-loan review queue can fill |
-| `pd_raw`, `pd_calibrated`, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs, not the R2 model |
+| Snapshot features, outcomes, rules R1–R4 and R9, tiers, the rule order within a tier, list movement, portfolio counts | Yes | Computed from the sample with the definitions in `docs/data.md` and proposal 5.4; the rules, tiers, `tier_reason` and the rule order come from [`risk/loansight_risk/rules.py`](../../risk/loansight_risk/rules.py) |
+| Which loans | **Not a random sample** | Of the loans active in June 2025, 1,500 that were 30+ days late or in forbearance in some month from June 2024 to June 2026, 400 more that were in forbearance in that time, and 2,500 that never had trouble, plus 300 that left the book before June 2025. Payment trouble is oversampled, and forbearance more, so every tier's review queue can fill |
+| `pd_raw`, `pd_calibrated`, `rank_in_tier` by probability, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs of the payment-trouble loans, not the R2 model |
+| `order_source` | **No** | Fixed in `ORDER_SOURCE` in `build_fixture.py` (tier 1 rule, tiers 2–4 model), not an order check |
 | `model_registry` | **No** | One placeholder row per served release; every metric is made up, and `decision_reason` says so |
 | HMDA bands in `fairness_report` | Yes | Read from the pipeline's `gold/hmda_context` for HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06): thirds of metros by minority share and by share of applicants over 62. 369 of the 374 fixture metros get a band; the other 5 became non-metro in 2025 |
 | `code_labels` | Yes | Labels for the codes in the Fannie Mae glossary |

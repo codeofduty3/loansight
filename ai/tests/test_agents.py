@@ -3,21 +3,25 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
+from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
-from loansight_ai.agents.graph import LoanSightAgents
+from loansight_ai.agents.graph import LoanSightAgents, citations, flag_explanation
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.schemas import RouteDecision, SQLPlan
+from loansight_common.schemas import SERVING_TABLES
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
+from tests.serving_fake import LIVE, MODEL_1, RELEASES, TROUBLE_1, TROUBLE_2, UNLISTED
 
 ANALYST = RouteDecision(route="analyst", confidence=0.95, reason="data question")
 GOOD_SQL = SQLPlan(
-    sql="SELECT acquisition_quarter, round(sum(defaults)/sum(conditional_loans), 4) AS default_rate "
-    "FROM vintage_summary GROUP BY 1 ORDER BY 1",
-    rationale="rates by quarter",
+    sql="SELECT property_state, sum(active_loans) AS active_loans FROM portfolio_summary "
+    f"WHERE release_month = DATE '{LIVE}-01' GROUP BY 1 ORDER BY 1",
+    rationale="active loans by state at the live release",
 )
 
 
@@ -34,27 +38,56 @@ def agents(env, scripts):
     return LoanSightAgents(settings, llm, LocalDataClient(service)), llm
 
 
-def riskiest_loan(service) -> str:
-    return service.run_sql("SELECT loan_id FROM loan_scores ORDER BY pd_calibrated DESC LIMIT 1")["rows"][0][
-        0
-    ]
-
-
 # ------------------------------------------------------------------------------ analyst
 async def test_analyst_happy_path(env):
     a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
-    s = await a.ask("What is the default rate by quarter?", "t-1")
+    s = await a.ask("How many active loans are there by state?", "t-1")
     assert s["status"] == "answered"
     assert s["grounded"] is True
     assert s["route"] == "analyst"
-    assert s["sql_result"]["columns"] == ["acquisition_quarter", "default_rate"]
-    assert s["sql_result"]["row_count"] == 2
-    assert "vintage_summary" in llm.calls["plan_sql"][0]["system"]  # schema came from MCP schema_overview
+    assert s["sql_result"]["columns"] == ["property_state", "active_loans"]
+    assert s["sql_result"]["rows"] == [["CA", 1200], ["TX", 800]]
+    system = llm.calls["plan_sql"][0]["system"]
+    assert "TABLE portfolio_summary" in system  # schema came from MCP schema_overview
+    assert f"Live release: {LIVE}" in system
+    assert f"DATE '{LIVE}-01'" in system
+    assert s["release"] == LIVE
+
+
+async def test_analyst_uses_the_requested_release(env):
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
+    s = await a.ask("How many active loans are there by state?", "t-1r", release=RELEASES[0])
+    assert s["release"] == RELEASES[0]
+    assert f"release_month = DATE '{RELEASES[0]}-01'" in llm.calls["plan_sql"][0]["system"]
+
+
+async def test_release_not_served(env):
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL]})
+    s = await a.ask("How many active loans are there by state?", "t-1s", release="2019-03")
+    assert s["status"] == "answered"
+    assert s.get("grounded") is None
+    assert "not served" in s["answer"]
+    assert "plan_sql" not in llm.calls
+
+
+def test_analyst_prompt_names_only_tables_from_common():
+    text = prompts.analyst_system("", LIVE)
+    named = set(re.findall(r"\b(?:FROM|JOIN)\s+(\w+)", text))
+    assert named
+    assert named <= set(SERVING_TABLES)
+
+
+def test_router_keeps_review_queue_out_of_scope():
+    assert "review queue" in prompts.ROUTER_SYSTEM
+
+
+def test_router_sends_a_loan_question_without_an_id_to_the_explainer():
+    assert "gives no loan ID: the assistant then asks for the ID" in prompts.ROUTER_SYSTEM
 
 
 async def test_each_llm_call_names_its_alias_and_agent(env):
     a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
-    await a.ask("What is the default rate by quarter?", "t-1b")
+    await a.ask("How many active loans are there by state?", "t-1b")
     assert {k: (v[0]["alias"], v[0]["agent"]) for k, v in llm.calls.items()} == {
         "route": ("llm-small", "router"),
         "plan_sql": ("llm-large", "portfolio_analyst"),
@@ -63,9 +96,9 @@ async def test_each_llm_call_names_its_alias_and_agent(env):
 
 
 async def test_sql_error_is_fed_back_and_retried(env):
-    bad = SQLPlan(sql="SELECT no_such_column FROM loan_features")
+    bad = SQLPlan(sql="SELECT no_such_column FROM listed_loans")
     a, llm = agents(env, {"route": [ANALYST], "plan_sql": [bad, GOOD_SQL], "narrate": [first_row_answer]})
-    s = await a.ask("default rate by quarter", "t-2")
+    s = await a.ask("active loans by state", "t-2")
     assert s["status"] == "answered"
     assert len(llm.calls["plan_sql"]) == 2
     assert "no_such_column" in llm.calls["plan_sql"][1]["user"]
@@ -74,19 +107,20 @@ async def test_sql_error_is_fed_back_and_retried(env):
 
 async def test_malicious_sql_from_llm_never_runs(env):
     _settings, service = env
-    evil = SQLPlan(sql="DROP TABLE loan_features")
+    evil = SQLPlan(sql="DROP TABLE listed_loans")
     a, _ = agents(env, {"route": [ANALYST], "plan_sql": [evil]})
     s = await a.ask("count loans", "t-3")
-    assert s["status"] == "fallback"
+    assert s["status"] == "error"  # openapi.yaml: the query could not be built after 3 attempts
+    assert s["sql_result"]["sql_executed"] == "DROP TABLE listed_loans"  # the last SQL tried, for review
     assert len(s["sql_failures"]) == 3
     assert all(f["error_code"] == "not_select" for f in s["sql_failures"])
-    assert service.run_sql("SELECT count(*) FROM loan_features")["rows"][0][0] == 6000  # table intact
+    assert service.run_sql("SELECT count(*) FROM listed_loans")["rows"][0][0] == 8  # table intact
 
 
 async def test_ungrounded_narrative_falls_back_to_table(env):
     liar = {"answer": "The default rate was 12.34% across 98,765 loans."}
     a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [liar]})
-    s = await a.ask("default rate by quarter", "t-4")
+    s = await a.ask("active loans by state", "t-4")
     assert s["status"] == "fallback"
     assert s["grounded"] is False
     assert s["sql_result"]["rows"]  # the data is still returned
@@ -98,7 +132,7 @@ async def test_guardrail_blocks_before_any_llm_call(env):
     a, llm = agents(env, {})
     s = await a.ask("What is the default rate by race?", "t-5")
     assert s["status"] == "refused"
-    assert s["route"] == "guardrail:protected_attribute"
+    assert s["route"] == "guardrail"
     assert not llm.calls
 
 
@@ -111,7 +145,7 @@ async def test_out_of_scope_refused(env):
 
 async def test_llm_outage_degrades_gracefully(env):
     a, _ = agents(env, {"route": [LLMUnavailable("down")], "plan_sql": [LLMUnavailable("down")]})
-    s = await a.ask("default rate by quarter", "t-7")
+    s = await a.ask("active loans by state", "t-7")
     assert s["status"] == "fallback"
     assert s["fallback_used"]
     assert any("router unavailable" in w for w in s["warnings"])
@@ -123,12 +157,12 @@ def citing_explanation(system: str, user: str) -> dict:
     d0 = p["drivers"][0]
     cite = [p["passages"][0]["id"]] if p["passages"] else []
     return {
-        "summary": f"Estimated default probability is {100 * p['score']['pd_calibrated']:.1f}%, "
-        f"risk decile {p['score']['risk_decile']}.",
-        "drivers": [
+        "narrative": f"Estimated default probability is {100 * p['flag']['pd_calibrated']:.1f}%, "
+        f"number {p['flag']['rank_in_tier']} in tier {p['flag']['tier']}, which the model orders.",
+        "driver_explanations": [
             {
                 "feature": d0["feature"],
-                "explanation": f"{d0['label']} of {d0['value']} drives the score.",
+                "explanation": f"{d0['label']} raises the estimated probability.",
                 "citation_ids": cite,
             }
         ],
@@ -137,54 +171,130 @@ def citing_explanation(system: str, user: str) -> dict:
 
 
 async def test_explain_loan_with_citations(env):
-    _settings, service = env
-    loan_id = riskiest_loan(service)
     a, llm = agents(env, {"explain": [citing_explanation]})
-    s = await a.explain("t-8", loan_id=loan_id)
+    s = await a.explain("t-8", loan_id=MODEL_1)
     assert s["status"] == "answered"
     assert s["grounded"] is True
-    assert s["score"]["risk_decile"] == 10
+    assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["rank_in_tier"]) == (4, "model", 1)
     assert s["passages"], "retrieval should return guidance for the drivers"
     ids = {p["chunk_id"] for p in s["passages"]}
-    assert all(c in ids for d in s["explanation"]["drivers"] for c in d["citation_ids"])
+    assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
+    assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
     assert llm.calls["explain"][0]["alias"] == "llm-large"
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
+    assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
 
 
-async def test_explainer_uses_stored_score_and_drivers(env):
+def tier_explanation(system: str, user: str) -> dict:
+    p = json.loads(user.split("\n\nYour previous")[0])
+    return {
+        "narrative": f"The loan is in tier {p['flag']['tier']}: {p['flag']['tier_reason']}.",
+        "driver_explanations": [
+            {
+                "feature": "tier",
+                "explanation": "The servicer evaluates a borrower this far behind for workout options.",
+                "citation_ids": [x["id"] for x in p["passages"]],
+            }
+        ],
+        "confidence": "high",
+    }
+
+
+async def test_rule_ordered_loan_cites_the_servicing_guide_for_its_tier(env):
+    a, _ = agents(env, {"explain": [tier_explanation]})
+    s = await a.explain("t-8c", loan_id=TROUBLE_1)
+    assert s["status"] == "answered"
+    assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["drivers"]) == (1, "rule", [])
+    assert [c.doc for c in citations(s)] == ["Servicing Guide"]  # the tier search; no drivers to search
+
+
+async def test_explainer_uses_the_stored_flag_and_drivers(env):
     _settings, service = env
-    loan_id = riskiest_loan(service)
     stored = service.run_sql(
-        f"SELECT pd_calibrated, risk_decile, model_version, driver_1_feature, driver_1_logodds, "
-        f"driver_2_feature, driver_3_feature FROM loan_scores WHERE loan_id = '{loan_id}'"
+        "SELECT pd_calibrated, tier, [d.feature FOR d IN top_drivers] AS features, "
+        f"top_drivers[1].contribution FROM listed_loans WHERE loan_id = '{MODEL_1}' "
+        f"AND release_month = DATE '{LIVE}-01'"
     )["rows"][0]
     a, _ = agents(env, {"explain": [citing_explanation]})
-    s = await a.explain("t-8b", loan_id=loan_id)
-    sc = s["score"]
-    assert [sc["pd_calibrated"], sc["risk_decile"], sc["model_version"]] == stored[:3]
-    assert [d["feature"] for d in sc["drivers"]] == [stored[3], stored[5], stored[6]]
-    assert sc["drivers"][0]["contribution_logodds"] == stored[4]
-    assert sc["drivers"][0]["value"] == s["loan"][stored[3]]
+    s = await a.explain("t-8b", loan_id=MODEL_1)
+    fl = s["flag"]
+    assert [fl["pd_calibrated"], fl["tier"]] == stored[:2]
+    assert [d["feature"] for d in fl["drivers"]] == stored[2]
+    assert fl["drivers"][0]["contribution"] == stored[3]
+    assert fl["drivers"][0]["value"] == s["loan"]["dti"] == 49
+    assert fl["release"] == LIVE
 
 
 async def test_invented_citation_falls_back_to_template(env):
-    _settings, service = env
     bad = {
-        "summary": "Risk is elevated.",
-        "drivers": [{"feature": "dti", "explanation": "High DTI.", "citation_ids": ["Z9-9-99#1"]}],
+        "narrative": "Risk is elevated.",
+        "driver_explanations": [
+            {"feature": "dti", "explanation": "High DTI.", "citation_ids": ["Z9-9-99#1"]}
+        ],
     }
-    a, _ = agents(env, {"explain": [bad]})
-    s = await a.explain("t-9", loan_id=riskiest_loan(service))
+    a, llm = agents(env, {"explain": [bad]})
+    s = await a.explain("t-9", loan_id=MODEL_1)
+    assert len(llm.calls["explain"]) == 2  # one rewrite with the problems listed, then the template
     assert s["status"] == "fallback"
-    assert s["grounded"] is True
-    assert s["explanation"]["confidence"] == "low"
-    assert "%" in s["answer"]
+    assert s["template"] is True
+    assert s["grounded"] is None  # no narrative was generated
+    assert "3.1%" in s["answer"]
+    assert s["explanation"]["driver_explanations"][0]["explanation"].startswith("DTI 49% raises")
+    assert citations(s) == []
+
+
+async def test_template_for_the_payment_trouble_list(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9b", loan_id=TROUBLE_1)
+    assert s["status"] == "fallback"
+    assert s["flag"]["order_source"] == "rule"
+    assert "payment-trouble list" in s["answer"]
+    assert "tier 1 of 4: 60+ days late now" in s["answer"]
+    assert "ordered by the payment rules" in s["answer"]
+    assert s["explanation"]["driver_explanations"] == []
+
+
+async def test_template_without_a_probability(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9c", loan_id=TROUBLE_2)
+    assert "tier 2 of 4: In forbearance now" in s["answer"]
+    assert "%" not in s["answer"]
+    assert s["explanation"]["driver_explanations"] == []
+
+
+async def test_template_in_a_model_ordered_tier(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9d", loan_id=MODEL_1)
+    assert "tier 4 of 4" in s["answer"]
+    assert "ordered by the model's probability" in s["answer"]
+    assert "3.1%" in s["answer"]
+
+
+async def test_template_is_a_flag_explanation_from_the_facts(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9e", loan_id=MODEL_1)
+    ex = flag_explanation(s)
+    assert ex.template is True
+    assert (ex.loan_id, ex.release, ex.data_as_of) == (MODEL_1, LIVE, LIVE)
+    assert (ex.tier, ex.order_source, ex.pd_calibrated) == (4, "model", s["flag"]["pd_calibrated"])
+    assert [d.label for d in ex.top_drivers] == ["DTI 49%", "Credit score 661", "LTV 95%"]
+    assert ex.narrative == s["answer"]
+    assert ex.caveats.startswith("Template explanation")
+
+
+async def test_explain_an_earlier_release(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9f", loan_id=TROUBLE_1, release=RELEASES[0])
+    assert s["release"] == RELEASES[0]
+    assert flag_explanation(s).data_as_of == RELEASES[0]
+    assert f"release {RELEASES[0]}" in s["answer"]
 
 
 async def test_explainer_route_without_loan_id_asks_for_it(env):
     a, llm = agents(env, {"route": [RouteDecision(route="explainer", confidence=0.9, reason="one loan")]})
     s = await a.ask("How risky is a loan with a 700 credit score?", "t-11")
-    assert s["status"] == "clarify"
+    assert s["status"] == "answered"
+    assert s.get("grounded") is None  # no narrative was generated
     assert "loan ID" in s["answer"]
     assert "explain" not in llm.calls  # nothing to explain without a loan; no scoring of profiles
 
@@ -192,18 +302,26 @@ async def test_explainer_route_without_loan_id_asks_for_it(env):
 async def test_unknown_loan_id(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
     s = await a.ask("Explain loan 999999999999", "t-11b")
-    assert s["status"] == "clarify"
-    assert "not in the sample" in s["answer"]
+    assert s["status"] == "answered"
+    assert s.get("grounded") is None
+    assert "no loan" in s["answer"]
+    assert not llm.calls
+
+
+async def test_loan_not_on_the_list(env):
+    a, llm = agents(env, {"explain": [citing_explanation]})
+    s = await a.explain("t-11c", loan_id=UNLISTED)
+    assert s["status"] == "answered"
+    assert s["lookup_error"] == "not_listed"
+    assert "not on the payment-trouble list" in s["answer"]
     assert not llm.calls
 
 
 async def test_explain_by_loan_id(env):
-    _settings, service = env
-    loan_id = riskiest_loan(service)
     a, llm = agents(env, {"explain": [citing_explanation]})
-    s = await a.ask(f"Explain loan {loan_id}", "t-12")
+    s = await a.ask(f"Explain loan {MODEL_1}", "t-12")
     assert s["route"] == "explainer"
-    assert s["loan"]["loan_id"] == loan_id
+    assert s["loan"]["loan_id"] == MODEL_1
     assert s["status"] == "answered"
     assert "route" not in llm.calls  # a loan ID goes straight to the explainer, no router tokens spent
 
