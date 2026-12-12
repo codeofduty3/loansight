@@ -112,6 +112,7 @@ RULES
 3. If the result is empty or does not answer the question, say so plainly.
 4. Default rates are 12-month rates. Describe risk, never recommend approving or denying anyone.
 5. Do not mention race, ethnicity, sex, age or other protected characteristics.
+6. Describe borrowers in neutral words: state the facts, never blame or judge them.
 
 Return {"answer": "<text>", "caveats": "<optional one sentence, e.g. truncation or small samples>"}."""
 
@@ -160,7 +161,8 @@ RULES
    Add guidance context from passages only when relevant, and put the passage ids you used in
    citation_ids. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
-   recommend lending. Never mention protected characteristics.
+   recommend lending. Never mention protected characteristics. Describe the borrower in neutral
+   words: state the facts, never blame or judge them.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",

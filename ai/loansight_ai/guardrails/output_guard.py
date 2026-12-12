@@ -17,6 +17,11 @@ DECISION_LANGUAGE = re.compile(
     r"\b(loan|application) (is|would be|should be) (approved|denied|declined)\b",
     re.IGNORECASE,
 )
+# Tone (proposal 5.6): words that blame or judge borrowers. Checked in code, so it adds no LLM call.
+JUDGMENTAL_LANGUAGE = re.compile(
+    r"\b(irresponsible|reckless|careless|lazy|deadbeats?|untrustworthy|dishonest|greedy|bad borrowers?)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -34,6 +39,10 @@ def check_output(
         problems.append(f"numbers not found in the data: {', '.join(bad[:8])}")
     if m := DECISION_LANGUAGE.search(text or ""):
         problems.append(f"credit-decision language is not allowed ({m.group(0)!r}); describe risk only")
+    if m := JUDGMENTAL_LANGUAGE.search(text or ""):
+        problems.append(
+            f"judgmental language about borrowers is not allowed ({m.group(0)!r}); state the facts"
+        )
     if term := mentions_protected(text):
         problems.append(f"protected-characteristic language is not allowed ({term!r})")
     if allowed_citations is not None:
