@@ -8,16 +8,25 @@
 # Free models only (checked 2026-12-09). Groq serves gpt-oss on its free tier. OpenRouter no longer
 # has a free gpt-oss, so the fallbacks are its free Gemma 4 models.
 # reasoning_effort: gpt-oss reasons before answering; "low" keeps latency and tokens down.
+#
+# Request limits on our keys (rpm: requests per minute, tpm: tokens per minute), checked before each call by
+# routing_strategy usage-based-routing-v2. A deployment at its limit is skipped and the call goes to the
+# alias's fallback, instead of the provider answering 429. Free-tier limits read on 2026-12-12:
+#   Groq gpt-oss-20b and gpt-oss-120b: 30 requests and 8,000 tokens per minute each
+#     (console.groq.com/docs/rate-limits; your account's limits: console.groq.com/settings/limits).
+#   OpenRouter ":free" models: 20 requests per minute for the whole account, so 10 for each fallback
+#     (openrouter.ai/docs/api-reference/limits).
 model_list:
   - model_name: llm-small
-    litellm_params: {model: groq/openai/gpt-oss-20b, reasoning_effort: low}
+    litellm_params: {model: groq/openai/gpt-oss-20b, reasoning_effort: low, rpm: 30, tpm: 8000}
   - model_name: llm-large
-    litellm_params: {model: groq/openai/gpt-oss-120b, reasoning_effort: low}
+    litellm_params: {model: groq/openai/gpt-oss-120b, reasoning_effort: low, rpm: 30, tpm: 8000}
   - model_name: llm-small-fallback
-    litellm_params: {model: "openrouter/google/gemma-4-26b-a4b-it:free"}
+    litellm_params: {model: "openrouter/google/gemma-4-26b-a4b-it:free", rpm: 10}
   - model_name: llm-large-fallback
-    litellm_params: {model: "openrouter/google/gemma-4-31b-it:free"}
+    litellm_params: {model: "openrouter/google/gemma-4-31b-it:free", rpm: 10}
 router_settings:
   timeout: 30
   num_retries: 2
+  routing_strategy: usage-based-routing-v2
   fallbacks: [{llm-small: [llm-small-fallback]}, {llm-large: [llm-large-fallback]}]

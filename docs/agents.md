@@ -258,6 +258,31 @@ provider SDK; a test checks this.
 
 - **Timeout, retries, fallback:** 30 s per call, 2 retries with backoff, then the alias's fallback
   (`router_settings` in the file).
+- **Request limits per key:** each deployment in the file has the provider's free-tier limits for that model
+  on our key, as `rpm` (requests per minute) and `tpm` (tokens per minute). The Router's
+  `usage-based-routing-v2` checks them before each call. A deployment at its limit is skipped and the call
+  goes to the alias's fallback, instead of the provider answering 429. Daily limits aren't checked; a provider
+  that refuses a call past its daily limit also sends it to the fallback. On top of that, the AI service runs
+  at most 4 agent requests at once (others wait), and each has 60 seconds: after that `/ask` answers
+  `status: error` and `/explain` answers 500.
+
+  | Deployment | `rpm` | `tpm` | Source (read 2026-12-12) |
+  |---|---|---|---|
+  | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
+  | `llm-small-fallback`, `llm-large-fallback` (OpenRouter `:free`) | 10 each | none | [OpenRouter limits](https://openrouter.ai/docs/api-reference/limits): 20 requests per minute for all free models on an account, so half each |
+- **Response cache:** the `cache` table in `var/logs/llm.sqlite`. A reply is keyed by the alias, the models
+  behind it (its deployment, then its fallbacks), the system and user prompts, the output schema, and the
+  serving file's SHA-256 (`data_version`). The Risk Explainer's prompt holds the loan's facts, so each loan
+  has its own entry. The SHA-256 changes with each release and whenever the risk model or the data
+  changes, and a new model in `llm_config.yaml` changes the key, so no reply outlives the model or the data it
+  came from. A repeated `/explain` makes no LLM call: its `usage` shows `cache_hits: 1` and no tokens
+  (`test_api.py::test_repeated_explain_is_served_from_the_cache`).
+- **Prompt caching:** each prompt starts with its fixed part. The router, narrative and Risk Explainer system
+  prompts are fixed text; the Portfolio Analyst's is rules, schema and examples, with the release last. The
+  request's own data goes in the user message. Groq caches a repeated prefix on its own for both `gpt-oss`
+  models; cached input tokens cost half and don't count toward the rate limits
+  ([Groq prompt caching](https://console.groq.com/docs/prompt-caching), read 2026-12-12). `llm_calls`
+  records them in `cached_tokens`.
 - **Keys:** `GROQ_API_KEY` and `OPENROUTER_API_KEY`, from the environment or `ai/.env`; none are in the file.
   A deployment whose provider has no key is skipped, and an alias with no deployment of its own uses its
   fallback. With no key at all, every call raises `LLMUnavailable` and the agents return their fallbacks.
@@ -280,4 +305,5 @@ provider SDK; a test checks this.
 | Fallbacks `openrouter/openai/gpt-oss-20b` and `-120b` | `openrouter/google/gemma-4-26b-a4b-it:free` and `gemma-4-31b-it:free` | OpenRouter has no free `gpt-oss` (checked 2026-12-09); the project uses free models only |
 | No model parameters | `reasoning_effort: low` on the two Groq models | `gpt-oss` reasons before answering; low effort keeps latency and tokens down (as in the prototype) |
 | `llm_config.yaml` | Lives in the package, `ai/loansight_ai/llm/` | It ships with the installed package, so the Docker image needs no extra copy step |
+| Response cache keyed by model alias, prompt, output schema and release | Also keyed by the models behind the alias, and by the serving file's SHA-256 instead of the release | Issue A5: a cached reply belongs to one model version. The SHA-256 changes with the release, and also when the risk model or the data changes |
 

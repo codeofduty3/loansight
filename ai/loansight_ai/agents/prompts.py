@@ -27,16 +27,19 @@ Return {"route": ..., "confidence": 0-1, "reason": "<one sentence>"}."""
 
 
 def analyst_system(schema_text: str, release: str) -> str:
-    """``release``: the release the analyst is viewing (the live one unless the request names another)."""
-    live = f"DATE '{release}-01'"
+    """``release``: the release the analyst is viewing (the live one unless the request names another).
+
+    It comes last: everything before it (rules, schema, examples) is the same for every release, so the
+    provider can reuse that cached prefix (proposal 5.5).
+    """
     return f"""You write one DuckDB SQL SELECT query that answers an analyst's question about the
 LoanSight data. You only see the schema below; you never see the data.
 
 RULES
 1. Output exactly one SELECT (CTEs allowed). Never modify data. Use only the tables and columns below.
 2. Releases are quarter-end months. release_month is a DATE on the first day of that month, so release
-   {release} is {live}. Unless the question names a release or asks about change over time, filter
-   every table that has release_month to release {release}: release_month = {live}.
+   2026-06 is DATE '2026-06-01'. Unless the question names a release or asks about change over time,
+   filter every table that has release_month to the release under RELEASE at the end.
 3. Default rates are 12-month rates: defaulted within 12 months of the release. The live release has no
    outcomes yet; use releases whose outcome_status is 'complete' for final rates, and say "so far"
    for 'so_far'. For rates by group use {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).
@@ -56,9 +59,9 @@ SCHEMA
 {schema_text}
 
 EXAMPLES
-Q: How many payment-trouble loans are in each tier, and what orders each tier?
+Q (release 2026-06): How many payment-trouble loans are in each tier, and what orders each tier?
 SQL: SELECT tier, any_value(order_source) AS order_source, count(*) AS loans FROM {WATCHLIST.name}
-     WHERE release_month = {live} GROUP BY 1 ORDER BY 1
+     WHERE release_month = DATE '2026-06-01' GROUP BY 1 ORDER BY 1
 
 Q: Which 5 states had the highest default rate in the latest release with complete outcomes?
 SQL: SELECT property_state, sum(active_loans) AS active_loans, sum(defaults_next_12m) AS defaults,
@@ -68,13 +71,16 @@ SQL: SELECT property_state, sum(active_loans) AS active_loans, sum(defaults_next
                             WHERE outcome_status = 'complete')
      GROUP BY 1 HAVING sum(active_loans) >= 100 ORDER BY default_rate DESC LIMIT 5
 
-Q: What is the most common top driver in tiers ordered by the model?
+Q (release 2026-06): What is the most common top driver in tiers ordered by the model?
 SQL: SELECT l.top_drivers[1].feature AS top_driver, count(*) AS loans
      FROM {LISTED_LOANS.name} l JOIN {WATCHLIST.name} w USING (loan_id, release_month)
-     WHERE l.release_month = {live} AND w.order_source = 'model' AND l.top_drivers IS NOT NULL
+     WHERE l.release_month = DATE '2026-06-01' AND w.order_source = 'model' AND l.top_drivers IS NOT NULL
      GROUP BY 1 ORDER BY loans DESC
 
-Return {{"sql": "<query>", "rationale": "<one sentence>"}}."""  # noqa: S608 - prompt text, not a query
+Return {{"sql": "<query>", "rationale": "<one sentence>"}}.
+
+RELEASE
+The analyst is viewing release {release}: release_month = DATE '{release}-01'."""  # noqa: S608 - prompt text
 
 
 def schema_text(overview: dict[str, Any]) -> str:

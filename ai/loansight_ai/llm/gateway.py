@@ -9,7 +9,11 @@
   too) to ``llm_calls`` in SQLite: agent, alias, provider and model, input, cached and output tokens,
   latency, cost from LiteLLM's price table (``completion_cost``), request id. Cache hits are logged
   too, with no tokens. The token and cost report (proposal 10) and each response's ``usage`` read it.
-* Response cache: SQLite, keyed by alias, prompts, output schema and ``cache_scope`` (the data version).
+* Response cache: SQLite, keyed by alias, the models behind it, prompts, output schema and ``cache_scope``
+  (the data version), so a new model in ``llm_config.yaml`` or new data never reuses an old reply.
+* Request limits: each deployment's ``rpm``/``tpm`` in ``llm_config.yaml`` (the provider's free-tier limits
+  for that model on our key), enforced by the Router's ``usage-based-routing-v2``; a deployment at its limit
+  raises ``RateLimitError`` and the call moves to the alias's fallback.
 
 No code calls a provider SDK directly; when every deployment fails, ``LLMUnavailable`` is raised and the
 agent returns its deterministic fallback.
@@ -313,6 +317,14 @@ class LLMGateway:
 
         config = config if config is not None else load_llm_config(settings.llm_config_path)
         model_list, fallbacks, self.targets = build_router_spec(config, self._provider_key)
+        by_name = {d["model_name"]: d["litellm_params"]["model"] for d in model_list}
+        chains = {alias: chain for f in fallbacks for alias, chain in f.items()}
+        # The models that can answer each alias (its target, then the fallbacks), part of the cache key.
+        self.models = {
+            alias: [by_name[t], *(by_name[c] for c in chains.get(t, []))]
+            for alias, t in self.targets.items()
+            if t
+        }
         self.providers = sorted({_provider(d["litellm_params"]["model"]) for d in model_list})
         rs = config.get("router_settings", {})
         self.router = (
@@ -321,6 +333,7 @@ class LLMGateway:
                 fallbacks=fallbacks,
                 timeout=rs.get("timeout"),
                 num_retries=rs.get("num_retries", 0),
+                routing_strategy=rs.get("routing_strategy", "simple-shuffle"),
             )
             if model_list
             else None
@@ -336,10 +349,10 @@ class LLMGateway:
     def available(self) -> bool:
         return self.router is not None
 
-    @staticmethod
-    def _cache_key(alias: str, system: str, user: str, schema: type[BaseModel], scope: str) -> str:
+    def _cache_key(self, alias: str, system: str, user: str, schema: type[BaseModel], scope: str) -> str:
         blob = json.dumps(
-            [alias, system, user, schema.__name__, schema.model_json_schema(), scope], sort_keys=True
+            [alias, self.models.get(alias), system, user, schema.__name__, schema.model_json_schema(), scope],
+            sort_keys=True,
         )
         return hashlib.sha256(blob.encode()).hexdigest()
 

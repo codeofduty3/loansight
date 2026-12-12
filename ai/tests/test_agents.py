@@ -77,6 +77,16 @@ def test_analyst_prompt_names_only_tables_from_common():
     assert named <= set(SERVING_TABLES)
 
 
+def test_analyst_prompt_puts_the_release_last():
+    """Everything before the release is the same for every release, so the provider can cache it."""
+    a, b = prompts.analyst_system("SCHEMA", "2026-06"), prompts.analyst_system("SCHEMA", "2026-03")
+    prefix = a[: a.index("RELEASE\n")]
+    assert b.startswith(prefix)
+    assert "SCHEMA" in prefix
+    assert "EXAMPLES" in prefix
+    assert b.endswith("release_month = DATE '2026-03-01'.")
+
+
 def test_router_keeps_review_queue_out_of_scope():
     assert "review queue" in prompts.ROUTER_SYSTEM
 

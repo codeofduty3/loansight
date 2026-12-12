@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api.routes import create_app
 from loansight_ai.api.service import AIService, mcp_env
+from loansight_ai.llm.gateway import LLMGateway
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.responses import AskResponse, ExplainResponse
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
@@ -120,6 +121,27 @@ def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
     assert body["citations"] == []
     assert any("no LLM deployment available" in w for w in body["warnings"])
     assert svc.gateway.providers == []  # no call left the machine
+
+
+def test_repeated_explain_is_served_from_the_cache(settings, tmp_path):
+    """Issue A5, done when: the second /explain for the same loan makes no LLM call."""
+    reply = '{"narrative": "The loan is on the payment-trouble list.", "confidence": "high"}'
+    cfg = {
+        "model_list": [
+            {"model_name": "llm-large", "litellm_params": {"model": "groq/m", "mock_response": reply}}
+        ]
+    }
+    s = settings.model_copy(update={"var_dir": tmp_path, "llm_cache_enabled": True, "groq_api_key": "test"})
+    svc = AIService(
+        s, llm=LLMGateway(s, config=cfg), data=LocalDataClient(DataService(s, embedder=HashEmbedder()))
+    )
+    with TestClient(create_app(svc)) as c:
+        first, second = (c.post("/explain", json={"loan_id": MODEL_1}).json() for _ in range(2))
+    assert first["usage"]["llm_calls"] == 1
+    assert first["usage"]["cache_hits"] == 0
+    assert second["usage"]["cache_hits"] == 1
+    assert second["usage"]["prompt_tokens"] == 0
+    assert second["explanation"]["narrative"] == first["explanation"]["narrative"]
 
 
 def test_explain_an_earlier_release(client):
