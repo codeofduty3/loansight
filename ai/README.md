@@ -14,7 +14,7 @@ As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections o
 | A2 ✅ | MCP tools read the serving file through `common/` (`ServingPointer`, `SERVING_TABLES`); `get_loan` returns the loan's tier, its place in the tier and what orders it (rule or model), the stored probability and drivers when a model scored it, and its 36-month history; prototype data builders removed |
 | A3 ✅ | `/ask` and `/explain` return the models in `responses.py`, which match `docs/api/openapi.yaml`; both take a `release`; when every provider fails, `/explain` returns the template explanation built from the loan's facts (`grounded: null`); a question about one loan without its ID gets a reply asking for it |
 | A4 ✅ | The guidance index adds the Servicing Guide and the loan performance glossary (one chunk per field), written to `rag/{corpus_version}/`; `rag_refresh()` re-downloads the guides and re-embeds only changed passages, for Airflow; the Risk Explainer searches by the loan's tier, then by its drivers |
-| A5 | Guardrail tests, response cache, prompt caching, request limits |
+| A5 ✅ | A test for every guardrail, and a tone check at no extra LLM call; the response cache keyed by the models behind each alias and the serving file's SHA-256; prompts with their static part first; request limits per provider key in `llm_config.yaml`; [`docs/agents.md`](../docs/agents.md) written |
 | A6 | Golden set (50), red-team set, `.github/workflows/llm-eval.yml` |
 | A7, A8 | Risk Explainer rubric with an LLM judge; provider comparison |
 | P3 | The agents behind `/ask` and `/explain` in `api/` |

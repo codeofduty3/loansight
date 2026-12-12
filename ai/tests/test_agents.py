@@ -192,6 +192,7 @@ async def test_explain_loan_with_citations(env):
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
     assert llm.calls["explain"][0]["alias"] == "llm-large"
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
+    assert llm.calls["explain"][0]["cache_scope"] == s["data_version"]  # cached replies end with the data
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
 
 

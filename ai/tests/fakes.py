@@ -38,7 +38,9 @@ class FakeLLM:
         temperature=0.0,
         max_tokens=2000,
     ):
-        self.calls[node].append({"alias": alias, "agent": agent, "system": system, "user": user})
+        self.calls[node].append(
+            {"alias": alias, "agent": agent, "system": system, "user": user, "cache_scope": cache_scope}
+        )
         queue = self.scripts.get(node)
         if not queue:
             raise LLMUnavailable(f"no scripted response for {node}")
