@@ -34,9 +34,9 @@ variable "data_prefix" {
 }
 
 variable "budget_limit_usd" {
-  description = "Monthly AWS budget; an email alert goes out at 80%."
+  description = "Monthly AWS budget in USD; an email alert goes out at 80% ($48 at 60)."
   type        = number
-  default     = 100
+  default     = 60
 }
 
 variable "alert_email" {

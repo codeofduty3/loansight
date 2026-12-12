@@ -57,7 +57,7 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 | IAM policy and group | `LoansightDvcPush`, `loansight-dvc-writers` | List, read and write (no delete) under `loansight/dvc/` | [`infra/iam.tf`](../infra/iam.tf) |
 | IAM policy and group | `LoansightDevelopers`, `loansight-developers` | List, read and write under `loansight/` (no writes to `tfstate/`, no deletes in `dvc/`); start, stop and Session Manager (shell or port forward) on the processing instance; push `loansight-pipeline` to test a branch | [`infra/iam.tf`](../infra/iam.tf) |
 | Group memberships | `jashkahan`, `jsepulveda1818` (`developer_users`) | Kahan and Julio, in both groups. The IAM users themselves aren't managed here | [`infra/iam.tf`](../infra/iam.tf) |
-| Budget | `loansight-monthly` | Email to `alert_email` when actual monthly cost passes 80% of `budget_limit_usd` | [`infra/budget.tf`](../infra/budget.tf) |
+| Budget | `loansight-monthly` | Email to `alert_email` when actual monthly cost passes 80% of `budget_limit_usd` ($60, so $48) | [`infra/budget.tf`](../infra/budget.tf) |
 
 The EventBridge schedule that starts the processing instance on Mondays is I2 (`infra/schedule.tf`, not built yet).
 
