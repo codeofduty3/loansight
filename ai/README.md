@@ -28,6 +28,8 @@ As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections o
 | `agents/` | LangGraph graph: router, Portfolio Analyst (question → SQL → grounded answer), Risk Explainer (a loan ID → its stored score and drivers + guidance → explanation); MCP data client |
 | `rag/` | Guidance corpus (`corpus.yaml`), chunking, fastembed `bge-small-en-v1.5` embeddings with a content-hash cache, exact cosine search |
 | `llm/` | LiteLLM Router gateway: aliases `llm-small` and `llm-large` from `llm_config.yaml` (timeout, retries, fallback), Pydantic output with one repair, response cache, and the callback that writes every call to `llm_calls` |
+| `responses.py` | Request and response bodies of `/ask` and `/explain`, one class per schema in [`docs/api/openapi.yaml`](../docs/api/openapi.yaml); `tests/test_responses.py` fails when a class and the spec differ. An optional field the spec doesn't allow to be null is left out of the JSON when it has no value |
+| `schemas.py` | The LLM's structured outputs (`RouteDecision`, `SQLPlan`, `Narrative`, `RiskExplanation`) and the MCP tool results; never returned to the app as they are |
 | `eval/` | Golden and red-team sets and their runner |
 | `api/` | Standalone FastAPI routes used by the prototype (moved into `api/` in P3) |
 
