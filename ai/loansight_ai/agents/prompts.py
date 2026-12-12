@@ -160,7 +160,7 @@ RULES
    recommend lending. Never mention protected characteristics.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
 
-Return {"summary": "<2-3 sentences>", "drivers": [{"feature": "...", "explanation": "...",
+Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
 "citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
 
 FLAG_FIELDS = (

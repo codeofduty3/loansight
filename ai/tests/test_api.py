@@ -9,8 +9,9 @@ from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api.routes import create_app
 from loansight_ai.api.service import AIService, mcp_env
 from loansight_ai.mcp_server.service import DataService
+from loansight_ai.responses import ExplainResponse
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
-from tests.serving_fake import LIVE, MODEL_1, MODEL_VERSION
+from tests.serving_fake import EXITED, LIVE, MODEL_1, MODEL_VERSION, RELEASES, UNLISTED
 from tests.test_agents import ANALYST, GOOD_SQL, citing_explanation
 
 
@@ -59,15 +60,61 @@ def test_explain_contract(client):
     r = client.post("/explain", json={"loan_id": MODEL_1})
     body = r.json()
     assert r.status_code == 200
-    assert r.headers["X-Trace-Id"]
-    assert body["status"] == "answered"
-    assert (body["flag"]["tier"], body["flag"]["order_source"]) == (4, "model")
-    assert body["flag"]["release"] == LIVE
-    assert [d["label"] for d in body["flag"]["drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
-    assert body["flag"]["disclaimer"].startswith("Analytics only")
+    assert r.headers["X-Trace-Id"] == body["trace_id"]
+    ExplainResponse.model_validate(body)
+    assert (body["status"], body["grounded"], body["fallback_used"]) == ("answered", True, False)
+    assert (body["release"], body["confidence"]) == (LIVE, "high")
     assert body["data_version"]
-    assert body["explanation"]["summary"]
-    assert all(c["url"].startswith("https://selling-guide.fanniemae.com") for c in body["citations"])
+    ex = body["explanation"]
+    assert (ex["loan_id"], ex["release"], ex["data_as_of"]) == (MODEL_1, LIVE, LIVE)
+    assert (ex["tier"], ex["order_source"], ex["template"]) == (4, "model", False)
+    assert [d["label"] for d in ex["top_drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
+    assert set(ex["top_drivers"][0]) == {"feature", "label", "contribution"}
+    assert ex["narrative"] == body["answer"]
+    assert body["citations"]
+    for c in body["citations"]:
+        assert set(c) == {"chunk_id", "doc", "section_id", "title", "url"}
+        assert c["url"].startswith("https://selling-guide.fanniemae.com")
+
+
+def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
+    """Issue A3, done when: with no provider reachable (no Groq key, no OpenRouter key), /explain is still
+    a valid 200 response with the template explanation built from the loan's facts."""
+    for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY"):  # LiteLLM loads ai/.env into the environment
+        monkeypatch.delenv(key, raising=False)
+    svc = AIService(settings, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    with TestClient(create_app(svc)) as c:
+        r = c.post("/explain", json={"loan_id": MODEL_1})
+    body = r.json()
+    assert r.status_code == 200
+    ExplainResponse.model_validate(body)
+    assert (body["status"], body["fallback_used"], body["grounded"]) == ("fallback", True, None)
+    assert body["explanation"]["template"] is True
+    assert body["explanation"]["pd_calibrated"] is not None
+    assert "3.1%" in body["answer"]
+    assert body["citations"] == []
+    assert any("no LLM deployment available" in w for w in body["warnings"])
+    assert svc.gateway.providers == []  # no call left the machine
+
+
+def test_explain_an_earlier_release(client):
+    body = client.post("/explain", json={"loan_id": MODEL_1, "release": RELEASES[0]}).json()
+    assert body["release"] == body["explanation"]["release"] == RELEASES[0]
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {"loan_id": UNLISTED},  # active, not on the list
+        {"loan_id": EXITED},  # left the book before the served releases
+        {"loan_id": "999999999999"},  # no such loan
+        {"loan_id": MODEL_1, "release": "2019-03"},  # release not served
+    ],
+)
+def test_explain_404_when_the_loan_is_not_on_the_list_at_that_release(client, request_body):
+    r = client.post("/explain", json=request_body)
+    assert r.status_code == 404
+    assert r.json()["detail"]
 
 
 def test_explain_takes_a_loan_id_only(client):
@@ -75,6 +122,7 @@ def test_explain_takes_a_loan_id_only(client):
     profile = {"credit_score": 640, "orig_ltv": 95, "dti": 45}
     assert client.post("/explain", json={"profile": profile}).status_code == 422
     assert client.post("/explain", json={"loan_id": "1", "profile": profile}).status_code == 422
+    assert client.post("/explain", json={"loan_id": MODEL_1, "release": "2026-05"}).status_code == 422
 
 
 def test_health_and_graph(client):

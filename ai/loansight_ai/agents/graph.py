@@ -39,6 +39,7 @@ from loansight_ai.config import Settings
 from loansight_ai.guardrails.input_guard import check_input
 from loansight_ai.guardrails.output_guard import check_output
 from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
+from loansight_ai.responses import Citation, Driver, FlagExplanation
 from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
 from loansight_common.labels import OUTCOME_WINDOW_MONTHS
 
@@ -118,12 +119,16 @@ class AgentState(TypedDict, total=False):
     narrate_problems: list[str]
     narrate_rewrites: int
     # explainer
+    release: str | None  # requested release (None: the live one); then the release that answered
+    lookup_error: str  # get_loan's error_code when the loan can't be explained at that release
     facts: dict | None
     loan_id: str | None
     loan: dict | None
     flag: dict | None
     passages: list[dict]
-    explanation: dict | None
+    explanation: dict | None  # RiskExplanation fields: narrative, driver_explanations, caveats
+    template: bool
+    confidence: str
     explain_problems: list[str]
     explain_rewrites: int
 
@@ -150,11 +155,12 @@ class LoanSightAgents:
             {"entry": "ask", "question": question, "trace_id": trace_id, "warnings": []}
         )
 
-    async def explain(self, trace_id: str, loan_id: str) -> AgentState:
+    async def explain(self, trace_id: str, loan_id: str, release: str | None = None) -> AgentState:
         return await self.graph.ainvoke(
             {
                 "entry": "explain",
                 "loan_id": loan_id,
+                "release": release,
                 "trace_id": trace_id,
                 "route": "explainer",
                 "warnings": [],
@@ -343,12 +349,15 @@ class LoanSightAgents:
                 "answer": "To explain a loan's risk I need its 12-digit loan ID, for example "
                 "'explain loan 100000012345'.",
             }
-        res = await self.data.call("get_loan", loan_id=loan_id, trace_id=state["trace_id"])
+        res = await self.data.call(
+            "get_loan", loan_id=loan_id, release=state.get("release"), trace_id=state["trace_id"]
+        )
         if not res.get("ok"):
             known = res.get("error_code") in ("not_found", "not_listed", "release_not_served")
             return {
                 "next": END,
                 "status": "clarify" if known else "error",
+                "lookup_error": res.get("error_code"),
                 "answer": res.get("error", "loan lookup failed"),
             }
         loan, listing = res["loan"], res.get("listing") or {}
@@ -367,6 +376,7 @@ class LoanSightAgents:
         facts = {k: (f"{code_text[k]} ({loan[k]})" if k in code_text else loan.get(k)) for k in LOAN_FACTS}
         return {
             "next": "retrieve",
+            "release": res["release"],
             "loan": loan,
             "flag": flag,
             "facts": facts,
@@ -431,7 +441,7 @@ class LoanSightAgents:
 
     async def check_explanation(self, state: AgentState) -> AgentState:
         ex = RiskExplanation.model_validate(state["explanation"])
-        text = " ".join([ex.summary, *(d.explanation for d in ex.drivers), ex.caveats or ""])
+        text = " ".join([ex.narrative, *(d.explanation for d in ex.driver_explanations), ex.caveats or ""])
         fl = state["flag"]
         passages = state.get("passages", [])
         evidence = [
@@ -441,10 +451,17 @@ class LoanSightAgents:
             [p["text"] for p in passages],
             DOMAIN_FACTS,
         ]
-        cited = [c for d in ex.drivers for c in d.citation_ids]
+        cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
         if chk.ok:
-            return {"next": END, "status": "answered", "grounded": True, "answer": ex.summary}
+            return {
+                "next": END,
+                "status": "answered",
+                "grounded": True,
+                "template": False,
+                "confidence": ex.confidence,
+                "answer": ex.narrative,
+            }
         if state.get("explain_rewrites", 0) < MAX_REWRITES:
             return {
                 "next": "explain",
@@ -454,18 +471,19 @@ class LoanSightAgents:
         return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(chk.problems))}
 
     def _template_explanation(self, state: AgentState) -> AgentState:
-        """Deterministic explanation built only from the loan's flag and stored drivers (grounded by
-        construction)."""
+        """Built only from the loan's facts in the serving file (proposal 5.5): the rule and tier, its place
+        in the tier, and the stored probability and top 3 drivers in plain words when a model scored it.
+        No narrative is generated, so ``grounded`` is null."""
         fl = state["flag"]
         order = "the model's probability" if fl["order_source"] == "model" else "the payment rules"
-        summary = (
+        narrative = (
             f"Loan {state['loan_id']} is on the payment-trouble list at release {fl['release']}, "
             f"tier {fl['tier']} of 4: {fl['tier_reason'] or fl['reason']}. It is number "
             f"{fl['rank_in_tier']} in its tier, which is ordered by {order}."
         )
         drivers = []
         if fl["pd_calibrated"] is not None:
-            summary += (
+            narrative += (
                 f" Its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
                 f"{_pct(fl['pd_calibrated'])}."
             )
@@ -474,23 +492,22 @@ class LoanSightAgents:
                 drivers.append(
                     {
                         "feature": d["feature"],
-                        "citation_ids": [],
                         "explanation": f"{d['label']} {verb} the estimated probability of default.",
                     }
                 )
-        ex = RiskExplanation(
-            summary=summary,
-            drivers=drivers,
-            confidence="low",
-            caveats="Template explanation: the narrative generator was unavailable or failed validation.",
-        )
         return {
             "next": END,
             "status": "fallback",
             "fallback_used": True,
-            "grounded": True,
-            "explanation": ex.model_dump(),
-            "answer": summary,
+            "grounded": None,
+            "template": True,
+            "explanation": {
+                "narrative": narrative,
+                "driver_explanations": drivers,
+                "caveats": "Template explanation: the narrative generator was unavailable or failed "
+                "validation.",
+            },
+            "answer": narrative,
         }
 
     # ================================================================== graph
@@ -534,3 +551,38 @@ class LoanSightAgents:
 
 def _next(state: AgentState) -> Any:
     return state.get("next", END)
+
+
+def flag_explanation(state: AgentState) -> FlagExplanation:
+    """The ``FlagExplanation`` of an explained loan: facts from the serving file, narrative from the LLM
+    or the template. A release is identified by its data-as-of month, so ``data_as_of`` is the release."""
+    fl, ex = state["flag"], state["explanation"]
+    return FlagExplanation(
+        loan_id=state["loan_id"],
+        release=fl["release"],
+        data_as_of=fl["release"],
+        tier=fl["tier"],
+        reason=fl["tier_reason"] or fl["reason"],
+        order_source=fl["order_source"],
+        pd_calibrated=fl["pd_calibrated"],
+        top_drivers=[
+            Driver(feature=d["feature"], label=d["label"], contribution=d["contribution"])
+            for d in fl["drivers"][:3]
+        ],
+        narrative=ex["narrative"],
+        driver_explanations=ex["driver_explanations"],
+        caveats=ex.get("caveats"),
+        template=state["template"],
+    )
+
+
+def citations(state: AgentState) -> list[Citation]:
+    """The retrieved passages the explanation cites, in retrieval order."""
+    cited = {c for d in state["explanation"]["driver_explanations"] for c in d.get("citation_ids", [])}
+    return [
+        Citation(
+            chunk_id=p["chunk_id"], doc=p["doc"], section_id=p["section_id"], title=p["title"], url=p["url"]
+        )
+        for p in state.get("passages", [])
+        if p["chunk_id"] in cited
+    ]
