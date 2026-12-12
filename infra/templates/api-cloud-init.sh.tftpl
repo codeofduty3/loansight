@@ -1,0 +1,102 @@
+#!/bin/bash
+# API instance first boot (infra/api.tf). Installs Docker, writes the Compose stack to /opt/loansight
+# and starts Caddy. deploy.yml (I3) adds the API key and LLM keys and starts the API containers.
+set -euxo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io docker-compose-v2 amazon-ecr-credential-helper
+systemctl enable --now docker
+
+# Every container's output goes to CloudWatch, one stream per container. "non-blocking" keeps a
+# container running if CloudWatch is slow; Docker also keeps a capped local copy for docker logs.
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "log-driver": "awslogs",
+  "log-opts": {
+    "awslogs-region": "${region}",
+    "awslogs-group": "${log_group}",
+    "tag": "{{.Name}}",
+    "mode": "non-blocking",
+    "max-buffer-size": "4m"
+  }
+}
+JSON
+systemctl restart docker
+
+# docker pulls from ECR with the instance role.
+mkdir -p /root/.docker
+cat > /root/.docker/config.json <<'JSON'
+{ "credHelpers": { "${ecr_registry}": "ecr-login" } }
+JSON
+
+mkdir -p /opt/loansight/data/production /opt/loansight/data/staging
+chown -R 10001:10001 /opt/loansight/data   # the API image runs as uid 10001
+cd /opt/loansight
+
+cat > Caddyfile <<'CADDY'
+{
+	email ${acme_email}
+}
+
+${production_host} {
+	reverse_proxy api-production:8000
+}
+
+${staging_host} {
+	reverse_proxy api-staging:8000
+}
+CADDY
+
+# The image tags come from /opt/loansight/.env, which deploy.yml writes (PRODUCTION_TAG, STAGING_TAG).
+cat > compose.yaml <<'COMPOSE'
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  api-production:
+    image: ${ecr_repository}:$${PRODUCTION_TAG:-production}
+    restart: unless-stopped
+    mem_limit: 1536m
+    env_file:
+      - path: production.env
+      - path: production.secrets.env
+        required: false
+    volumes: ["./data/production:/srv/data"]
+
+  api-staging:
+    image: ${ecr_repository}:$${STAGING_TAG:-staging}
+    restart: unless-stopped
+    mem_limit: 1536m
+    env_file:
+      - path: staging.env
+      - path: staging.secrets.env
+        required: false
+    volumes: ["./data/staging:/srv/data"]
+
+volumes:
+  caddy-data:
+  caddy-config:
+COMPOSE
+
+# Settings that aren't secret (api/loansight_api/config.py). Both environments read the same serving
+# pointer; each keeps its own SQLite file under /opt/loansight/data/<environment>.
+for env in production staging; do
+  cat > "$env.env" <<ENV
+LOANSIGHT_ENV=$env
+LOANSIGHT_SERVING_POINTER=s3://${bucket}/${data_prefix}/serving/current.json
+LOANSIGHT_S3_BUCKET=${bucket}
+LOANSIGHT_SERVING_CACHE_DIR=data/serving
+LOANSIGHT_SQLITE_PATH=data/loansight.sqlite
+AWS_DEFAULT_REGION=${region}
+ENV
+done
+
+docker compose up -d caddy

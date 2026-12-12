@@ -29,10 +29,17 @@ from datetime import UTC, date, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.window import Window
 
 from common import Fs, build_spark, write_metrics
 from loansight_common import labels
-from loansight_common.features import LOOKBACK_MONTHS, OUTCOME_COLUMNS, SNAPSHOT_COLUMNS, behavior_features
+from loansight_common.features import (
+    LOOKBACK_MONTHS,
+    OUTCOME_COLUMNS,
+    SNAPSHOT_COLUMNS,
+    WORST_DQ_CAP,
+    behavior_features,
+)
 from loansight_common.features import snapshot_origination as py_origination
 from loansight_common.releases import format_release, parse_release, previous_release
 
@@ -66,19 +73,35 @@ def eligible_at_t(perf_at_t: DataFrame) -> DataFrame:
     )
 
 
+def read_performance(spark: SparkSession, silver: str) -> DataFrame:
+    """Silver performance, every quarter's columns merged. A quarter written before
+    servicer_name joined the layout lacks it; gold must not run until silver is
+    rebuilt (docs/data.md, "Corrections and layout changes")."""
+    perf = spark.read.option("mergeSchema", "true").parquet(f"{silver}/fannie_performance")
+    if "servicer_name" not in perf.columns:
+        raise SystemExit("silver fannie_performance has no servicer_name: rebuild silver first")
+    return perf
+
+
 def build_snapshot(spark: SparkSession, silver: str, t: date) -> DataFrame:
     c = F.col
     t_lit = F.lit(t)
-    window_start = labels.add_months(t, -(LOOKBACK_MONTHS - 1))
-    perf = spark.read.parquet(f"{silver}/fannie_performance").filter(
-        (c("period") >= F.lit(window_start)) & (c("period") <= t_lit)
+    # t-36 .. t: the window is t-35 .. t; month t-36 is read only as the month before a
+    # cure in t-35 (features.py).
+    reach_start = labels.add_months(t, -LOOKBACK_MONTHS)
+    reach = read_performance(spark, silver).filter(
+        (c("period") >= F.lit(reach_start)) & (c("period") <= t_lit)
     )
+    prev_dq = F.lag("months_delinquent").over(Window.partitionBy("loan_id").orderBy("period"))
+    reach = reach.withColumn("_cure", (F.coalesce(c("months_delinquent"), F.lit(0)) == 0) & (prev_dq >= 1))
+    perf = reach.filter(month_diff(t_lit, c("period")) < LOOKBACK_MONTHS)
 
     at_t = eligible_at_t(perf.filter(c("period") == t_lit))
 
     diff = month_diff(t_lit, c("period"))
     late = c("months_delinquent") >= 1
     forb = c("borrower_assistance") == labels.FORBEARANCE_CODE
+    current = F.coalesce(c("months_delinquent"), F.lit(0)) == 0
 
     def count_if(cond):
         return F.sum(F.when(cond, 1).otherwise(0))
@@ -91,6 +114,14 @@ def build_snapshot(spark: SparkSession, silver: str, t: date) -> DataFrame:
         (count_if(forb & (diff < 6)) > 0).alias("forbearance_6m"),
         (count_if(forb) > 0).alias("ever_forbearance_3y"),
         F.coalesce(F.min(F.when(forb, diff)), F.lit(LOOKBACK_MONTHS)).alias("months_since_forbearance"),
+        # L_trouble_v2 inputs; consec_late is finished below, once months_delinquent_now is known.
+        F.coalesce(F.min(F.when(current, diff)), F.lit(LOOKBACK_MONTHS)).alias("_since_current"),
+        F.least(
+            F.coalesce(F.max(F.when(diff < 12, F.coalesce(c("months_delinquent"), F.lit(0)))), F.lit(0)),
+            F.lit(WORST_DQ_CAP),
+        ).alias("worst_dq_12m"),
+        count_if(c("_cure")).alias("cures_36m"),
+        count_if(forb & (diff < 12)).alias("forb_months_12m"),
     )
 
     orig = spark.read.parquet(f"{silver}/fannie_origination")
@@ -132,6 +163,7 @@ def build_snapshot(spark: SparkSession, silver: str, t: date) -> DataFrame:
         "loan_age",
         "current_interest_rate",
         "current_upb",
+        c("servicer_name").alias("servicer"),
     )
 
     snap = (
@@ -142,6 +174,12 @@ def build_snapshot(spark: SparkSession, silver: str, t: date) -> DataFrame:
         .withColumn(
             "rate_change",
             F.round(c("current_interest_rate").cast("double") - c("orig_interest_rate").cast("double"), 3),
+        )
+        .withColumn(
+            "consec_late",
+            F.when(
+                c("months_delinquent_now") >= 1, F.least(c("_since_current"), F.lit(LOOKBACK_MONTHS))
+            ).otherwise(0),
         )
     )
     return snap.select(*SNAPSHOT_COLUMNS)
@@ -207,7 +245,7 @@ def _collect_sample(spark, silver: str, snap_uri: str, t: date, n: int):
     sample_rows = snap.orderBy(F.xxhash64("loan_id")).limit(n).collect()
     ids = [r["loan_id"] for r in sample_rows]
     perf = (
-        spark.read.parquet(f"{silver}/fannie_performance")
+        read_performance(spark, silver)
         .filter(F.col("loan_id").isin(ids) & (F.col("period") <= F.lit(t)))
         .collect()
     )
@@ -236,6 +274,7 @@ def dq_snapshot_sample(spark, silver: str, snap_uri: str, t: date, n: int) -> li
                 loan_age=r["loan_age"],
                 current_interest_rate=_num(r["current_interest_rate"]),
                 current_upb=_num(r["current_upb"]),
+                servicer=r["servicer_name"],
             )
         )
     orig_by_loan = {r["loan_id"]: r.asDict() for r in orig}

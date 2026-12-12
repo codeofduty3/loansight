@@ -10,6 +10,7 @@ which must stop the run and leave silver exactly as it was. Needs pyspark
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -94,6 +95,9 @@ def test_initial_load_writes_both_tables(tmp_path):
     assert len(exit_row) == 1
     assert exit_row[0]["months_delinquent"] is None  # "XX" typed to null
     assert str(exit_row[0]["zero_balance_date"]) == "2019-04-01"
+    servicers = {r["loan_id"]: r["servicer_name"] for r in p.filter("period = date'2019-03-01'").collect()}
+    assert servicers["100000000000"] == "Big Bank, N.A."
+    assert servicers["100000000009"] is None  # blank field 6
 
     o = orig(silver)
     assert o.count() == 40
@@ -105,6 +109,7 @@ def test_initial_load_writes_both_tables(tmp_path):
     st = state(silver)
     assert st["last_month"] == "2019-06"
     assert len(st["months"]) == 6
+    assert st["columns"][:3] == ["loan_id", "period", "servicer_name"]
     tmp = silver / "_tmp"
     assert not tmp.exists() or not any(tmp.iterdir())  # scratch space cleaned up
 
@@ -145,6 +150,33 @@ def test_small_correction_rewrites_the_quarter(tmp_path):
     assert p.count() == 355
     fixed = p.filter("loan_id = '100000000000' and period = date'2019-03-01'").collect()[0]
     assert float(fixed["current_upb"]) == pytest.approx(150_549.0)  # 149550.00 + 999
+
+
+def test_new_layout_column_rewrites_the_quarter(tmp_path):
+    """Silver written before servicer_name joined the layout: its state has no column
+    list and its files lack the column. The next run rewrites the whole quarter."""
+    silver = tmp_path / "silver"
+    assert run("r1", silver)[0] == 0
+    live = silver / "fannie_performance" / f"acq_quarter={Q}"
+    old = spark_up().read.parquet(str(live)).drop("servicer_name")
+    old.write.mode("overwrite").parquet(str(tmp_path / "old"))
+    shutil.rmtree(live)
+    shutil.copytree(tmp_path / "old", live)
+    st = state(silver)
+    del st["columns"]
+    state_file = silver / "_state" / "fannie_mae" / f"{Q}.json"
+    state_file.write_text(json.dumps(st))
+    (state_file.parent / f".{Q}.json.crc").unlink(missing_ok=True)  # local Hadoop checksum
+
+    code, m = run("r2", silver, release="r-test2")
+    assert code == 0, m
+    assert m["mode"] == "relayout"
+    assert m["columns_before"] is None
+    assert m["new_months"] == ["2019-07", "2019-08", "2019-09"]
+    p = perf(silver)
+    assert p.count() == 355  # every month, not only the new ones
+    assert p.filter("servicer_name is not null and period = date'2019-01-01'").count() == 39
+    assert state(silver)["columns"][2] == "servicer_name"
 
 
 def test_too_many_changed_rows_stop_the_run(tmp_path):

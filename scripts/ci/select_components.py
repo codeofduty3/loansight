@@ -12,7 +12,7 @@ from pathlib import Path
 
 COMPONENTS = ["common", "risk", "api", "app", "pipeline", "ai"]
 # Images CI builds (never pushes): name -> (Dockerfile, build context)
-IMAGES = {"api": ("api/Dockerfile", "."), "pipeline": ("pipeline/docker/Dockerfile", "pipeline")}
+IMAGES = {"api": ("api/Dockerfile", "."), "pipeline": ("pipeline/docker/Dockerfile", ".")}
 
 
 def is_testable(comp: str) -> bool:

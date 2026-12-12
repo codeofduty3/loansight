@@ -130,6 +130,25 @@ def test_three_release_replay(lake):
     assert float(row0["rate_change"]) == 0.0
 
 
+def test_trouble_v2_columns(lake):
+    """The five L_trouble_v2 inputs (docs/model.md 4.2.1), written by the replay above."""
+    snaps = read(lake, "loan_snapshots")
+    march = {r["loan_id"]: r for r in snaps.filter("release = '2019-03'").collect()}
+    sept = {r["loan_id"]: r for r in snaps.filter("release = '2019-09'").collect()}
+
+    late = march[loan(6)]  # current in February, 30 days late in March
+    assert (late["consec_late"], late["worst_dq_12m"], late["cures_36m"]) == (1, 1, 0)
+    cured = march[loan(10)]  # 30 days late in February, current in March
+    assert (cured["consec_late"], cured["worst_dq_12m"], cured["cures_36m"]) == (0, 1, 1)
+    assert sept[loan(10)]["cures_36m"] == 1
+    assert sept[loan(7)]["forb_months_12m"] == 6  # April to September
+    assert march[loan(0)]["forb_months_12m"] == 0
+
+    assert march[loan(11)]["servicer"] == "Mortgage Servicing LLC"
+    assert sept[loan(11)]["servicer"] == "Big Bank, N.A."  # moved in July: the servicer at t
+    assert sept[loan(9)]["servicer"] is None  # field 6 blank
+
+
 def test_outcomes_refresh_as_windows_grow(lake):
     outcomes = read(lake, "loan_outcomes")
 

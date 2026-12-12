@@ -8,11 +8,11 @@ How well LoanSight works: the 14-release design check, fairness, the LLM evaluat
 
 ## Design check: 14 releases
 
-_TODO (R4, #23): Decision rule 0, one row per release, then the decision in one sentence. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+_TODO (R4, #23): The confirmation, [`model.md` decision rule 0](model.md#8-evaluation-and-decision-rules-planned): on loans outside the 20% sample, defaults in each tier's first 50 under the order the order check picked, against the r2 rule order; one row per release, then the decision in one sentence. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
 
-| Release | Model top 0.5% default rate | Risk points top 0.5% default rate | Model beats risk points? | Trouble list first 5% default rate | ≥ model? |
-|---|---|---|---|---|---|
-| _[2022-03]_ | _[2.9%]_ | _[1.3%]_ | _[Yes]_ | _[6.1%]_ | _[Yes]_ |
+| Release | Order per tier (1–4) | Defaults in the first 50 per tier, chosen order | Defaults in the first 50 per tier, r2 order | Chosen − r2 |
+|---|---|---|---|---|
+| _[2022-03]_ | _[rule, model, model, model]_ | _[45, 20, 15, 12]_ | _[46, 15, 11, 9]_ | _[+11]_ |
 
 ## Calibration
 
@@ -24,15 +24,15 @@ _TODO (R2, #21): Calibration on each held-out release. Replace the example row w
 
 ## Fairness
 
-**Planned (R5, not built yet).** Each release, `fairness_report` compares both lists across groups of loans:
+**Planned (R5, not built yet).** Each release, `fairness_report` compares the payment-trouble list and the review queues (the first 50 of each tier) across groups of loans:
 
 - **Groups:** by state, and by the band of the loan's metro in `hmda_context`: minority applicant share and share of applicants 62 or older, each split into thirds of metros (`low`, `middle`, `high`). The API's `group_type` is `state`, `hmda_minority` or `hmda_age62`.
-- **Per group:** active loans, flagged loans, flag rate, **precision** (share of flagged loans that defaulted within 12 months: low means false alarms) and **recall** (share of the group's defaults that were flagged: low means misses), plus mean predicted and actual default rates for the hidden-risk list.
-- **What to look for:** a group flagged more often without a matching difference in actual defaults, or with lower precision or recall than the others. The hidden-risk list matters most, because its flags are model predictions rather than payment facts.
+- **Per group:** active loans, flagged loans, flag rate, **precision** (share of flagged loans that defaulted within 12 months: low means false alarms) and **recall** (share of the group's defaults that were flagged: low means misses), plus mean predicted and actual default rates of the flagged loans.
+- **What to look for:** a group flagged more often without a matching difference in actual defaults, or with lower precision or recall than the others. The queues matter most: they are what analysts review, and in a tier the model orders, which loans make the first 50 is a model prediction rather than a payment fact.
 
-**Limits.** These are metro-level groups. Fannie Mae publishes no borrower race, ethnicity or age, so the report shows how the lists behave across types of areas, not how any individual was treated.
+**Limits.** These are metro-level groups. Fannie Mae publishes no borrower race, ethnicity or age, so the report shows how the list and queues behave across types of areas, not how any individual was treated.
 
-**Differs from proposal 5.7:** adds the 62+ grouping and recall; the groups are thirds, as in proposal 5.4, not quintiles.
+**Differs from proposal 5.7:** adds the 62+ grouping and recall; the groups are thirds, as in proposal 5.4, not quintiles; one list and its review queues instead of two lists (the design change of Dec 11, 2026, [`model.md` Section 1](model.md#1-what-this-spec-covers)).
 
 ## Portfolio Analyst: golden set
 

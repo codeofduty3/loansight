@@ -70,11 +70,11 @@ cfg = get_settings()
 DAG_ID = "fannie_release"
 FANNIE_BRONZE = Asset(cfg.s3_uri("fannie_mae"), extra={"layer": "bronze", "source": "fannie_mae"})
 FANNIE_SILVER = Asset(
-    f"s3://{cfg.s3_bucket}/{cfg.silver_prefix}/fannie_performance",
+    f"s3://{cfg.s3_bucket}/{cfg.path(cfg.silver_prefix, 'fannie_performance')}",
     extra={"layer": "silver", "source": "fannie_mae"},
 )
 FANNIE_GOLD = Asset(
-    f"s3://{cfg.s3_bucket}/{cfg.gold_prefix}/loan_snapshots",
+    f"s3://{cfg.s3_bucket}/{cfg.path(cfg.gold_prefix, 'loan_snapshots')}",
     extra={"layer": "gold", "source": "fannie_mae"},
 )
 LAYOUTS = f"{SPARK_JOBS_DIR}/layouts.yaml"

@@ -1,22 +1,28 @@
-"""Read-only query engine over the serving snapshot (SQL safety layer 2).
+"""Read-only query engine over the serving file (SQL safety layer 2).
 
-* Connection: ``read_only=True``; ``enable_external_access=false`` (no files, no network);
-  extension autoload/autoinstall off; ``lock_configuration=true`` (no SET); memory and thread caps.
+* The serving file comes from ``serving/current.json``, read with ``ServingPointer`` from ``common/``.
+  ``path`` is relative to the folder that holds ``serving/``, as ``check_serving`` resolves it. Before
+  a file is used, its size and SHA-256 must match the pointer and every serving table must be present.
+* ``data_version`` is the file's SHA-256: it changes exactly when the data does, so it scopes caches.
+* Connection: ``read_only=True``; extension autoload/autoinstall off; memory and thread caps. Gold
+  tables, when a gold root is configured, are temporary views over its Parquet files, created on each
+  query's cursor (a temporary view belongs to one connection). External access is turned off (only
+  the gold root stays readable) and the configuration is locked (no SET).
 * Each query runs on its own cursor with a watchdog that calls ``interrupt()`` at the timeout.
-* Results are fetched with ``fetchmany(max_rows + 1)`` to detect truncation without materializing
-  more than needed.
-* Hot reload: ``maybe_reload()`` compares ``current.json`` with the open snapshot; on change it
-  opens the new file and swaps atomically. Cursors already running on the old connection finish.
+  Results are fetched with ``fetchmany(max_rows + 1)`` to detect truncation.
+* Hot reload: ``maybe_reload()`` re-reads ``current.json`` when it changes; on a new ``sha256`` it
+  opens the new file and swaps atomically. Cursors already running on the old connection finish,
+  unless the new file has the same path (a release exported again): then the old one closes first.
 """
 
 from __future__ import annotations
 
-import json
+import hashlib
 import logging
 import math
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -25,10 +31,15 @@ from typing import Any
 import duckdb
 
 from loansight_ai.guardrails.sql_validator import SQLValidationError, validate_sql
+from loansight_ai.mcp_server.catalog import GOLD_FOR_AGENTS, agent_tables
 from loansight_ai.schemas import SQLResult
+from loansight_common.schemas import GOLD_TABLES, SERVING_TABLES, ServingPointer, Table
 
 log = logging.getLogger(__name__)
-INTERNAL_TABLES = {"snapshot_meta"}
+
+
+class ServingFileError(RuntimeError):
+    """The pointer or the serving file it names can't be used."""
 
 
 def _jsonable(v: Any) -> Any:
@@ -38,28 +49,64 @@ def _jsonable(v: Any) -> Any:
         return float(v)
     if isinstance(v, float) and math.isnan(v):
         return None
+    if isinstance(v, list):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _jsonable(x) for k, x in v.items()}
     return v
+
+
+def _sql_str(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(chunk):
+            h.update(block)
+    return h.hexdigest()
 
 
 @dataclass
 class Snapshot:
+    pointer: ServingPointer
     path: Path
-    data_version: str
-    model_version: str
-    tables: frozenset[str]
+    tables: dict[str, Table]  # what the agents can query: serving tables + gold views found
+    gold: frozenset[str]
+    gold_views: tuple[str, ...]  # CREATE TEMP VIEW statements, run on every cursor
+    row_counts: dict[str, int | None]
     con: duckdb.DuckDBPyConnection
+    allowed: frozenset[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.allowed = frozenset(self.tables)
+
+    @property
+    def data_version(self) -> str:
+        return self.pointer.sha256
+
+    @property
+    def model_version(self) -> str:
+        return self.pointer.model_version
 
 
 class QueryEngine:
     def __init__(
         self,
-        serving_dir: Path,
+        pointer_file: Path,
+        gold_root: Path | None = None,
         memory_limit: str = "256MB",
         threads: int = 2,
         timeout_s: float = 10.0,
-        max_rows: int = 1000,
+        max_rows: int = 200,
     ):
-        self.serving_dir = serving_dir
+        self.pointer_file = Path(pointer_file)
+        self.gold_root = Path(gold_root).resolve() if gold_root else None
         self.memory_limit = memory_limit
         self.threads = threads
         self.timeout_s = timeout_s
@@ -70,58 +117,131 @@ class QueryEngine:
         self.maybe_reload(force=True)
 
     # ------------------------------------------------------------------ lifecycle
-    def _open(self, pointer: dict) -> Snapshot:
-        path = self.serving_dir / pointer["path"]
+    def _read_pointer(self) -> ServingPointer:
+        try:
+            return ServingPointer.model_validate_json(self.pointer_file.read_text())
+        except FileNotFoundError as e:
+            raise ServingFileError(
+                f"{self.pointer_file} missing: set LOANSIGHT_SERVING_POINTER, or run `make fixture-pull`"
+            ) from e
+        except ValueError as e:
+            raise ServingFileError(f"{self.pointer_file}: {e}") from e
+
+    def _gold_views(self) -> dict[str, str]:
+        """``CREATE TEMP VIEW`` per gold table that has Parquet files under the gold root."""
+        if self.gold_root is None:
+            return {}
+        views = {}
+        for name in GOLD_FOR_AGENTS:
+            folder = self.gold_root / name
+            if not any(folder.glob("**/*.parquet")):
+                continue
+            cols = ", ".join(_quote(c) for c in GOLD_TABLES[name].names)
+            files = _sql_str(f"{folder}/**/*.parquet")
+            views[name] = (
+                f"CREATE OR REPLACE TEMP VIEW {_quote(name)} AS SELECT {cols} "  # noqa: S608 - names from common/
+                f"FROM read_parquet({files}, hive_partitioning = false, union_by_name = true)"
+            )
+        return views
+
+    def _resolve(self, pointer: ServingPointer) -> Path:
+        return (self.pointer_file.parent.parent / pointer.path).resolve()
+
+    def _open(self, pointer: ServingPointer) -> Snapshot:
+        path = self._resolve(pointer)
+        if not path.is_file():
+            raise ServingFileError(f"{path}: serving file missing")
+        if path.stat().st_size != pointer.size_bytes:
+            raise ServingFileError(f"{path.name}: size does not match current.json")
+        if sha256_file(path) != pointer.sha256:
+            raise ServingFileError(f"{path.name}: SHA-256 does not match current.json")
         con = duckdb.connect(
             str(path),
             read_only=True,
             config={
-                "enable_external_access": False,
                 "autoload_known_extensions": False,
                 "autoinstall_known_extensions": False,
                 "memory_limit": self.memory_limit,
                 "threads": self.threads,
-                "lock_configuration": True,
             },
         )
-        catalog = {r[0] for r in con.execute("SELECT table_name FROM table_catalog").fetchall()}
-        return Snapshot(
-            path,
-            pointer["data_version"],
-            pointer["model_version"],
-            frozenset(catalog | {"data_dictionary", "table_catalog"}),
-            con,
-        )
+        try:
+            present: dict[str, set[str]] = {}
+            for t, c in con.execute(
+                "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'main'"
+            ).fetchall():
+                present.setdefault(t, set()).add(c)
+            missing = [
+                f"{name}.{col}"
+                for name, table in SERVING_TABLES.items()
+                for col in table.names
+                if col not in present.get(name, set())
+            ]
+            if missing:
+                raise ServingFileError(f"{path.name} lacks serving columns: {missing[:5]}")
+            views = self._gold_views()
+            setting = "SELECT current_setting(?)"
+            if con.execute(setting, ["lock_configuration"]).fetchone()[0]:
+                # Another engine in this process opened the same file: DuckDB shares one instance per
+                # path, already locked by that engine. Use it only if external access is off.
+                if con.execute(setting, ["enable_external_access"]).fetchone()[0]:
+                    raise ServingFileError(f"{path.name} is already open with external access on")
+            else:
+                if views:
+                    con.execute("SET allowed_directories = ?", [[f"{self.gold_root}/"]])
+                con.execute("SET enable_external_access = false")
+                con.execute("SET lock_configuration = true")
+            counts: dict[str, int | None] = {
+                name: con.execute(f"SELECT count(*) FROM {_quote(name)}").fetchone()[0]  # noqa: S608
+                for name in SERVING_TABLES
+            }
+        except Exception:
+            con.close()
+            raise
+        gold = frozenset(views)
+        counts |= dict.fromkeys(gold)  # gold row counts would mean scanning every partition
+        return Snapshot(pointer, path, agent_tables(gold), gold, tuple(views.values()), counts, con)
 
     def maybe_reload(self, force: bool = False) -> bool:
-        pointer_file = self.serving_dir / "current.json"
-        if not pointer_file.exists():
-            raise FileNotFoundError(f"{pointer_file} missing; run loansight_ai.data.build_snapshot")
-        mtime = pointer_file.stat().st_mtime
+        try:
+            mtime = self.pointer_file.stat().st_mtime
+        except FileNotFoundError:
+            if self._snap is not None and not force:
+                return False  # keep serving the open file
+            raise ServingFileError(
+                f"{self.pointer_file} missing: set LOANSIGHT_SERVING_POINTER, or run `make fixture-pull`"
+            ) from None
         if not force and mtime == self._pointer_mtime:
             return False
-        pointer = json.loads(pointer_file.read_text())
-        if not force and self._snap and pointer["data_version"] == self._snap.data_version:
+        pointer = self._read_pointer()
+        if not force and self._snap and pointer.sha256 == self._snap.data_version:
             self._pointer_mtime = mtime
             return False
+        same_path = self._snap is not None and self._snap.path == self._resolve(pointer)
+        if same_path:  # DuckDB keeps one instance per open path: close the old one first
+            with self._lock:
+                self._snap.con.close()
         new = self._open(pointer)
         with self._lock:
             old, self._snap, self._pointer_mtime = self._snap, new, mtime
-        log.info("serving snapshot %s loaded (%s)", new.data_version, new.path.name)
-        if old is not None:
+        log.info("serving file %s loaded (release %s)", new.path.name, pointer.live_release)
+        if old is not None and not same_path:
             # Close later so in-flight cursors on the old connection can finish.
             threading.Timer(max(30.0, 3 * self.timeout_s), old.con.close).start()
         return True
 
     @property
     def snapshot(self) -> Snapshot:
-        assert self._snap is not None
+        if self._snap is None:
+            raise ServingFileError("no serving file open")
         return self._snap
 
     # ------------------------------------------------------------------ queries
     def _execute(self, sql: str, params: list | None, max_rows: int) -> tuple[list[str], list[list], bool]:
         snap = self.snapshot
         cur = snap.con.cursor()
+        for view in snap.gold_views:
+            cur.execute(view)
         timer = threading.Timer(self.timeout_s, cur.interrupt)
         timer.start()
         try:
@@ -140,7 +260,7 @@ class QueryEngine:
         snap = self.snapshot
         t0 = time.perf_counter()
         try:
-            v = validate_sql(sql, snap.tables - INTERNAL_TABLES, self.max_rows)
+            v = validate_sql(sql, snap.allowed, self.max_rows)
         except SQLValidationError as e:
             return SQLResult(ok=False, error_code=e.code, error=e.message, data_version=snap.data_version)
         try:

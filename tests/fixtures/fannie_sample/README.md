@@ -10,8 +10,8 @@ CI needs no generation step).
 
 | Folder | Scenario | The check that must react |
 |---|---|---|
-| `r1` | Release 1: 40 loans, 2019-01..06; a prepay, a delinquency, a forbearance | Initial load succeeds |
-| `r2` | Release 2: `r1` plus 2019-07..09; one loan defaults out | `reconcile_months` appends only the new months |
+| `r1` | Release 1: 40 loans, 2019-01..06; a prepay, a delinquency, a forbearance, a cure (loan 10), a blank servicer (loan 09) | Initial load succeeds |
+| `r2` | Release 2: `r1` plus 2019-07..09; one loan defaults out, one changes servicer (loan 11) | `reconcile_months` appends only the new months; after a layout column is added, the quarter is rewritten (`relayout`) |
 | `r2_small_fix` | `r2` with one past balance corrected (<1% of past rows) | The quarter is rewritten |
 | `r2_too_many` | `r2` with five past rows changed (>1%) | The run stops, silver untouched |
 | `r2_vanished` | `r2` minus an active loan's new months | The run stops: vanished without a zero-balance code |

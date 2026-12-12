@@ -30,6 +30,7 @@ from loansight.manifest import now_iso
 
 log = logging.getLogger(__name__)
 
+# Relative to S3_ROOT (cfg.path).
 LATEST_KEY = "manifests/latest.json"
 
 
@@ -52,7 +53,7 @@ def release_label(listed: list[RemoteFile]) -> str:
 
 
 def last_release(cfg: Settings) -> str | None:
-    doc = storage.get_json(cfg, LATEST_KEY) or {}
+    doc = storage.get_json(cfg, cfg.path(LATEST_KEY)) or {}
     return doc.get("release")
 
 
@@ -145,9 +146,11 @@ def write_manifest(
         "dag_run_id": run_id,
         "written_at": now_iso(),
     }
-    uri = storage.put_json(cfg, manifest_key(release), body)
+    uri = storage.put_json(cfg, cfg.path(manifest_key(release)), body)
     storage.put_json(
-        cfg, LATEST_KEY, {"release": release, "manifest": manifest_key(release), "written_at": now_iso()}
+        cfg,
+        cfg.path(LATEST_KEY),
+        {"release": release, "manifest": manifest_key(release), "written_at": now_iso()},
     )
     log.info("Release manifest written: %s (%d quarters)", uri, len(records))
     return body

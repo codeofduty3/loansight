@@ -11,6 +11,14 @@ make setup        # repo tools in .venv-dev, plus the pre-commit hook
 make test         # lint, link check, repo tests, and every component's tests
 ```
 
+To build against the serving fixture (the API, the agents, the app), sign in with `aws login`, then download it from the DVC remote:
+
+```bash
+make fixture-pull
+```
+
+It's real loan data, so it isn't in Git; [`tests/fixtures/README.md`](tests/fixtures/README.md) explains why and how to rebuild it. Without it, the fixture tests skip.
+
 Each component installs into its own `<component>/.venv` the first time you run `make test-<component>`, so different pins never collide. Run `make help` for every target.
 
 ## Branches

@@ -2,7 +2,7 @@
 
 These rules apply to any AI agent working in this repo (Claude Code, Codex, Copilot and others) and to the person driving it. They add to [CONTRIBUTING.md](CONTRIBUTING.md); where the two overlap, CONTRIBUTING.md has the detail.
 
-LoanSight flags Fannie Mae loans likely to default in the next 12 months and serves two lists through a FastAPI service and a Streamlit app. [README.md](README.md) has the overview and the folder owners.
+LoanSight flags Fannie Mae loans likely to default in the next 12 months and serves them as one list, the payment-trouble list ordered by tier, through a FastAPI service and a Streamlit app. [README.md](README.md) has the overview and the folder owners.
 
 ## 1. Start from the issue
 
