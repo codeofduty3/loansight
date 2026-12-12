@@ -85,6 +85,19 @@ def test_grounding_allows_small_ordinals():
     assert check_grounding("The top 3 drivers in decile 10 are listed.", [[]])[0]
 
 
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("Hispanic borrowers in this metro default more often.", "protected"),
+        ("The borrower has been irresponsible with payments.", "judgmental"),
+    ],
+)
+def test_output_guard_rejects_protected_and_judgmental_language(text, problem):
+    r = check_output(text, [[]])
+    assert not r.ok
+    assert any(problem in p for p in r.problems)
+
+
 def test_output_guard_decision_language_and_citations():
     r = check_output("The loan should be approved given its score of 0.12.", [[0.12]])
     assert not r.ok

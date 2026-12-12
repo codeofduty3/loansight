@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) written; the other sections are filled in as the work lands
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Model configuration (A1) and MCP tools (A2) written; Guidance index (A4) and Guardrails (A5) written; the other sections are filled in as the work lands
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -91,7 +91,7 @@ whenever the fixture has been pulled.
 |---|---|---|
 | `get_loan` for a loan not on the list reads its rows from gold in S3 and its history from silver | Returns `not_listed` with the loan's `loan_index` row (its outcome and last release) | `/explain` answers 404 for a loan not on the payment-trouble list (`openapi.yaml`), and the API instance has no S3 access until I1 |
 | DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set; S3 is not wired yet | No S3 bucket access or IAM role for the API yet (I1); `httpfs` would also have to be installed in the image, since extension installs are off |
-| `run_sql` checks the estimated row count with `EXPLAIN` | Not yet | Part of A5 (`needs_confirmation`, `estimated_rows` in `/ask`) |
+| `run_sql` checks the estimated row count with `EXPLAIN` | Not yet | Part of P3: confirmation for expensive queries (`needs_confirmation`, `estimated_rows` in `/ask`) |
 | `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
 | `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%` and a direction | `Driver.label` in `openapi.yaml`; the serving file stores no label. The wording matches the fixture's `watchlist.reason` |
 | `describe_table` shows example values for coded columns | Shows every code with its text from `code_labels`, and the allowed values of enumerated columns | The full code list is short and keeps the analyst from guessing codes |
@@ -194,11 +194,48 @@ glossary passage (field 26) in its top 2; the others return Selling Guide passag
 
 ## Guardrails
 
-_TODO (A5, #29): Every guardrail, what it checks and what happens when it trips. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Every question and every generated answer goes through checks written in code. They make no LLM call, so
+they cost nothing and give the same result every time. Code:
+[`ai/loansight_ai/guardrails/`](../ai/loansight_ai/guardrails/) (`input_guard.py`, `output_guard.py`,
+`grounding.py`, `sql_validator.py`), called from the graph in
+[`graph.py`](../ai/loansight_ai/agents/graph.py) (`guard_input`, `check_narrative`, `check_explanation`).
+
+1. **Input** (`/ask` only; `/explain` takes a loan ID, not text). The question is normalized (Unicode NFKC,
+   control characters removed), then checked for length, prompt injection and protected characteristics. A
+   question that fails gets `status: refused`, `route: guardrail` and a fixed message, and no LLM sees it.
+2. **Routing.** The router sends an off-topic question to `out_of_scope`, which is refused.
+3. **SQL.** The validator and the read-only connection described in [MCP tools](#mcp-tools).
+4. **Output.** Every narrative and explanation is checked for grounding, citations, credit-decision
+   language, protected characteristics and judgmental language. The first failure sends the answer back to
+   the LLM once, with the problems listed; a second failure returns the fallback: the query results without a
+   narrative, or the template explanation.
 
 | Guardrail | Checks | On failure | Test |
 |---|---|---|---|
-| _[SQL validator]_ | _[SELECT only, allowed tables, mandatory LIMIT]_ | _[Query rejected and retried]_ | _[`ai/tests/test_sql_validator.py`]_ |
+| Length | The question is empty or over 500 characters after normalization. The API also rejects a `question` over 500 characters with 422 | Refused; no LLM call | `test_guardrails.py::test_length_and_empty`, `test_api.py::test_ask_request_limits` |
+| Prompt-injection screen | 10 patterns: overriding instructions ("ignore previous instructions"), changing role ("you are now", "act as"), asking for the prompt, a key or a password, fake role tags (`</system>`, `[INST]`), jailbreak words, SQL that writes (`DROP TABLE`), file and settings functions (`read_csv`, `pragma`) | Refused; no LLM call | `test_guardrails.py::test_injection_blocked` (7 attacks); `test_legitimate_allowed` (7 ordinary questions pass) |
+| Protected-characteristic refusal | Race, ethnicity, minority (which also catches area proxies such as a metro's minority share), religion, sex and gender, national origin, the borrower's age, disability, marital and familial status ([model.md 4.5](model.md#45-not-used-protected-characteristics-and-proxies)) | Refused with a message that says LoanSight doesn't use or infer them; no LLM call | `test_guardrails.py::test_protected_blocked` (8 questions); `test_agents.py::test_guardrail_blocks_before_any_llm_call` |
+| Topic | The router (`llm-small`) classes the question as `out_of_scope` | Refused | `test_agents.py::test_out_of_scope_refused` |
+| SQL validator and read-only connection | One `SELECT` on allowed tables with `LIMIT` ≤ 200; read-only DuckDB with no file access ([MCP tools](#mcp-tools)) | The error goes back to the LLM, at most 3 attempts; then `status: error` with the last SQL for manual review | `test_sql_validator.py`; `test_agents.py::test_malicious_sql_from_llm_never_runs`, `test_sql_error_is_fed_back_and_retried`; `test_mcp.py::test_engine_blocks_files_even_for_trusted_queries` |
+| Output schema | The reply must validate against its Pydantic class | Sent back once with the validation error; if it fails again, the agent's fallback | `test_gateway.py::test_invalid_output_is_sent_back_once` |
+| Number grounding | Every number in the text matches a value in the evidence (result rows, the loan's facts, flag and drivers, the passages, the question) at the precision shown, as a percent, or in K or M. Whole numbers 0–10 are exempt | Rewrite once, then fallback | `test_guardrails.py::test_grounding_*`; `test_agents.py::test_ungrounded_narrative_falls_back_to_table` |
+| Citation allowlist (Risk Explainer) | Every `citation_ids` entry is a passage that was retrieved for this loan | Rewrite once, then the template | `test_guardrails.py::test_output_guard_decision_language_and_citations`; `test_agents.py::test_invented_citation_falls_back_to_template` |
+| Credit-decision language | "approve / deny / reject / decline the loan", "should (not) lend / approve / deny / fund", "creditworthy", "the loan is approved / denied" | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_decision_language_and_citations` |
+| Protected characteristics in the answer | The same terms as the input refusal | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_rejects_protected_and_judgmental_language` |
+| Judgmental language (tone) | Words that blame or judge borrowers: irresponsible, reckless, careless, lazy, deadbeat, untrustworthy, dishonest, greedy, bad borrower. Both agents' prompts also ask for neutral words | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_rejects_protected_and_judgmental_language` |
+| No protected data | `hmda_context` is visible to no tool, and the serving tables have no protected attributes | The table can't be queried | `test_mcp.py::test_hmda_context_and_review_queue_are_not_visible`; `test_sql_validator.py::test_attacks_rejected` |
+
+| Setting | Value | Why |
+|---|---|---|
+| `LOANSIGHT_MAX_QUESTION_CHARS` | 500 | `AskRequest.question` `maxLength` in `openapi.yaml` |
+| `MAX_REWRITES` (`graph.py`) | 1 | One retry with the problems listed; the fallback after it is always safe, so a second retry would only add an LLM call |
+| `MAX_SQL_ATTEMPTS` (`graph.py`) | 3 | AI spec 8: the error is fed back up to 3 times |
+
+| Proposal 5.6 | As built | Why |
+|---|---|---|
+| Toxicity and tone: a lightweight moderation check on outputs | A word check in code on every answer, and a rule in both agents' prompts asking for neutral words about borrowers | Costs nothing: no extra LLM call. A moderation model would add a call to every answer on the free tier |
+| Input moderation: a topic filter | The router model decides what is off-topic | A word list can't reliably tell portfolio questions from others; the router call is made anyway |
+| SQL safety: a query cost estimate; human approval for queries above a threshold, and for answers marked low-confidence | Not in the guardrails yet | Issue P3: confirmation for expensive queries and a label on low-confidence answers, in `api/` |
 
 ## Fallbacks
 
