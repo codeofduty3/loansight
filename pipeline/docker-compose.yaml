@@ -4,12 +4,16 @@
 #   cp .env.example .env    # fill in AWS + bucket (+ Fannie Mae API values)
 #   docker compose up -d --build
 #   Airflow UI  http://localhost:8080      Spark UI  http://localhost:8081
+#
+# The code is inside the image. On your PC, docker-compose.override.yml mounts dags/, src/,
+# spark_jobs/ and common/ over it, so edits apply without a rebuild. On the processing
+# instance there is no override: it runs the image named by PIPELINE_IMAGE as released.
 
 x-airflow-common: &airflow-common
-  build:
-    context: .
-    dockerfile: docker/Dockerfile
-  image: loansight-airflow-spark:3.1.7
+  build: &pipeline-build
+    context: ..
+    dockerfile: pipeline/docker/Dockerfile
+  image: &pipeline-image ${PIPELINE_IMAGE:-loansight-pipeline:dev}
   env_file: [.env]
   environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -30,10 +34,6 @@ x-airflow-common: &airflow-common
     # the gold Spark job imports labels/features from it on the driver.
     PYTHONPATH: /opt/airflow/src:/opt/airflow/common
   volumes: &airflow-volumes
-    - ./dags:/opt/airflow/dags
-    - ./src:/opt/airflow/src
-    - ./spark_jobs:/opt/airflow/spark_jobs
-    - ../common:/opt/airflow/common
     - ./logs:/opt/airflow/logs
     - ./data/shared:/opt/shared
   user: "${AIRFLOW_UID:-50000}:0"
@@ -111,10 +111,8 @@ services:
         condition: service_completed_successfully
 
   spark-master:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-    image: loansight-airflow-spark:3.1.7
+    build: *pipeline-build
+    image: *pipeline-image
     hostname: spark-master
     env_file: [.env]
     user: "${AIRFLOW_UID:-50000}:0"
@@ -127,10 +125,8 @@ services:
         condition: service_completed_successfully
 
   spark-worker:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-    image: loansight-airflow-spark:3.1.7
+    build: *pipeline-build
+    image: *pipeline-image
     hostname: spark-worker
     env_file: [.env]
     user: "${AIRFLOW_UID:-50000}:0"
@@ -146,10 +142,8 @@ services:
       - "8082"
     ports: ["8082:8082"]
     volumes:
-      # Same paths as in the Airflow containers, so executors can read staged files.
+      # Same path as in the Airflow containers, so executors can read staged files.
       - ./data/shared:/opt/shared
-      - ./spark_jobs:/opt/airflow/spark_jobs
-      - ../common:/opt/airflow/common
     restart: unless-stopped
     depends_on: [spark-master]
 

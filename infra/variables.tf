@@ -67,6 +67,12 @@ variable "processing_disk_gb" {
   default     = 200
 }
 
+variable "pipeline_image_tag" {
+  description = "Tag of loansight-pipeline the processing instance runs on its first boot (staging: the last merge to staging). Change it on the instance in /opt/loansight/pipeline/image-tag."
+  type        = string
+  default     = "staging"
+}
+
 variable "api_domain" {
   description = "Domain for the API hostnames (api.<domain>, staging-api.<domain>). Empty: <ip>.sslip.io, which resolves to the Elastic IP with no DNS setup."
   type        = string

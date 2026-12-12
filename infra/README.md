@@ -51,10 +51,20 @@ The state is kept in the data bucket itself (`tfstate/loansight.tfstate`), so th
    terraform apply
    ```
 
-4. Set the repository variable CI uses to pull the fixture, if it isn't set yet.
+4. Set the repository variables CI uses: one to pull the fixture (if it isn't set yet), one to push the pipeline image.
 
    ```bash
    gh variable set AWS_CI_ROLE_ARN --repo codeofduty3/loansight --body "$(terraform output -raw ci_dvc_read_role_arn)"
+   ```
+
+   ```bash
+   gh variable set AWS_PIPELINE_PUSH_ROLE_ARN --repo codeofduty3/loansight --body "$(terraform output -raw ci_pipeline_push_role_arn)"
+   ```
+
+5. Push the first `staging` pipeline image from an up-to-date `staging` checkout (needs Docker). After this, every merge to `staging` that changes `pipeline/` or `common/` pushes it through [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml). The processing instance pulls it when it is next started.
+
+   ```bash
+   make pipeline-image TAG=staging
    ```
 
 Check: `terraform plan` says `No changes`, and `terraform output api_urls` lists the two API hostnames.
@@ -63,5 +73,5 @@ Check: `terraform plan` says `No changes`, and `terraform output api_urls` lists
 
 - The DVC bucket `damg7245-codeofduty3` belongs to the course team and also holds another project's public `lantern/` folder. Terraform manages only the IAM access to `loansight/dvc/` in it, never the bucket or its policy.
 - The IAM users themselves. Terraform manages only their group memberships (`developer_users` in [`variables.tf`](variables.tf)).
-- Secrets. Never put them in `.tf` or `.tfvars` files. The API key and the LLM keys reach the API instance through `deploy.yml` (I3); the Fannie Mae keys go in `pipeline/.env` on the processing instance (see [`docs/operations.md`](../docs/operations.md)).
+- Secrets. Never put them in `.tf` or `.tfvars` files. The API key and the LLM keys reach the API instance through `deploy.yml` (I3); the Fannie Mae keys go in `/opt/loansight/pipeline/.env` on the processing instance (see [`docs/operations.md`](../docs/operations.md)).
 - The Streamlit apps, set up in Streamlit Community Cloud.

@@ -18,10 +18,15 @@ HMDA ──► S3 bronze/_manifests/hmda/<year>.json  (size, sha256, row counts,
 
 ## Running in AWS (required for the project)
 
-The raw-file ETL runs in the cloud on one EC2 server: see **`deploy/ec2/README.md`**
-for the step-by-step setup (S3 bucket, IAM role, server, VS Code Remote-SSH). On
-EC2 the server's IAM role gives S3 access, so leave the AWS keys in `.env` empty.
-The steps below are for running the same stack on your own PC.
+The pipeline runs on the processing instance that Terraform creates
+([`infra/processing.tf`](../infra/processing.tf)). The instance has no copy of this
+folder: it runs the pipeline image, which holds the code and `docker-compose.yaml`,
+built by [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml) on each merge
+(`make pipeline-image` pushes an unmerged branch). How to start it, connect and switch
+images: [Operations: Processing instance](../docs/operations.md#start-connect-and-stop).
+The steps below are for running the same stack on your own PC, where
+`docker-compose.override.yml` mounts the code over the image so edits apply without a
+rebuild.
 
 ## Quick start (local PC)
 

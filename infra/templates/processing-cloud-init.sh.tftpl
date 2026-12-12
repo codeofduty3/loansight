@@ -1,17 +1,72 @@
 #!/bin/bash
-# Processing instance first boot (infra/processing.tf): Docker, the AWS CLI and a clone of the repo's
-# staging branch in /opt/loansight, then power off. The instance is stopped except during runs.
+# Processing instance first boot (infra/processing.tf). Installs Docker and the loansight-pipeline
+# service, then powers off. The instance holds no code: on every boot the service pulls the pipeline
+# image and runs the Compose stack that is inside it.
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y docker.io docker-compose-v2 git
+apt-get install -y docker.io docker-compose-v2 amazon-ecr-credential-helper
 snap install aws-cli --classic
-systemctl enable --now docker
-usermod -aG docker ubuntu
+systemctl enable docker
 
-# staging, not the default branch (main): the pipeline work lands on staging first.
-git clone --branch staging https://github.com/${repository}.git /opt/loansight
-chown -R ubuntu:ubuntu /opt/loansight
+# docker pulls from ECR with the instance role.
+mkdir -p /root/.docker
+cat > /root/.docker/config.json <<'JSON'
+{ "credHelpers": { "${ecr_registry}": "ecr-login" } }
+JSON
+
+mkdir -p /opt/loansight/pipeline
+cd /opt/loansight/pipeline
+# The tag to run. Change it to test another image, then: sudo systemctl restart loansight-pipeline
+echo "${image_tag}" > image-tag
+
+cat > start.sh <<'START'
+#!/bin/bash
+# Pull the pipeline image for the tag in image-tag, copy its Compose file out and start the stack.
+set -euo pipefail
+cd /opt/loansight/pipeline
+image="${image_repo}:$(tr -d '[:space:]' < image-tag)"
+docker pull "$image"
+# Pin the exact image pulled, so every service runs the same build.
+export PIPELINE_IMAGE=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+id=$(docker create "$PIPELINE_IMAGE")
+docker cp "$id:/opt/loansight-pipeline/docker-compose.yaml" docker-compose.yaml
+docker cp "$id:/opt/loansight-pipeline/.env.example" .env.example
+docker rm "$id" >/dev/null
+if [ ! -f .env ]; then
+  cp .env.example .env
+  echo "No .env yet: fill in /opt/loansight/pipeline/.env, then sudo systemctl restart loansight-pipeline" >&2
+  exit 0
+fi
+echo "starting $image ($PIPELINE_IMAGE)"
+docker compose up -d --no-build --remove-orphans
+START
+
+cat > stop.sh <<'STOP'
+#!/bin/bash
+cd /opt/loansight/pipeline && [ -f docker-compose.yaml ] && docker compose down || true
+STOP
+chmod +x start.sh stop.sh
+
+cat > /etc/systemd/system/loansight-pipeline.service <<'UNIT'
+[Unit]
+Description=LoanSight pipeline (Airflow and Spark in Docker Compose)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/loansight/pipeline/start.sh
+ExecStop=/opt/loansight/pipeline/stop.sh
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable loansight-pipeline
 
 shutdown -h now

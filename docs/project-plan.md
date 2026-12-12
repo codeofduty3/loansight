@@ -670,6 +670,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `s3.tf`, `ecr.tf`, `api.tf`, `processing.tf`, `github_oidc.tf`, `budget.tf` as in the proposal's table; state in `tfstate/`
 - [ ] `processing.tf` (moved from I2 so D2 can run on AWS): r6i.2xlarge, 200 GB gp3, no inbound, Session Manager, a role that reads and writes the data bucket and can stop only its own instance; it is created stopped
+- [ ] The processing instance runs a released image, not a copy of the code: ECR `loansight-pipeline` with the code and Compose file inside, pushed by `pipeline-image.yml` on merges to `staging` and `main` (and `make pipeline-image` for a branch); a service on the instance pulls the tag in `image-tag` and starts the stack on every boot
 - [ ] Group `loansight-developers` (Kahan, Julio): read and write the data bucket; start, stop and Session Manager on the processing instance
 - [ ] Caddy with HTTPS for the production and staging subdomains; Session Manager, no SSH
 - [ ] Import the DVC access created by hand for S2 ([#12](https://github.com/codeofduty3/loansight/issues/12)) with [`infra/bootstrap/dvc_access.sh`](https://github.com/codeofduty3/loansight/blob/staging/infra/bootstrap/dvc_access.sh), listed under "Created by hand, to import" in `infra/README.md`: the GitHub OIDC provider and the role `loansight-ci-dvc-read` into `github_oidc.tf`, and the policy `LoansightDvcPush` and group `loansight-dvc-writers` into the IAM files; then delete the script. The bucket `damg7245-codeofduty3` isn't the data bucket in `s3.tf` and also holds another project's public `lantern/` folder, so don't manage its bucket policy
@@ -688,7 +689,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Ingestion README: Running in AWS](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/README.md#running-in-aws-required-for-the-project)
 
 **Checklist**
-- [ ] `schedule.tf`: the Monday 06:00 UTC schedule, with a role that can start only the processing instance; Airflow logs to S3. The instance, its role and team access moved to I1 ([#38](https://github.com/codeofduty3/loansight/issues/38)) so D2 could run on AWS first; set up the pipeline on it and stop it at the end of `weekly_run`
+- [ ] `schedule.tf`: the Monday 06:00 UTC schedule, with a role that can start only the processing instance; Airflow logs to S3. The instance, its role and team access moved to I1 ([#38](https://github.com/codeofduty3/loansight/issues/38)) so D2 could run on AWS first; the instance runs the pipeline image I1 builds (see the processing-instance section of `docs/operations.md`). Stop it at the end of `weekly_run`
 - [ ] One real `weekly_run` end to end on AWS; the instance stops itself afterwards
 - [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md): the weekly schedule, the pipeline setup and the logs (I1 writes start, connect and stop)
 

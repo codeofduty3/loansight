@@ -140,3 +140,63 @@ resource "aws_iam_role_policy" "github_deploy" {
   role   = aws_iam_role.github_deploy.id
   policy = data.aws_iam_policy_document.github_deploy.json
 }
+
+# --- Pipeline image: push loansight-pipeline on merges to staging and main ------------------------
+
+data "aws_iam_policy_document" "github_trust_branches" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "${local.oidc_host}:sub"
+      values = flatten([for s in local.github_subjects : [
+        "${s}:ref:refs/heads/staging",
+        "${s}:ref:refs/heads/main",
+      ]])
+    }
+  }
+}
+
+resource "aws_iam_role" "ci_pipeline_push" {
+  name                 = "loansight-ci-pipeline-push"
+  description          = "GitHub Actions in ${var.github_repository} (staging and main): push the pipeline image"
+  max_session_duration = 3600
+  assume_role_policy   = data.aws_iam_policy_document.github_trust_branches.json
+}
+
+data "aws_iam_policy_document" "pipeline_push" {
+  statement {
+    sid       = "EcrLogin"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid = "EcrPushPipeline"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
+      "ecr:DescribeImages",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
+    ]
+    resources = [aws_ecr_repository.pipeline.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "ci_pipeline_push" {
+  name   = "LoansightPipelinePush"
+  role   = aws_iam_role.ci_pipeline_push.id
+  policy = data.aws_iam_policy_document.pipeline_push.json
+}

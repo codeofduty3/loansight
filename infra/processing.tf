@@ -1,6 +1,7 @@
 # The processing instance: Airflow and Spark in Docker Compose. No inbound ports; the team connects
-# with Session Manager. Stopped except during runs: the first boot installs Docker and powers off,
-# and a shutdown from inside the instance stops it rather than terminating it.
+# with Session Manager. It holds no code: on every boot the loansight-pipeline service pulls the
+# pipeline image from ECR and starts the Compose stack inside it. Stopped except during runs: the
+# first boot installs Docker and powers off, and a shutdown from inside stops it, not terminates it.
 # Moved here from I2 so the pipeline could be tested on AWS (D2, #14); I2 adds schedule.tf.
 
 resource "aws_security_group" "processing" {
@@ -43,6 +44,16 @@ data "aws_iam_policy_document" "processing" {
     resources = ["${aws_s3_bucket.data.arn}/tfstate/*"]
   }
   statement {
+    sid       = "EcrLogin"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "EcrPullPipeline"
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
+    resources = [aws_ecr_repository.pipeline.arn]
+  }
+  statement {
     sid       = "StopOnlyItself"
     actions   = ["ec2:StopInstances"]
     resources = [aws_instance.processing.arn]
@@ -74,7 +85,9 @@ resource "aws_instance" "processing" {
   instance_initiated_shutdown_behavior = "stop"
 
   user_data = templatefile("${path.module}/templates/processing-cloud-init.sh.tftpl", {
-    repository = var.github_repository
+    ecr_registry = local.ecr_registry
+    image_repo   = aws_ecr_repository.pipeline.repository_url
+    image_tag    = var.pipeline_image_tag
   })
 
   root_block_device {

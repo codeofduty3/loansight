@@ -84,7 +84,15 @@ the live API, MinIO standing in for S3 on a local machine):**
 
 ### Start, connect and stop
 
-Terraform creates the instance stopped ([`infra/processing.tf`](../infra/processing.tf)); start it for a run or a test, and stop it afterwards, because it costs by the hour while running. It has no SSH port: you connect with Session Manager. You need to be in the IAM group `loansight-developers` (Kahan and Julio are), credentials for your IAM user (`aws login`), and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
+The instance holds no code. It runs the pipeline image, which has Airflow, Spark, the pipeline code and its Compose file inside it. On every boot the `loansight-pipeline` service pulls the image tag named in `/opt/loansight/pipeline/image-tag` from ECR (`loansight-pipeline`), copies the Compose file out of it and starts the stack in `/opt/loansight/pipeline` ([`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl)). The tag is `staging` unless you change it.
+
+| Image tag | Pushed by | When |
+|---|---|---|
+| `staging`, `main` | [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml) | A merge to that branch that changes `pipeline/` or `common/` |
+| `sha-<commit>` | `pipeline-image.yml` and `make pipeline-image` | Every push; one tag per commit, to pin or roll back |
+| your branch name | `make pipeline-image`, from your laptop | You want to test a branch that isn't merged |
+
+Terraform creates the instance stopped ([`infra/processing.tf`](../infra/processing.tf)). Start it for a run or a test, and stop it afterwards, because it costs by the hour while running. It has no SSH port: you connect with Session Manager. You need to be in the IAM group `loansight-developers` (Kahan and Julio are), credentials for your IAM user (`aws login`), and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI.
 
 1. Find the instance ID.
 
@@ -92,29 +100,39 @@ Terraform creates the instance stopped ([`infra/processing.tf`](../infra/process
    ID=$(aws ec2 describe-instances --filters Name=tag:Name,Values=loansight-processing --query 'Reservations[].Instances[].InstanceId' --output text)
    ```
 
-2. Start it and wait until it runs.
+2. Start it and wait until it runs. The pipeline starts by itself.
 
    ```bash
    aws ec2 start-instances --instance-ids "$ID" && aws ec2 wait instance-running --instance-ids "$ID"
    ```
 
-3. Open a shell. The repo is in `/opt/loansight`; switch to `ubuntu`, which owns it and can run Docker.
+3. Open a shell.
 
    ```bash
    aws ssm start-session --target "$ID"
    ```
 
-   ```bash
-   sudo -iu ubuntu
-   ```
-
-4. Bring the code up to date. The first boot cloned `staging` into `/opt/loansight`, and nothing updates it after that. To test a branch that isn't merged yet, check out that branch instead.
+4. The first time only, fill in the settings. The first start copies the template to `/opt/loansight/pipeline/.env` and waits. Set `S3_BUCKET=loansight-team10-data` and the Fannie Mae values; leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty, because the instance role is used. Then start the service.
 
    ```bash
-   cd /opt/loansight && git fetch origin && git checkout staging && git pull --ff-only
+   sudo nano /opt/loansight/pipeline/.env
    ```
 
-5. On the instance, set up and start the pipeline as in [`pipeline/README.md`](../pipeline/README.md). In `pipeline/.env`, set `S3_BUCKET=loansight-team10-data`, leave `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_ENDPOINT_URL` empty (the instance role is used), and delete `docker-compose.override.yml`, which adds LocalStack.
+   ```bash
+   sudo systemctl restart loansight-pipeline
+   ```
+
+5. Check which image is running.
+
+   ```bash
+   sudo journalctl -u loansight-pipeline -n 20 --no-pager
+   ```
+
+   The last lines say `starting <image> (<digest>)`. To run another image, push it (the table above), write its tag and restart:
+
+   ```bash
+   echo julio-14-measure-release | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline
+   ```
 
 6. To open the Airflow UI, forward its port from a second terminal on your laptop, then browse to http://localhost:8080 (8081 for Spark).
 
@@ -130,7 +148,7 @@ Terraform creates the instance stopped ([`infra/processing.tf`](../infra/process
 
 Check: `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name'` says `stopped`.
 
-If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again.
+If `start-session` fails with `TargetNotConnected`, the SSM agent isn't up yet: wait a minute after the instance starts and try again. If the service failed, `journalctl` in step 5 shows why; a missing tag shows as `manifest unknown` from `docker pull`.
 
 ## Backups and restore
 

@@ -61,6 +61,26 @@ data "aws_iam_policy_document" "developers" {
     actions   = ["s3:PutObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.data.arn}/tfstate/*"]
   }
+  # Push an image of an unmerged branch to test it on the processing instance (make pipeline-image).
+  statement {
+    sid       = "EcrLogin"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid = "EcrPushPipeline"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
+      "ecr:DescribeImages",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
+    ]
+    resources = [aws_ecr_repository.pipeline.arn]
+  }
   statement {
     sid       = "SeeInstances"
     actions   = ["ec2:DescribeInstances", "ec2:DescribeInstanceStatus", "ssm:DescribeInstanceInformation", "ssm:DescribeSessions", "ssm:GetConnectionStatus"]
@@ -90,7 +110,7 @@ data "aws_iam_policy_document" "developers" {
 
 resource "aws_iam_policy" "developers" {
   name        = "LoansightDevelopers"
-  description = "LoanSight data bucket (read and write) and the processing instance (start, stop, Session Manager)"
+  description = "LoanSight data bucket (read and write), the processing instance (start, stop, Session Manager), push loansight-pipeline"
   policy      = data.aws_iam_policy_document.developers.json
 }
 

@@ -13,6 +13,16 @@ output "ecr_repository_url" {
   value       = aws_ecr_repository.api.repository_url
 }
 
+output "pipeline_repository_url" {
+  description = "Where the pipeline image is pushed; the processing instance pulls it."
+  value       = aws_ecr_repository.pipeline.repository_url
+}
+
+output "ci_pipeline_push_role_arn" {
+  description = "Role pipeline-image.yml assumes (repository variable AWS_PIPELINE_PUSH_ROLE_ARN)."
+  value       = aws_iam_role.ci_pipeline_push.arn
+}
+
 output "api_public_ip" {
   description = "The API instance's Elastic IP."
   value       = aws_eip.api.public_ip
