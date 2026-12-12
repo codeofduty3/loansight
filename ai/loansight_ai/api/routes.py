@@ -16,20 +16,14 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 
+from loansight_ai.agents.graph import citations, flag_explanation
 from loansight_ai.api.service import AIService
 from loansight_ai.config import get_settings
-from loansight_ai.schemas import (
-    AskRequest,
-    AskResponse,
-    Citation,
-    ExplainRequest,
-    ExplainResponse,
-    LoanFlag,
-    RiskExplanation,
-)
+from loansight_ai.responses import ExplainRequest, ExplainResponse, Usage
+from loansight_ai.schemas import AskRequest, AskResponse
 
 log = logging.getLogger("loansight.api")
 router = APIRouter()
@@ -88,8 +82,8 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
     r = s.get("sql_result") or {}
     answer = s.get("answer", "")
     if s.get("explanation"):  # routed to the Risk Explainer: render its explanation as text
-        ex = RiskExplanation.model_validate(s["explanation"])
-        answer = ex.summary + "".join(f"\n- {d.explanation}" for d in ex.drivers)
+        ex = flag_explanation(s)
+        answer = ex.narrative + "".join(f"\n- {d.explanation}" for d in ex.driver_explanations)
     ms = _log("/ask", tid, t0, status=s.get("status"), route=s.get("route"), grounded=s.get("grounded"))
     return AskResponse(
         trace_id=tid,
@@ -111,43 +105,44 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
 
 
 # ------------------------------------------------------------------------------ /explain
+# get_loan errors that mean the loan can't be explained at that release: 404 in openapi.yaml
+NOT_EXPLAINABLE = ("not_found", "not_listed", "release_not_served")
+
+
 @router.post("/explain", response_model=ExplainResponse, tags=["ai"])
 async def explain(body: ExplainRequest, request: Request, response: Response) -> ExplainResponse:
-    """Risk Explainer: why a listed loan is on its list, explained with guide citations."""
+    """Risk Explainer: why a loan is on the payment-trouble list, explained with guide citations."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
     try:
-        s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id))
-    except TimeoutError:
-        ms = _log("/explain", tid, t0, status="error", error="timeout")
-        return ExplainResponse(trace_id=tid, status="error", answer="The request timed out.", latency_ms=ms)
+        s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id, release=body.release))
+    except TimeoutError as e:
+        _log("/explain", tid, t0, status="error", error="timeout")
+        raise HTTPException(500, "The request timed out.") from e
+    if s.get("lookup_error") in NOT_EXPLAINABLE:
+        _log("/explain", tid, t0, status="not_found", error=s["lookup_error"])
+        raise HTTPException(404, s["answer"])
+    if not s.get("explanation"):
+        _log("/explain", tid, t0, status="error", error=s.get("answer"))
+        raise HTTPException(500, s.get("answer") or "The loan could not be explained.")
 
-    fl = s.get("flag")
-    flag = LoanFlag.model_validate(fl) if fl else None
-    ex = RiskExplanation.model_validate(s["explanation"]) if s.get("explanation") else None
-    cited = {c for d in (ex.drivers if ex else []) for c in d.citation_ids}
-    citations = [
-        Citation(chunk_id=p["chunk_id"], section_id=p["section_id"], title=p["title"], url=p["url"])
-        for p in s.get("passages", [])
-        if p["chunk_id"] in cited
-    ]
-    ms = _log(
-        "/explain", tid, t0, status=s.get("status"), grounded=s.get("grounded"), citations=len(citations)
-    )
+    cited = citations(s)
+    ms = _log("/explain", tid, t0, status=s["status"], grounded=s.get("grounded"), citations=len(cited))
+    usage = svc.usage(tid)
     return ExplainResponse(
         trace_id=tid,
-        status=s.get("status", "error"),
-        answer=s.get("answer", ""),
-        flag=flag,
-        loan=s.get("loan"),
-        explanation=ex,
-        citations=citations,
+        status=s["status"],
+        release=s["release"],
+        data_version=s.get("data_version"),
+        answer=s["answer"],
         grounded=s.get("grounded"),
         fallback_used=s.get("fallback_used", False),
-        data_version=s.get("data_version"),
+        confidence=s.get("confidence"),
         warnings=s.get("warnings", []),
-        usage=svc.usage(tid),
+        usage=Usage(**usage) if usage else None,
         latency_ms=ms,
+        explanation=flag_explanation(s),
+        citations=cited,
     )
 
 

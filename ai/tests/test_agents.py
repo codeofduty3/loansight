@@ -9,13 +9,13 @@ import pytest
 
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
-from loansight_ai.agents.graph import LoanSightAgents
+from loansight_ai.agents.graph import LoanSightAgents, citations, flag_explanation
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.schemas import RouteDecision, SQLPlan
 from loansight_common.schemas import SERVING_TABLES
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
-from tests.serving_fake import LIVE, MODEL_1, TROUBLE_1, TROUBLE_2, UNLISTED
+from tests.serving_fake import LIVE, MODEL_1, RELEASES, TROUBLE_1, TROUBLE_2, UNLISTED
 
 ANALYST = RouteDecision(route="analyst", confidence=0.95, reason="data question")
 GOOD_SQL = SQLPlan(
@@ -135,9 +135,9 @@ def citing_explanation(system: str, user: str) -> dict:
     d0 = p["drivers"][0]
     cite = [p["passages"][0]["id"]] if p["passages"] else []
     return {
-        "summary": f"Estimated default probability is {100 * p['flag']['pd_calibrated']:.1f}%, "
+        "narrative": f"Estimated default probability is {100 * p['flag']['pd_calibrated']:.1f}%, "
         f"number {p['flag']['rank_in_tier']} in tier {p['flag']['tier']}, which the model orders.",
-        "drivers": [
+        "driver_explanations": [
             {
                 "feature": d0["feature"],
                 "explanation": f"{d0['label']} raises the estimated probability.",
@@ -156,7 +156,8 @@ async def test_explain_loan_with_citations(env):
     assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["rank_in_tier"]) == (4, "model", 1)
     assert s["passages"], "retrieval should return guidance for the drivers"
     ids = {p["chunk_id"] for p in s["passages"]}
-    assert all(c in ids for d in s["explanation"]["drivers"] for c in d["citation_ids"])
+    assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
+    assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
     assert llm.calls["explain"][0]["alias"] == "llm-large"
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
@@ -181,16 +182,20 @@ async def test_explainer_uses_the_stored_flag_and_drivers(env):
 
 async def test_invented_citation_falls_back_to_template(env):
     bad = {
-        "summary": "Risk is elevated.",
-        "drivers": [{"feature": "dti", "explanation": "High DTI.", "citation_ids": ["Z9-9-99#1"]}],
+        "narrative": "Risk is elevated.",
+        "driver_explanations": [
+            {"feature": "dti", "explanation": "High DTI.", "citation_ids": ["Z9-9-99#1"]}
+        ],
     }
-    a, _ = agents(env, {"explain": [bad]})
+    a, llm = agents(env, {"explain": [bad]})
     s = await a.explain("t-9", loan_id=MODEL_1)
+    assert len(llm.calls["explain"]) == 2  # one rewrite with the problems listed, then the template
     assert s["status"] == "fallback"
-    assert s["grounded"] is True
-    assert s["explanation"]["confidence"] == "low"
+    assert s["template"] is True
+    assert s["grounded"] is None  # no narrative was generated
     assert "3.1%" in s["answer"]
-    assert s["explanation"]["drivers"][0]["explanation"].startswith("DTI 49% raises")
+    assert s["explanation"]["driver_explanations"][0]["explanation"].startswith("DTI 49% raises")
+    assert citations(s) == []
 
 
 async def test_template_for_the_payment_trouble_list(env):
@@ -201,7 +206,7 @@ async def test_template_for_the_payment_trouble_list(env):
     assert "payment-trouble list" in s["answer"]
     assert "tier 1 of 4: 60+ days late now" in s["answer"]
     assert "ordered by the payment rules" in s["answer"]
-    assert s["explanation"]["drivers"] == []
+    assert s["explanation"]["driver_explanations"] == []
 
 
 async def test_template_without_a_probability(env):
@@ -209,7 +214,7 @@ async def test_template_without_a_probability(env):
     s = await a.explain("t-9c", loan_id=TROUBLE_2)
     assert "tier 2 of 4: In forbearance now" in s["answer"]
     assert "%" not in s["answer"]
-    assert s["explanation"]["drivers"] == []
+    assert s["explanation"]["driver_explanations"] == []
 
 
 async def test_template_in_a_model_ordered_tier(env):
@@ -218,6 +223,26 @@ async def test_template_in_a_model_ordered_tier(env):
     assert "tier 4 of 4" in s["answer"]
     assert "ordered by the model's probability" in s["answer"]
     assert "3.1%" in s["answer"]
+
+
+async def test_template_is_a_flag_explanation_from_the_facts(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9e", loan_id=MODEL_1)
+    ex = flag_explanation(s)
+    assert ex.template is True
+    assert (ex.loan_id, ex.release, ex.data_as_of) == (MODEL_1, LIVE, LIVE)
+    assert (ex.tier, ex.order_source, ex.pd_calibrated) == (4, "model", s["flag"]["pd_calibrated"])
+    assert [d.label for d in ex.top_drivers] == ["DTI 49%", "Credit score 661", "LTV 95%"]
+    assert ex.narrative == s["answer"]
+    assert ex.caveats.startswith("Template explanation")
+
+
+async def test_explain_an_earlier_release(env):
+    a, _ = agents(env, {"explain": [LLMUnavailable("down")]})
+    s = await a.explain("t-9f", loan_id=TROUBLE_1, release=RELEASES[0])
+    assert s["release"] == RELEASES[0]
+    assert flag_explanation(s).data_as_of == RELEASES[0]
+    assert f"release {RELEASES[0]}" in s["answer"]
 
 
 async def test_explainer_route_without_loan_id_asks_for_it(env):
@@ -240,6 +265,7 @@ async def test_loan_not_on_the_list(env):
     a, llm = agents(env, {"explain": [citing_explanation]})
     s = await a.explain("t-11c", loan_id=UNLISTED)
     assert s["status"] == "clarify"
+    assert s["lookup_error"] == "not_listed"
     assert "not on the payment-trouble list" in s["answer"]
     assert not llm.calls
 
