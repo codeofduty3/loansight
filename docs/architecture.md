@@ -34,12 +34,13 @@ _TODO (D7, #19): Each DAG, what starts it and its tasks in order. Replace the ex
 
 Every AWS resource LoanSight uses is defined in Terraform in [`infra/`](../infra/), in `us-east-1`, except the bucket: LoanSight keeps everything under `loansight/` in the course team's existing bucket, `damg7245-codeofduty3`, and every role is limited to that prefix. The state is kept there too, under `loansight/tfstate/`. An admin applies changes from a laptop after the PR merges; CI only checks formatting and validity. How to apply, and the first apply in a new account, are in [`infra/README.md`](../infra/README.md).
 
-Both instances run Ubuntu 24.04 in the default VPC (`us-east-1a`), require IMDSv2 and have no SSH port or key pair: the team connects with Session Manager. Neither instance can write `loansight/tfstate/` or `loansight/dvc/`.
+Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us-east-1a`; the account has no default VPC), require IMDSv2 and have no SSH port or key pair: the team connects with Session Manager. Neither instance can write `loansight/tfstate/` or `loansight/dvc/`.
 
 | Resource | Name | Purpose | Terraform file |
 |---|---|---|---|
 | S3 prefix (not created) | `loansight/` in `damg7245-codeofduty3` (`data_bucket`, `data_prefix`) | `bronze/`, `silver/`, `gold/`, `serving/`, `rag/`, `models/`, `manifests/`, `logs/`, `backups/`, `dvc/`, `tfstate/`. Terraform looks the bucket up; it sets no bucket-wide settings except the lifecycle rules below | [`infra/s3.tf`](../infra/s3.tf) |
 | S3 lifecycle rules | on `damg7245-codeofduty3`, all under `loansight/` | `loansight/bronze/fannie_mae/zip/` deleted after 100 days, `loansight/backups/` after 30 days, unfinished uploads under `loansight/` after 7 days. Terraform owns the bucket's whole lifecycle configuration (it had no rules when this was added, Dec 12 2026), so a rule for another folder goes in `s3.tf` too | [`infra/s3.tf`](../infra/s3.tf) |
+| VPC, subnet, internet gateway, route table | `loansight`, `loansight-public` | `10.20.0.0/16` with one public subnet `10.20.1.0/24` in `us-east-1a`, routed to the internet | [`infra/network.tf`](../infra/network.tf) |
 | ECR repository | `loansight-api` | The API image, pushed by `deploy.yml`; keeps the last 10 images, scans on push | [`infra/ecr.tf`](../infra/ecr.tf) |
 | ECR repository | `loansight-pipeline` | The pipeline image: Airflow, Spark, the pipeline code and its Compose file. Pushed by [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml) as `staging`, `main` and `sha-<commit>`, or by `make pipeline-image`; keeps the last 10 images | [`infra/ecr.tf`](../infra/ecr.tf) |
 | EC2 instance | `loansight-api` | t3.medium, 30 GB gp3. Caddy and two API containers, production and staging, from `/opt/loansight/compose.yaml`; always on | [`infra/api.tf`](../infra/api.tf), [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl) |
