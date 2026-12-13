@@ -215,8 +215,8 @@ On 2026-12-12 the first build with the Servicing Guide embedded its 90 new chunk
 Guide vectors; a second run embedded nothing. [`ai/tests/test_rag.py`](../ai/tests/test_rag.py) checks both
 cases, and that a change to one subsection re-embeds only that passage.
 
-**Weekly refresh.** `rag_refresh()` in [`ingest.py`](../ai/loansight_ai/rag/ingest.py) is the `rag_refresh`
-task of the weekly run (proposal 5.3; Julio wires it into Airflow in D7). It runs the build above with
+**Daily refresh.** `rag_refresh()` in [`ingest.py`](../ai/loansight_ai/rag/ingest.py) is the `rag_refresh`
+task of the daily run (`daily_run`; weekly in proposal 5.3; Julio wires it into Airflow in D7). It runs the build above with
 `--refresh`, so every guide page is downloaded again rather than read from `rag/raw/`, and it has no Airflow
 imports. The glossary is read from its saved file each time; replacing the file with a new edition
 re-embeds only the fields whose text changed. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no

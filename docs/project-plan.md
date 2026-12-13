@@ -66,7 +66,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 | Tue Dec 8 | Ingestion to the final design (D1) · measure one release (D2) | LiteLLM, drop `/score` (A1) · response shape and fallback (A3) | Serving contract and fixture (S2) · rules engine (R1) |
 | Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · 14-release dry run (R3) · API skeleton (P1) · Terraform (I1) |
 | Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–4 (U1) · `deploy.yml` (I3) |
-| Fri Dec 11 morning | Pipeline on AWS, weekly schedule (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
+| Fri Dec 11 morning | Pipeline on AWS, daily schedule (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
 | Fri Dec 11 noon | **Feature freeze** | | |
 | Fri Dec 11 afternoon | End-to-end on staging and bug bash (T1, everyone) · promote to `main` (T2) · cost report (Z1, Kahan) · docs and README (Z2) · video (Z3) · final report (Z4) · **submit** | | |
 | Dec 12–18 | Buffer only | | |
@@ -332,14 +332,14 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Goal:** one DAG run goes from a new release to a new serving file. Pair with Dany on the risk tasks.
 
 **Read first**
-- [Proposal 5.3: the `fannie_release` DAG](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#pipeline-orchestration-airflow), the rows from `rules_and_tiers` through `write_manifest`, and the `weekly_run` controller
+- [Proposal 5.3: the `fannie_release` DAG](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#pipeline-orchestration-airflow), the rows from `rules_and_tiers` through `write_manifest`, and the `weekly_run` controller (now `daily_run`: see the checklist)
 - [`risk/README.md`](https://github.com/codeofduty3/loansight/blob/staging/risk/README.md): the functions to call
 - [`docs/model.md` 7.2 Retraining each release](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#72-retraining-each-release-walk-forward)
 
 **Checklist**
 - [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_trouble_loans`, `order_check`, `build_watchlist`, `fairness_report`
 - [ ] `export_serving` writes `serving/{release}/loansight.duckdb`, then `current.json` last; the file passes S2's contract test
-- [ ] `weekly_run` with `stop_instance` (`all_done`), an 8-hour timeout, `rag_refresh` and `watch_glossary`
+- [ ] `daily_run` with `stop_instance` (`all_done`), an 8-hour timeout, `rag_refresh` and `watch_glossary`. Daily, not weekly: the proposal's `weekly_run` became `daily_run` when the team moved to a daily check for a new Fannie Mae release. EventBridge starts the instance every day (I2, #39), so `stop_instance` must stop it after every run, including the runs that find no new release
 - [ ] Backfill steps 3–4 (oldest release first), then one final export
 - [ ] Docs: the "new release" and "rerun a failed task" sections of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md); the DAG section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md)
 
@@ -684,7 +684,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 ### I2 EventBridge schedule; run the pipeline on AWS ([#39](https://github.com/codeofduty3/loansight/issues/39))
 **Owner:** Julio · **Due:** Dec 11 (morning) · **Milestone:** M7 Deployment · **Labels:** P0, area:infra, area:data · **Depends on:** I1, D7
 
-**Goal:** the weekly pipeline runs on AWS by itself and stops itself.
+**Goal:** the daily pipeline runs on AWS by itself and stops itself.
 
 **Read first**
 - [Proposal 5.3 Pipeline orchestration (Airflow)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#pipeline-orchestration-airflow): the run lifecycle and where Airflow runs
@@ -692,9 +692,9 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Ingestion README: Running in AWS](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/README.md#running-in-aws-required-for-the-project)
 
 **Checklist**
-- [ ] `schedule.tf`: the Monday 06:00 UTC schedule, with a role that can start only the processing instance; Airflow task logs to CloudWatch, not S3: set `AIRFLOW__LOGGING__REMOTE_LOGGING=True`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER=cloudwatch://arn:aws:logs:us-east-1:910869613869:log-group:/loansight/airflow-tasks` and `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID=aws_default` (I1 creates the group and the permissions; the image already has the Amazon provider). The instance, its role and team access moved to I1 ([#38](https://github.com/codeofduty3/loansight/issues/38)) so D2 could run on AWS first; the instance runs the pipeline image I1 builds (see the processing-instance section of `docs/operations.md`). Stop it at the end of `weekly_run`
-- [ ] One real `weekly_run` end to end on AWS; the instance stops itself afterwards
-- [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md): the weekly schedule, the pipeline setup and the logs (I1 writes start, connect and stop)
+- [ ] `schedule.tf`: a daily 06:00 UTC (1:00 AM EST) schedule (daily, not weekly as in the proposal: the team moved to a daily check for a new Fannie Mae release), with a role that can start only the processing instance; Airflow task logs to CloudWatch, not S3: set `AIRFLOW__LOGGING__REMOTE_LOGGING=True`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER=cloudwatch://arn:aws:logs:us-east-1:910869613869:log-group:/loansight/airflow-tasks` and `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID=aws_default` (I1 creates the group and the permissions; the image already has the Amazon provider). The instance, its role and team access moved to I1 ([#38](https://github.com/codeofduty3/loansight/issues/38)) so D2 could run on AWS first; the instance runs the pipeline image I1 builds (see the processing-instance section of `docs/operations.md`). Stop it at the end of `daily_run` (D7, [#19](https://github.com/codeofduty3/loansight/issues/19)), every day, including the runs that find no new release
+- [ ] One real `daily_run` end to end on AWS; the instance stops itself afterwards
+- [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md): the daily schedule, the pipeline setup and the logs (I1 writes start, connect and stop)
 
 **Done when:** a scheduled run completes and the instance is stopped afterwards.
 

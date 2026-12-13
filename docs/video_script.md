@@ -60,7 +60,7 @@
 ### 3:55 – 5:10 · 5.3 Architecture and 5.4 Data processing — **Dany**
 *[Screen: architecture diagram, then the data flow diagram]*
 
-**Dany:** Every Monday, EventBridge starts the processing instance and Airflow checks for a new Fannie Mae release. If there is one, it downloads it to the S3 bronze layer. A layout gate checks the file against known layouts and stops if it doesn't match. Spark then types and partitions it into silver Parquet, reconciles Fannie Mae's corrections to past months, and runs data-quality checks.
+**Dany:** Every day, EventBridge starts the processing instance and Airflow checks for a new Fannie Mae release. If there is one, it downloads it to the S3 bronze layer. A layout gate checks the file against known layouts and stops if it doesn't match. Spark then types and partitions it into silver Parquet, reconciles Fannie Mae's corrections to past months, and runs data-quality checks.
 
 **Dany:** Gold holds one snapshot per active loan per release, with point-in-time features, so nothing uses data from after the release, plus a 12-month outcome. From there the pipeline applies the rules and tiers, retrains the model, runs a champion check so a worse model never replaces a better one, scores the clean loans, builds both lists and the review queue, and writes a fairness report.
 

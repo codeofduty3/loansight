@@ -45,8 +45,10 @@ build_gold       Param runs only. spark_jobs/gold_fannie_mae.py for the given
 record_gold      Reads the gold metrics file, fails unless status is ok, and
                  logs the snapshot and outcome counts.
 
-Runs daily until the weekly_run controller DAG exists to trigger it; the
-short circuit makes the idle runs free. One run at a time (max_active_runs=1).
+Runs daily until the daily_run controller DAG (D7) exists to trigger it. The
+short circuit ends a run with no new release early, but on AWS each run still
+pays for the processing instance's time while it is on. One run at a time
+(max_active_runs=1).
 """
 
 from __future__ import annotations
