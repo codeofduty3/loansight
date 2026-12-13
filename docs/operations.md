@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5); processing instance written (D2 numbers; start, connect, settings, first run on AWS, logs and disk from I1); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; start, connect, settings, first run on AWS, logs and disk from I1); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -55,20 +55,42 @@ API only offers the latest release, so step 1 is a normal
 same DAG once per historical quarter-end with the `release` param set, which
 branches past detect/download/silver and builds only that release's gold
 tables, oldest first so each run finds the outcome windows it refreshes.
-Durations are from the first backfill (release r-2026Q2, run Dec 10–11 2026
-on the dev stack: Docker on WSL2, 12 GB RAM, MinIO standing in for S3).
+Release r-2026Q2 has been backfilled twice: on the dev stack (Dec 10–11
+2026: Docker on WSL2, 12 GB RAM, MinIO standing in for S3) and on the
+processing instance (Dec 13 2026: r6i.2xlarge, 8 vCPU, 64 GB, S3, Spark
+sizes from [Pipeline settings](#pipeline-settings) with 3 cores per job).
+Both runs ended with the same row counts. Durations come from the Airflow
+task times; on AWS, from the scheduler's lines in CloudWatch Logs
+(`/loansight/processing`).
 
-| Step | Command | Duration | Check |
-|---|---|---|---|
-| 1 | Delete `manifests/latest.json` so detect sees the release as new, then `airflow dags trigger fannie_release` | ~45 min of downloads, then 10–57 min per quarter's silver load, two at a time (~6.5 h for 30 quarters) | `manifests/r-2026Q2.json`: every quarter `status: ok`; perf rows summed to 752,361,905 = the bronze count |
-| 2 | For each quarter-end `t` from `2019-03` to the silver state's `last_month`: `airflow dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'`, waiting for each run to succeed before the next | 2 min (2019-03) to 9 min (2026-06), growing with history; 3.5 h for 30 releases | `_gold_<t>.json` `status: ok`; `gold/loan_snapshots/release=<t>/` exists (2026-06: 11,682,161 rows) |
+| Step | Command | Duration, dev | Duration, processing instance | Check |
+|---|---|---|---|---|
+| 1 | Delete `manifests/latest.json` so detect sees the release as new, then `airflow dags trigger fannie_release` | ~45 min of downloads, then 10–57 min per quarter's silver load, two at a time (~6.5 h for 30 quarters) | 20 min of downloads, then 0.8 min (2026Q2) to 57 min (2020Q4) per quarter's silver load, two at a time (4 h 27 min for 30 quarters); 4 h 48 min in all | `manifests/r-2026Q2.json`: every quarter `status: ok`; perf rows summed to 752,361,905 = the bronze count |
+| 2 | For each quarter-end `t` from `2019-03` to the silver state's `last_month`: `airflow dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'`, waiting for each run to succeed before the next | 2 min (2019-03) to 9 min (2026-06), growing with history; 3.5 h for 30 releases | 2.0 min (2019-03) to 14.8 min (2026-06), level at 14–15 min from 2024; 5 h 41 min for 30 releases | `_gold_<t>.json` `status: ok`; `gold/loan_snapshots/release=<t>/` exists (2026-06: 11,682,161 rows) |
 
-Lessons from the first backfill, for whoever runs the next one:
+Lessons from the backfills, for whoever runs the next one:
 
 - The two largest quarters (2021Q1, 2021Q2, the refinance peak) were
   OOM-killed whenever their silver jobs ran concurrently on 12 GB; cleared
-  and re-run one at a time they passed (57 and 50 min). Not expected on the
-  EC2 processing instance (64 GB).
+  and re-run one at a time they passed (57 and 50 min). On the processing
+  instance (64 GB) every quarter passed first time, two at a time: 2020Q4
+  57 min, 2021Q1 52 min, 2021Q2 47 min.
+- Gold is slower on the processing instance than on dev, and the gap grows
+  with history (2.0 min on both for 2019-03; 14.8 against 9 min for
+  2026-06). Each late build pulled about 11.5 GB from S3, twice the 5.45 GB
+  silver performance table: silver is partitioned by acquisition quarter, so
+  the job's month and loan-id filters skip no files, and a build reads it in
+  several passes (snapshot window, four outcome refreshes, the dq check).
+  The disk stayed below 16 MB/s and the job used about 3 of 8 vCPUs
+  (`SPARK_CORES_MAX=3`). Silver is faster on AWS because it reads its zips
+  from the local disk and is limited by CPU (74% on average across 8 vCPUs).
+- The instance does not stop by itself between or after the steps: the Dec
+  13 run sat idle for 4 h 26 min between step 1 and step 2. Start step 2 as
+  soon as `manifests/{release}.json` is written, and stop the instance when
+  the last gold run succeeds.
+- Disk: 71 GB of 145 GB used during silver (04:25 UTC, 2021Q2 and 2021Q3
+  loading) and 14 GB once `cleanup_local` had removed the zips. Gold writes
+  its tables to S3 and leaves only `_gold_<t>.json` on the disk.
 - When silver tasks fail for good, `cleanup_local` (trigger rule `all_done`)
   deletes every downloaded zip, including quarters that never loaded.
   Recovery is to clear those quarters' `download_zip`, `gate_layout` and
