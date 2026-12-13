@@ -38,12 +38,13 @@ jobs:
               - .github/workflows/ci.yml
               - scripts/ci/**
               - ruff.toml
-            common: [common/**]
+            # common, api and ai test on the serving fixture, so a fixture change runs them too.
+            common: [common/**, tests/fixtures/**]
             risk: [common/**, risk/**]
-            api: [common/**, api/**, docs/api/openapi.yaml]
+            api: [common/**, api/**, docs/api/openapi.yaml, tests/fixtures/**]
             app: [app/**]
             pipeline: [common/**, pipeline/**]
-            ai: [common/**, ai/**]
+            ai: [common/**, ai/**, tests/fixtures/**]
             infra: [infra/**]
       - id: select
         env:

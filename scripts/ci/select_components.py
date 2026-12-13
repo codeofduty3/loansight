@@ -1,6 +1,7 @@
 """Decide which CI jobs run. Reads the paths-filter result; writes GitHub Actions outputs.
 
-On a pull request, a component is tested when its files (or common/, or the CI itself) changed.
+On a pull request, a component is tested when its files, common/ or the CI itself changed;
+common, api and ai also run when tests/fixtures/ (the serving fixture they test on) changed.
 On a push or a manual run, every component that exists is tested.
 """
 
