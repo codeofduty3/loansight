@@ -43,6 +43,11 @@ output "processing_instance_id" {
   value       = aws_instance.processing.id
 }
 
+output "processing_schedule" {
+  description = "The daily start of the processing instance and whether it is on."
+  value       = "${aws_scheduler_schedule.processing_daily.name}: ${aws_scheduler_schedule.processing_daily.schedule_expression} UTC, ${aws_scheduler_schedule.processing_daily.state}"
+}
+
 output "github_deploy_role_arn" {
   description = "Role deploy.yml assumes through OIDC."
   value       = aws_iam_role.github_deploy.arn

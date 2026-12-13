@@ -2,7 +2,7 @@
 # with Session Manager. It holds no code: on every boot the loansight-pipeline service pulls the
 # pipeline image from ECR and starts the Compose stack inside it. Stopped except during runs: the
 # first boot installs Docker and powers off, and a shutdown from inside stops it, not terminates it.
-# Moved here from I2 so the pipeline could be tested on AWS (D2, #14); I2 adds schedule.tf.
+# Moved here from I2 so the pipeline could be tested on AWS (D2, #14); schedule.tf (I2) starts it daily.
 
 resource "aws_security_group" "processing" {
   name        = "loansight-processing"
