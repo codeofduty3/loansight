@@ -102,8 +102,11 @@ answer, so the analyst can check them.
 
 ## MCP tools
 
-The MCP server `loansight-data` is the only way the agents read data. The AI service starts it as a stdio
-subprocess and keeps one session open. It has six read-only tools over the serving file, plus the guidance
+The MCP server `loansight-data` is the only way the agents read data. The API starts it as a stdio
+subprocess on the first agent request, so the API starts even before a serving file loads, and keeps one
+session open. The session lives in a task of its own in
+[`data_client.py`](../ai/loansight_ai/agents/data_client.py): the MCP client's streams must be closed by the
+task that opened them, and any request may be the one that starts or restarts the session. It has six read-only tools over the serving file, plus the guidance
 index. Code: [`ai/loansight_ai/mcp_server/`](../ai/loansight_ai/mcp_server/) (`server.py` the tools,
 `service.py` what each one does, `engine.py` the DuckDB connection, `catalog.py` which tables the agents
 see).
@@ -114,7 +117,10 @@ see).
 pointer and every serving table must have its columns. The SHA-256 is the `data_version` that every tool
 returns and that scopes the LLM response cache, so cached answers end when the data changes. The server
 checks the pointer on every call. When the SHA-256 changes it opens the new file and swaps; queries already
-running on the old file finish first.
+running on the old file finish first. In the API the server reads the file the API itself loaded: the
+configured pointer when it's local, or, for an `s3://` pointer, a `current.json` the API writes beside the
+file it downloaded ([api/README.md](../api/README.md#release-switching)). The agents switch release with the
+API and never download the file again.
 
 **Which tables.** Every table in the serving file. When `LOANSIGHT_GOLD_ROOT` is set, the server also exposes
 three full gold tables, `loan_snapshots`, `loan_outcomes` and `loan_scores`, as views over their Parquet
@@ -288,7 +294,7 @@ they cost nothing and give the same result every time. Code:
 | Topic | The router (`llm-small`) classes the question as `out_of_scope` | Refused | `test_agents.py::test_out_of_scope_refused` |
 | SQL validator and read-only connection | One `SELECT` on allowed tables with `LIMIT` ≤ 200; read-only DuckDB with no file access ([MCP tools](#mcp-tools)) | The error goes back to the LLM, at most 3 attempts; then `status: error` with the last SQL for manual review | `test_sql_validator.py`; `test_agents.py::test_malicious_sql_from_llm_never_runs`, `test_sql_error_is_fed_back_and_retried`; `test_mcp.py::test_engine_blocks_files_even_for_trusted_queries` |
 | Output schema | The reply must validate against its Pydantic class | Sent back once with the validation error; if it fails again, the agent's fallback | `test_gateway.py::test_invalid_output_is_sent_back_once` |
-| Number grounding | Every number in the text matches a value in the evidence (result rows, the loan's facts, flag and drivers, the passages, the question) at the precision shown, as a percent, or in K or M. Whole numbers 0–10 are exempt | Rewrite once, then fallback | `test_guardrails.py::test_grounding_*`; `test_agents.py::test_ungrounded_narrative_falls_back_to_table` |
+| Number grounding | Every number in the text matches a value in the evidence (result rows and the SQL that produced them, the loan's facts, flag and drivers, the passages, the question) at the precision shown, as a percent, or in K or M. Whole numbers 0–10 are exempt | Rewrite once, then fallback | `test_guardrails.py::test_grounding_*`; `test_agents.py::test_ungrounded_narrative_falls_back_to_table` |
 | Citation allowlist (Risk Explainer) | Every `citation_ids` entry is a passage that was retrieved for this loan | Rewrite once, then the template | `test_guardrails.py::test_output_guard_decision_language_and_citations`; `test_agents.py::test_invented_citation_falls_back_to_template` |
 | Credit-decision language | "approve / deny / reject / decline the loan", "should (not) lend / approve / deny / fund", "creditworthy", "the loan is approved / denied" | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_decision_language_and_citations` |
 | Protected characteristics in the answer | The same terms as the input refusal | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_rejects_protected_and_judgmental_language` |
@@ -326,7 +332,7 @@ the table says otherwise.
 | Explanation fails its checks twice | The template explanation, with the problems in `warnings` | `check_explanation` |
 | Guidance index unavailable | The explanation without citations, with a warning | `retrieve` |
 | Loan not found, not on the list, or the release not served | `/explain`: 404. `/ask`: an answer saying why | `load_loan`; [`routes.py`](../ai/loansight_ai/api/routes.py) |
-| Request over 60 seconds | `/ask`: `status: error`, "the request timed out". `/explain`: 500 | `routes.py` (`agent_timeout_s`) |
+| Request over 60 seconds | `/ask`: `status: error`, "the request timed out". `/explain`: the template explanation, with "the explanation took longer than 60 seconds" in `warnings` | `routes.py` (`agent_timeout_s`); `test_api.py::test_explain_that_times_out_returns_the_template` |
 
 The template explanation is built only from the serving file: the tier and its rule, the loan's place in the
 tier and what orders it, and, when a model scored the loan, the probability and its top 3 drivers in plain words
@@ -348,20 +354,31 @@ provider SDK; a test checks this.
 | `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `groq/openai/gpt-oss-120b` | `openrouter/google/gemma-4-31b-it:free` |
 
 - **Timeout, retries, fallback:** 30 s per call, 2 retries with backoff, then the alias's fallback
-  (`router_settings` in the file).
+  (`router_settings` in the file). A call refused at a rate limit is not retried
+  (`retry_policy: {RateLimitErrorRetries: 0}`): it goes to the fallback, or, with none left, fails at once
+  and the agent answers with its fallback. Without the policy the Router waits for the limit to reset,
+  about 60 seconds, past the 10-second p95 target and into the request timeout
+  (`test_gateway.py::test_at_its_limit_with_no_fallback_a_call_fails_at_once`).
 - **Request limits per key:** each deployment in the file has the provider's free-tier limits for that model
   on our key, as `rpm` (requests per minute) and `tpm` (tokens per minute). The Router's
   `usage-based-routing-v2` checks them before each call. A deployment at its limit is skipped and the call
   goes to the alias's fallback, instead of the provider answering 429. Daily limits aren't checked; a provider
-  that refuses a call past its daily limit also sends it to the fallback. On top of that, the AI service runs
+  that refuses a call past its daily limit also sends it to the fallback. On top of that, the API runs
   at most 4 agent requests at once (others wait), and each has 60 seconds: after that `/ask` answers
-  `status: error` and `/explain` answers 500.
+  `status: error` and `/explain` returns the template explanation.
+
+  The Portfolio Analyst's SQL prompt (rules, schema, examples) is about 4,700 input tokens: 4,727 on
+  2026-12-13, when the API tests were recorded on `gpt-oss-120b`. The Router counts every input token
+  against `tpm`, including those Groq serves from its prompt cache. So at 8,000 tokens a minute,
+  `llm-large` takes about one analyst question a minute; a second in the same minute goes to the
+  OpenRouter fallback, or, without an OpenRouter key, gets `status: fallback` at once.
 
   | Deployment | `rpm` | `tpm` | Source (read 2026-12-12) |
   |---|---|---|---|
   | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
   | `llm-small-fallback`, `llm-large-fallback` (OpenRouter `:free`) | 10 each | none | [OpenRouter limits](https://openrouter.ai/docs/api-reference/limits): 20 requests per minute for all free models on an account, so half each |
-- **Response cache:** the `cache` table in `var/logs/llm.sqlite`. A reply is keyed by the alias, the models
+- **Response cache:** the `cache` table, in the API's SQLite file (`LOANSIGHT_SQLITE_PATH`) beside
+  `llm_calls`; in `ai/`'s own service, `var/logs/llm.sqlite`. A reply is keyed by the alias, the models
   behind it (its deployment, then its fallbacks), the system and user prompts, the output schema, and the
   serving file's SHA-256 (`data_version`). The Risk Explainer's prompt holds the loan's facts, so each loan
   has its own entry. The SHA-256 changes with each release and whenever the risk model or the data
@@ -394,6 +411,7 @@ provider SDK; a test checks this.
 | Proposal 5.5 | As built | Why |
 |---|---|---|
 | Fallbacks `openrouter/openai/gpt-oss-20b` and `-120b` | `openrouter/google/gemma-4-26b-a4b-it:free` and `gemma-4-31b-it:free` | OpenRouter has no free `gpt-oss` (checked 2026-12-09); the project uses free models only |
+| Retry with backoff on every error | No retry on a rate-limit refusal; 2 retries on other errors | Issue P3: retrying a refusal at the limit means waiting about 60 seconds for it to reset |
 | No model parameters | `reasoning_effort: low` on the two Groq models | `gpt-oss` reasons before answering; low effort keeps latency and tokens down (as in the prototype) |
 | `llm_config.yaml` | Lives in the package, `ai/loansight_ai/llm/` | It ships with the installed package, so the Docker image needs no extra copy step |
 | Response cache keyed by model alias, prompt, output schema and release | Also keyed by the models behind the alias, and by the serving file's SHA-256 instead of the release | Issue A5: a cached reply belongs to one model version. The SHA-256 changes with the release, and also when the risk model or the data changes |

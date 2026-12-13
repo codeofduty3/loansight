@@ -31,7 +31,7 @@ As-built docs go in [`docs/agents.md`](../docs/agents.md) and the LLM sections o
 | `responses.py` | Request and response bodies of `/ask` and `/explain`, one class per schema in [`docs/api/openapi.yaml`](../docs/api/openapi.yaml); `tests/test_responses.py` fails when a class and the spec differ. An optional field the spec doesn't allow to be null is left out of the JSON when it has no value |
 | `schemas.py` | The LLM's structured outputs (`RouteDecision`, `SQLPlan`, `Narrative`, `RiskExplanation`) and the MCP tool results; never returned to the app as they are |
 | `eval/` | Golden and red-team sets and their runner |
-| `api/` | Standalone FastAPI routes used by the prototype (moved into `api/` in P3) |
+| `api/` | `routes.py`: `POST /ask` and `POST /explain` (`router`), which the API in [`api/`](../api/README.md) mounts behind `X-API-Key`; `/health` and `/ai/graph` (`ops_router`) for this package's own service. `service.py`: `AIService`, which holds the gateway, the MCP client and the agents |
 
 SQL reaches data only after two checks: the sqlglot validator, then a DuckDB connection opened read-only with
 external access, extension autoloading and configuration changes turned off, memory and thread caps, and a

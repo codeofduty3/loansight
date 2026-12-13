@@ -7,6 +7,7 @@ real Router and the real success and failure callbacks.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -73,6 +74,7 @@ def test_shipped_config_matches_the_design():
     rs = cfg["router_settings"]
     assert (rs["timeout"], rs["num_retries"]) == (30, 2)
     assert rs["routing_strategy"] == "usage-based-routing-v2"  # the strategy that enforces rpm and tpm
+    assert rs["retry_policy"] == {"RateLimitErrorRetries": 0}  # at a limit: fall back, don't wait a minute
     assert rs["fallbacks"] == [{"llm-small": ["llm-small-fallback"]}, {"llm-large": ["llm-large-fallback"]}]
 
 
@@ -200,6 +202,26 @@ async def test_a_deployment_at_its_rpm_limit_hands_over_to_the_fallback(tmp_path
     await route(g, "t-r2")  # same minute: llm-small is at its limit
     assert [c["model"] for c in g.store.calls("t-r1")] == [SMALL]
     assert [c["model"] for c in g.store.calls("t-r2")] == [SMALL_FALLBACK]
+
+
+async def test_at_its_limit_with_no_fallback_a_call_fails_at_once(tmp_path):
+    """Issue P3: without the retry policy the router waits about 60 seconds for the limit to reset."""
+    cfg = config()
+    cfg["model_list"] = [cfg["model_list"][0]]  # llm-small only, no fallback
+    # Its own model: LiteLLM counts usage per deployment across routers, and other tests use SMALL.
+    cfg["model_list"][0]["litellm_params"] |= {"model": "groq/limit-test", "rpm": 1}
+    cfg["router_settings"] |= {
+        "routing_strategy": "usage-based-routing-v2",
+        "num_retries": 2,  # as shipped: other errors are still retried
+        "retry_policy": {"RateLimitErrorRetries": 0},
+        "fallbacks": [],
+    }
+    g = gateway(tmp_path, cfg)
+    await route(g, "t-r1")
+    started = time.perf_counter()
+    with pytest.raises(LLMUnavailable):
+        await route(g, "t-r2")
+    assert time.perf_counter() - started < 5
 
 
 async def test_schema_output_rejected_falls_back_to_json_mode(tmp_path, monkeypatch):

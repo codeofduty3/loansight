@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from loansight_api.config import get_settings
 from loansight_api.main import create_app
 from loansight_common.releases import parse_release
-from loansight_common.schemas import SCHEMA_VERSION, SERVING_TABLES
+from loansight_common.schemas import SCHEMA_VERSION, SERVING_TABLES, ColType, Column
 
 TEST_KEY = "test-key"
 
@@ -64,6 +64,30 @@ DEFAULT_REGISTRY = [
 
 RULE_THEN_MODEL = {1: "rule", 2: "model", 3: "model", 4: "model"}
 
+DEFAULTS = {
+    ColType.STRING: "x",
+    ColType.CODE: "x",
+    ColType.INT: 0,
+    ColType.DECIMAL: 0.0,
+    ColType.BOOL: False,
+    ColType.DATE: date(2000, 1, 1),
+    ColType.INTS: [0, 0, 0, 0],
+}
+
+
+def _default(col: Column):
+    if col.nullable:
+        return None
+    return col.values[0] if col.values else DEFAULTS[col.type]
+
+
+def insert(con: duckdb.DuckDBPyConnection, table: str, **values) -> None:
+    """One row of a serving table: the given values, a valid default in every other column."""
+    cols = SERVING_TABLES[table].columns
+    row = [values.pop(c.name) if c.name in values else _default(c) for c in cols]
+    assert not values, f"{table} has no columns {sorted(values)}"
+    con.execute(f'INSERT INTO "{table}" VALUES ({", ".join("?" * len(row))})', row)
+
 
 def build_serving(
     root: Path,
@@ -78,11 +102,12 @@ def build_serving(
 ) -> dict:
     """Write a small serving file under ``root/serving/{live}/`` and, by default, its ``current.json``.
 
-    Only the tables and columns the P1 endpoints read. Each release has two portfolio groups of
-    500 active loans and 6 payment-trouble loans, and 3 watchlist rows in each of tiers 1-4, ordered
-    as ``order`` says (tier 1 by the rule, tiers 2-4 by the model, by default). ``complete`` lists the
-    releases whose outcome window is closed; ``unscored`` those no model scored (``pd_calibrated``
-    null). Returns the pointer.
+    Every serving table is created, since the agents' MCP server opens only a file that has them all;
+    columns a test doesn't set get a valid default. Each release has two portfolio groups of 500
+    active loans and 6 payment-trouble loans, and 3 loans in each of tiers 1-4 (in ``watchlist`` and
+    ``listed_loans``), ordered as ``order`` says (tier 1 by the rule, tiers 2-4 by the model, by
+    default). ``complete`` lists the releases whose outcome window is closed; ``unscored`` those no
+    model scored (``pd_calibrated`` null). Returns the pointer.
     """
     order = RULE_THEN_MODEL if order is None else order
     live = served[-1]
@@ -91,15 +116,8 @@ def build_serving(
     db.parent.mkdir(parents=True, exist_ok=True)
     db.unlink(missing_ok=True)
     con = duckdb.connect(str(db))
-    con.execute(SERVING_TABLES["model_registry"].duckdb_ddl())
-    con.execute(
-        "CREATE TABLE watchlist (loan_id VARCHAR, release_month DATE, tier BIGINT, order_source VARCHAR, "
-        "pd_calibrated DOUBLE)"
-    )
-    con.execute(
-        "CREATE TABLE portfolio_summary (release_month DATE, property_state VARCHAR, active_loans BIGINT, "
-        "trouble_loans BIGINT, outcome_status VARCHAR)"
-    )
+    for table in SERVING_TABLES.values():
+        con.execute(table.duckdb_ddl())
     for row in DEFAULT_REGISTRY if registry is None else registry:
         cols = ", ".join(row)
         con.execute(
@@ -110,14 +128,28 @@ def build_serving(
         month = parse_release(r)
         status = "complete" if r in complete else "so_far"
         for state in ("CA", "TX"):
-            con.execute("INSERT INTO portfolio_summary VALUES (?, ?, 500, 6, ?)", [month, state, status])
+            insert(
+                con,
+                "portfolio_summary",
+                release_month=month,
+                property_state=state,
+                active_loans=500,
+                trouble_loans=6,
+                outcome_status=status,
+            )
         pd = None if r in unscored else 0.2
         for tier in (1, 2, 3, 4):
             for i in range(3):
-                con.execute(
-                    "INSERT INTO watchlist VALUES (?, ?, ?, ?, ?)",
-                    [f"L{tier}{i}", month, tier, order[tier], pd],
+                loan = {"loan_id": f"L{tier}{i}", "release_month": month, "tier": tier, "pd_calibrated": pd}
+                insert(
+                    con,
+                    "watchlist",
+                    **loan,
+                    rank=3 * tier - 2 + i,
+                    rank_in_tier=i + 1,
+                    order_source=order[tier],
                 )
+                insert(con, "listed_loans", **loan, payment_trouble=True, outcome_status=status)
     con.close()
     data = db.read_bytes()
     pointer = {

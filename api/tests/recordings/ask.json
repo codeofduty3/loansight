@@ -1,0 +1,21 @@
+{
+  "route": [
+    {
+      "route": "analyst",
+      "confidence": 0.95,
+      "reason": "The question asks for aggregate counts of loans per tier, which is answerable from the payment-trouble list data."
+    }
+  ],
+  "plan_sql": [
+    {
+      "sql": "SELECT tier, COUNT(*) AS loan_count\nFROM watchlist\nWHERE release_month = DATE '2025-12-01'\nGROUP BY tier\nORDER BY tier",
+      "rationale": "Count payment\u2011trouble loans per tier for the specified release."
+    }
+  ],
+  "narrate": [
+    {
+      "answer": "The watchlist for December 2025 contains three loans in each tier: tier\u202f1 has 3 loans, tier\u202f2 has 3 loans, tier\u202f3 has 3 loans, and tier\u202f4 has 3 loans.",
+      "caveats": null
+    }
+  ]
+}

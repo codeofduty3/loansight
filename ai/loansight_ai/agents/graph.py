@@ -42,6 +42,7 @@ from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
 from loansight_ai.responses import Citation, Driver, FlagExplanation
 from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
 from loansight_common.labels import OUTCOME_WINDOW_MONTHS
+from loansight_common.schemas import ServingPointer
 
 log = logging.getLogger(__name__)
 
@@ -178,6 +179,24 @@ class LoanSightAgents:
             }
         )
 
+    async def template_explanation(
+        self, trace_id: str, loan_id: str, release: str | None, warning: str
+    ) -> AgentState:
+        """The template explanation alone, without the LLM: the answer for an ``/explain`` that ran out
+        of time. A loan that can't be explained ends as in ``load_loan``."""
+        state: AgentState = {
+            "entry": "explain",
+            "loan_id": loan_id,
+            "release": release,
+            "trace_id": trace_id,
+            "route": "explainer",
+            "warnings": [warning],
+        }
+        state |= await self.load_loan(state)
+        if not state.get("flag"):
+            return state
+        return {**state, **self._template_explanation(state)}
+
     def mermaid(self) -> str:
         return self.graph.get_graph().draw_mermaid()
 
@@ -226,8 +245,16 @@ class LoanSightAgents:
         return {"next": nxt, "route": d.route, "warnings": state_w}
 
     # ================================================================== Portfolio Analyst
+    def _serving_sha(self) -> str | None:
+        """The SHA-256 in ``serving/current.json``: it changes when a new release is switched in."""
+        try:
+            return ServingPointer.model_validate_json(self.s.serving_pointer.read_text()).sha256
+        except (OSError, ValueError):
+            return None
+
     async def _schema_text(self) -> tuple[str, str, list[str], str]:
-        if self._schema is None:
+        sha = self._serving_sha()
+        if self._schema is None or (sha is not None and sha != self._schema[0]):
             ov = await self.data.call("schema_overview")
             if not ov.get("ok"):
                 raise RuntimeError(f"schema_overview failed: {ov.get('error_code')}: {ov.get('error')}")
@@ -341,7 +368,15 @@ class LoanSightAgents:
 
     async def check_narrative(self, state: AgentState) -> AgentState:
         r = state["sql_result"]
-        evidence = [r["rows"][: self.s.sql_rows_to_llm], state["question"], r["row_count"], DOMAIN_FACTS]
+        # The SQL counts as evidence: the narrator sees it, and its numbers (the release month, a DTI
+        # threshold) say what was asked. Without it nearly every answer naming the release was rewritten.
+        evidence = [
+            r["rows"][: self.s.sql_rows_to_llm],
+            state["question"],
+            r["row_count"],
+            r["sql_executed"],
+            DOMAIN_FACTS,
+        ]
         chk = check_output(state["answer"], evidence)
         if chk.ok:
             return {"next": END, "status": "answered", "grounded": True}

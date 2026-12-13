@@ -5,6 +5,10 @@ in a background task. A pointer with a new ``sha256`` is loaded beside the curre
 in only after it passes every check, so requests never see a half-loaded release and a bad pointer
 leaves the API on the release it had. Requests take ``state.current`` once and read through their
 own cursor; the previous file's connection closes when the last request using it lets go.
+
+The agents' MCP server reads a local ``current.json`` (``agents_pointer``): the configured pointer when
+it is local, else one written beside the downloaded file after each switch, so the agents move to a
+new release with the API and never download it again.
 """
 
 from __future__ import annotations
@@ -101,6 +105,14 @@ class ServingState:
             self._s3 = self._s3_client()
         return self._s3
 
+    @property
+    def agents_pointer(self) -> Path:
+        """The local ``current.json`` the agents read: the configured pointer, or for an ``s3://`` one,
+        ``current.json`` in the download folder, naming the file this API loaded."""
+        if self.is_s3:
+            return Path(self.settings.serving_cache_dir) / "current.json"
+        return Path(self.settings.serving_pointer)
+
     def s3_bucket(self) -> str | None:
         """The bucket /health checks: the setting, else the pointer's bucket, else none."""
         if self.settings.s3_bucket:
@@ -132,6 +144,11 @@ class ServingState:
             previous = self.current
             self.current = loaded
             self.last_error = None
+            if self.is_s3:
+                try:
+                    self._write_agents_pointer(loaded)
+                except OSError as exc:  # the agents stay on their release; the next switch retries
+                    log.warning("can't write the agents' serving pointer: %s", exc)
             log.info(
                 "serving release %s -> %s (%s)",
                 previous.pointer.live_release if previous else "none",
@@ -139,6 +156,15 @@ class ServingState:
                 pointer.sha256[:12],
             )
             return True
+
+    def _write_agents_pointer(self, loaded: ServingRelease) -> None:
+        """``current.json`` beside the downloaded file; its ``path`` is relative to the folder above,
+        as every pointer's is. Written then renamed, so the MCP server never reads half a file."""
+        target = self.agents_pointer
+        pointer = loaded.pointer.model_copy(update={"path": f"{target.parent.name}/{loaded.path.name}"})
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(pointer.model_dump_json(indent=2))
+        tmp.replace(target)
 
     def _read_pointer(self) -> ServingPointer:
         source = self.settings.serving_pointer

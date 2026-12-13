@@ -39,6 +39,7 @@ import litellm
 import yaml
 from litellm import Router
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.types.router import RetryPolicy
 from pydantic import BaseModel, ValidationError
 
 from loansight_ai.config import Settings
@@ -334,6 +335,7 @@ class LLMGateway:
                 timeout=rs.get("timeout"),
                 num_retries=rs.get("num_retries", 0),
                 routing_strategy=rs.get("routing_strategy", "simple-shuffle"),
+                retry_policy=RetryPolicy(**rs["retry_policy"]) if rs.get("retry_policy") else None,
             )
             if model_list
             else None

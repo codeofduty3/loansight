@@ -20,10 +20,13 @@ python -m pip install -q --upgrade pip
 
 if [ -f "$comp/pyproject.toml" ]; then
   args=()
-  # Install the shared package from the repo, not from PyPI.
-  if [ "$comp" != common ] && grep -q '"loansight-common' "$comp/pyproject.toml"; then
-    args+=(-e ./common)
-  fi
+  # Install the repo's own packages a component depends on from the repo, not from PyPI:
+  # common (the shared schemas), and ai (the agents, which the API runs).
+  for pkg in common ai; do
+    if [ "$comp" != "$pkg" ] && grep -q "\"loansight-$pkg" "$comp/pyproject.toml"; then
+      args+=(-e "./$pkg")
+    fi
+  done
   python -m pip install -q ${args[@]+"${args[@]}"} -e "./$comp[dev]"
 elif [ -f "$comp/requirements-dev.txt" ]; then
   python -m pip install -q -r "$comp/requirements-dev.txt"

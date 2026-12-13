@@ -10,7 +10,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
+from loansight_ai.api.routes import router as agent_router
+from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
+from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
 from loansight_api.health import health as run_health
 from loansight_api.models import Error, Health, ModelVersion, Release
@@ -44,6 +47,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     state = ServingState(settings, **app.state.serving_options)
     app.state.serving = state
+    # The agents behind /ask and /explain; loansight_ai's routes find them in app.state.ai.
+    app.state.ai = build_agents(settings, state.agents_pointer, llm=app.state.agents_llm)
     await asyncio.to_thread(state.refresh)
     task = asyncio.create_task(_refresh_forever(state, settings.serving_refresh_seconds))
     try:
@@ -52,13 +57,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        await app.state.ai.close()
         state.close()
 
 
-def create_app(**serving_options) -> FastAPI:
-    """``serving_options`` go to :class:`ServingState` (tests pass a fake ``s3_client``)."""
+def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAPI:
+    """``agents_llm`` replaces the agents' LLM gateway (tests replay recorded responses);
+    ``serving_options`` go to :class:`ServingState` (tests pass a fake ``s3_client``)."""
     app = FastAPI(title="LoanSight API", version=__version__, lifespan=lifespan)
     app.state.serving_options = serving_options
+    app.state.agents_llm = agents_llm
 
     @app.get(
         "/health",
@@ -101,6 +109,8 @@ def create_app(**serving_options) -> FastAPI:
     def model_registry(live: Annotated[ServingRelease, Depends(get_live)]) -> list[ModelVersion]:
         return read_registry(live.cursor())
 
+    # POST /ask and POST /explain (issue P3), with the operationIds in docs/api/openapi.yaml.
+    protected.include_router(agent_router)
     app.include_router(protected)
     return app
 

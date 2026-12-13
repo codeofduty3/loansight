@@ -138,6 +138,19 @@ async def test_ungrounded_narrative_falls_back_to_table(env):
     assert "12.34%" in llm.calls["narrate"][1]["user"]
 
 
+async def test_narrative_naming_the_release_needs_no_rewrite(env):
+    """The release year is in the SQL, not the rows: the answer passes the first time (issue P3)."""
+
+    def with_release(system, user):
+        out = first_row_answer(system, user)
+        return {"answer": out["answer"] + f" These counts are for June {LIVE[:4]}."}
+
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [with_release]})
+    s = await a.ask("active loans by state", "t-release")
+    assert (s["status"], s["grounded"]) == ("answered", True)
+    assert len(llm.calls["narrate"]) == 1
+
+
 async def test_guardrail_blocks_before_any_llm_call(env):
     a, llm = agents(env, {})
     s = await a.ask("What is the default rate by race?", "t-5")
