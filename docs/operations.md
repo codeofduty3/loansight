@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -12,6 +12,7 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 |---|---|
 | Run the pipeline on AWS for the first time, or load the whole history again | [First run on AWS](#first-run-on-aws): every step in order, on one list |
 | Start the processing instance for a later run or a test, then stop it | [Start, connect and stop](#start-connect-and-stop) |
+| Turn the daily start of the processing instance on or off | [Daily schedule](#daily-schedule) |
 | Run code from a branch that isn't merged | [Run another branch](#run-another-branch) |
 | Add or change a pipeline setting or secret | [Pipeline settings](#pipeline-settings) |
 | See what the pipeline is doing, or why it failed | [Read the logs](#read-the-logs) |
@@ -21,7 +22,7 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 
 ## Processing instance
 
-The processing instance is the EC2 machine that runs Airflow and Spark (`loansight-processing`, r6i.2xlarge: 8 vCPU, 64 GB; [`infra/processing.tf`](../infra/processing.tf)). It holds no code. On every boot the `loansight-pipeline` service pulls the pipeline image named in `/opt/loansight/pipeline/image-tag` from ECR (`loansight-pipeline`), writes the settings from Parameter Store into `.env` and starts Airflow and Spark ([`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl)). It costs about $0.50 an hour while it runs. The `daily_run` DAG stops it at the end of each day's run ([A new Fannie Mae release](#a-new-fannie-mae-release)); still stop it yourself when you finish a by-hand session, rather than waiting for that. It has no SSH port: you connect with Session Manager.
+The processing instance is the EC2 machine that runs Airflow and Spark (`loansight-processing`, r6i.2xlarge: 8 vCPU, 64 GB; [`infra/processing.tf`](../infra/processing.tf)). It holds no code. On every boot the `loansight-pipeline` service pulls the pipeline image named in `/opt/loansight/pipeline/image-tag` from ECR (`loansight-pipeline`), writes the settings from Parameter Store into `.env` and starts Airflow and Spark ([`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl)). It costs about $0.50 an hour while it runs. EventBridge Scheduler can start it every day at 06:00 UTC ([Daily schedule](#daily-schedule)), and the `daily_run` DAG stops it at the end of each day's run ([A new Fannie Mae release](#a-new-fannie-mae-release)); still stop it yourself when you finish a by-hand session, rather than waiting for that. It has no SSH port: you connect with Session Manager.
 
 **Where each command runs.** Every step below starts with one of these:
 
@@ -233,7 +234,7 @@ Check: the gold tables have one folder per quarter-end, 30 for `r-2026Q2` (`rele
 aws s3 ls s3://damg7245-codeofduty3/loansight/gold/loan_snapshots/
 ```
 
-If a step fails, the error is in the logs ([Read the logs](#read-the-logs)): `/loansight/processing` and, once I2 turns on remote task logs, `/loansight/airflow-tasks`. [Backfill](#backfill) says how to rerun quarters that failed.
+If a step fails, the error is in the logs ([Read the logs](#read-the-logs)): `/loansight/airflow-tasks` for each task's own log and `/loansight/processing` for the Airflow and Spark containers. [Backfill](#backfill) says how to rerun quarters that failed.
 
 ### Start, connect and stop
 
@@ -293,6 +294,28 @@ For any run or test after the first: start the instance, open a shell, then stop
 
 Check: the last command prints `stopped`.
 
+### Daily schedule
+
+EventBridge Scheduler starts the processing instance every day at 06:00 UTC (1:00 AM EST) through the schedule `loansight-processing-daily` ([`infra/schedule.tf`](../infra/schedule.tf)). The pipeline starts by itself when the instance boots, and `daily_run` stops the instance at the end of every run, including the runs that find no new release ([A new Fannie Mae release](#a-new-fannie-mae-release)). The schedule's role, `loansight-scheduler`, can only start the processing instance. If the instance is already running at 06:00, for example for a long manual run, the start does nothing.
+
+The schedule was created **off** (`processing_schedule_enabled = false` in [`infra/variables.tf`](../infra/variables.tf)) and stays off until someone turns it on, because before D7's `daily_run` ([#19](https://github.com/codeofduty3/loansight/issues/19)) nothing stopped the instance and each scheduled start would have left it running all day. Now that `daily_run` is merged, it is safe to turn on. You need admin credentials for Terraform.
+
+1. **Laptop.** Set `processing_schedule_enabled = true` in `infra/terraform.tfvars` (`false` turns it off again).
+
+2. **Laptop.** Apply. The plan changes only the schedule's `state`.
+
+   ```bash
+   cd infra && terraform apply
+   ```
+
+3. **Laptop.** Check the schedule and its state.
+
+   ```bash
+   aws scheduler get-schedule --name loansight-processing-daily --query '[State,ScheduleExpression,ScheduleExpressionTimezone]' --output text
+   ```
+
+Check: the last command prints `ENABLED`, `cron(0 6 * * ? *)` and `UTC`. After 06:00 UTC, `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text` shows `running` (or `stopped` again once a run has finished).
+
 ### Run another branch
 
 The instance runs the image whose tag is in `/opt/loansight/pipeline/image-tag`. A new instance starts with `staging`; after that it keeps whatever tag was last written, which may be someone else's branch. Check it each time you start the instance.
@@ -333,6 +356,7 @@ The pipeline's settings and secrets live in SSM Parameter Store, one parameter p
 | `/loansight/pipeline/FANNIE_TOKEN_URL`, `FANNIE_TOKEN_SCOPE`, `FANNIE_API_BASE`, `FANNIE_LIST_PATH`, `FANNIE_FILE_URL_PATH`, `FANNIE_EXTRA_HEADERS` | `String` | The other Fannie Mae API values, as on your PC |
 | `/loansight/pipeline/AIRFLOW_JWT_SECRET` | `SecureString` | Any long random string |
 | `/loansight/pipeline/SPARK_*` | `String` | Sizes for the instance, when the template's PC sizes are too small |
+| `/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER`, `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID`, `AIRFLOW_CONN_AWS_DEFAULT` | `String` | Set by Terraform ([`infra/logs.tf`](../infra/logs.tf)), not by hand: they send Airflow's task logs to `/loansight/airflow-tasks` ([Read the logs](#read-the-logs)). Change them in `logs.tf`; a `put-parameter` would be undone by the next `terraform apply` |
 | Any other variable in the template | `String` | Only to change its value |
 
 `S3_BUCKET=damg7245-codeofduty3` and `S3_ROOT=loansight` come from the template. Don't set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `S3_ENDPOINT_URL`: the instance uses its role. A value can't contain a single quote or a line break; the service stops with an error if one does.
@@ -365,12 +389,12 @@ To remove a setting, so the template's value applies again: `aws ssm delete-para
 
 ### Read the logs
 
-Every container on both instances sends its output to CloudWatch, one stream per container, and Airflow sends its task logs there too ([`infra/logs.tf`](../infra/logs.tf)). The logs are kept 30 days and can be read while an instance is stopped. You need to be in `loansight-developers`.
+Every container on both instances sends its output to CloudWatch, one stream per container, and Airflow sends each task's log there too ([`infra/logs.tf`](../infra/logs.tf)). Airflow's remote logging is turned on by four settings Terraform puts in Parameter Store ([Pipeline settings](#pipeline-settings)), so it works only on the processing instance; on your PC task logs stay in `pipeline/logs/`. Airflow uploads a task's log when the task finishes; the Airflow UI shows the CloudWatch copy, and the scheduler container's stream in `/loansight/processing` shows a task while it runs. The logs are kept 30 days and can be read while an instance is stopped. You need to be in `loansight-developers`.
 
 | Log group | Holds |
 |---|---|
 | `/loansight/processing` | Airflow, Spark and Postgres containers on the processing instance |
-| `/loansight/airflow-tasks` | Airflow task logs, one stream per task try (I2 turns this on) |
+| `/loansight/airflow-tasks` | Airflow task logs, one stream per task try, named after the DAG, run, task and try (`dag_id=…/run_id=…/task_id=…/attempt=1.log`) |
 | `/loansight/api` | Caddy and the `api-production` and `api-staging` containers |
 
 1. **Laptop.** Follow a group live, for example during a run. Set `AWS_REGION` first, as in [Start, connect and stop](#start-connect-and-stop) step 1.
@@ -383,6 +407,16 @@ Every container on both instances sends its output to CloudWatch, one stream per
 
    ```bash
    aws logs tail /loansight/api --since 1d --filter-pattern ERROR
+   ```
+
+3. **Laptop.** Read one task's log. List the newest streams of a DAG (each stream is one try of one task), then print one.
+
+   ```bash
+   aws logs describe-log-streams --log-group-name /loansight/airflow-tasks --log-stream-name-prefix dag_id=fannie_release/ --query 'logStreams[-5:].logStreamName' --output text | tr '\t' '\n'
+   ```
+
+   ```bash
+   aws logs get-log-events --log-group-name /loansight/airflow-tasks --log-stream-name '<stream name>' --query 'events[].message' --output text
    ```
 
 On the instance itself, `docker compose logs` still shows recent output from Docker's capped local copy.

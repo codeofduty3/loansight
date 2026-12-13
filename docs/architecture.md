@@ -1,6 +1,6 @@
 # Architecture
 
-**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow with R2/R5); the other sections are filled in as their issues land
+**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow with R2/R5); the other sections are filled in as their issues land
 
 How the parts of LoanSight fit together and where each one runs.
 
@@ -44,7 +44,7 @@ so it ends by stopping the instance, whatever happened before.
 
 | DAG | Trigger | Tasks, in order | Runs on |
 |---|---|---|---|
-| `daily_run` | `@daily`; runs when the instance wakes (EventBridge daily at 06:00 UTC once I2, #39, lands) | `run_fannie_release` (trigger and wait) and `rag_refresh` side by side → `stop_instance` (`all_done`; waits for other work to go quiet, idle sensors don't count; off AWS it does nothing) | Processing instance |
+| `daily_run` | `@daily`; runs when the instance wakes (EventBridge daily at 06:00 UTC once `processing_schedule_enabled` is turned on; [operations: Daily schedule](operations.md#daily-schedule)) | `run_fannie_release` (trigger and wait) and `rag_refresh` side by side → `stop_instance` (`all_done`; waits for other work to go quiet, idle sensors don't count; off AWS it does nothing) | Processing instance |
 | `fannie_release` | Triggered by `daily_run`; by hand with the `release` param for the backfill and reruns | `choose_mode` → `detect_release` → `list_quarters` → `download_zip` → `gate_layout` → `spark_to_silver` → `write_manifest` → `gold_release_month` → `build_gold_auto` → `record_gold_auto` (and `cleanup_local`); param path: `build_gold` → `record_gold` | Processing instance |
 | `hmda_bronze` | `@daily`, on its own: an hourly sensor inside the run checks the CFPB API, and the DAG retriggers itself after a load | `wait_for_new_hmda` → `download_state` → `spark_bronze` → `write_manifests` → `spark_silver` → `spark_gold` → `write_context_manifests` → `resume_watching` | Processing instance |
 | `train_stack` | By hand | `sample_quarters` → `fetch_hmda_rates` → `spark_train_stack` → `report` → `publish_to_s3` | Dev stack |
@@ -84,13 +84,14 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 | IAM policy and group | `LoansightDevelopers`, `loansight-developers` | List, read and write under `loansight/` (no writes to `tfstate/`, no deletes in `dvc/`); start, stop and Session Manager (shell or port forward) on the processing instance; push `loansight-pipeline` to test a branch | [`infra/iam.tf`](../infra/iam.tf) |
 | Group memberships | `kahanjash15`, `jsepulveda1818` (`developer_users`) | Kahan and Julio, in both groups. The IAM users themselves aren't managed here | [`infra/iam.tf`](../infra/iam.tf) |
 | CloudWatch log groups | `/loansight/api`, `/loansight/processing` | Every container's output on each instance, one stream per container (`api-production`, `caddy`, `airflow-scheduler`, …). Docker's `awslogs` driver sends it (`/etc/docker/daemon.json`, written on first boot) and keeps only a small capped local copy, so logs can't fill a disk. Kept `log_retention_days` (30) | [`infra/logs.tf`](../infra/logs.tf) |
-| CloudWatch log group | `/loansight/airflow-tasks` | Airflow task logs, one stream per task try, readable while the processing instance is off. Airflow writes them itself through remote logging, set up in I2 | [`infra/logs.tf`](../infra/logs.tf) |
+| CloudWatch log group | `/loansight/airflow-tasks` | Airflow task logs, one stream per task try, readable while the processing instance is off. Airflow writes them itself through remote logging | [`infra/logs.tf`](../infra/logs.tf) |
 | IAM policies | `LoansightApiLogs`, `LoansightProcessingLogs`, `LoansightDevelopersLogs` | The API role writes `/loansight/api`; the processing role writes `/loansight/processing` and `/loansight/airflow-tasks`; `loansight-developers` reads all three | [`infra/logs.tf`](../infra/logs.tf) |
 | SSM parameters | `/loansight/pipeline/*` | The pipeline's settings and secrets, one per `.env` variable. Set by the team, not by Terraform, so the values stay out of its state | [`docs/operations.md`](operations.md#pipeline-settings) |
+| SSM parameters | `/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING`, `…REMOTE_BASE_LOG_FOLDER`, `…REMOTE_LOG_CONN_ID`, `AIRFLOW_CONN_AWS_DEFAULT` | The one set Terraform writes: plain settings, no secrets. They turn on Airflow's remote logging to `/loansight/airflow-tasks` with the instance role (`aws_default` has no keys) | [`infra/logs.tf`](../infra/logs.tf) |
 | IAM policies | `LoansightProcessingParameters`, `LoansightDevelopersParameters` | The processing role reads `/loansight/pipeline/*` to write `.env` on every start; `loansight-developers` reads and writes it | [`infra/parameters.tf`](../infra/parameters.tf) |
 | Budget | `loansight-monthly` | Email to `alert_email` when actual monthly cost passes 80% of `budget_limit_usd` ($60, so $48) | [`infra/budget.tf`](../infra/budget.tf) |
-
-The EventBridge schedule that starts the processing instance every day is I2 (`infra/schedule.tf`, not built yet).
+| EventBridge schedule | `loansight-processing-daily` | `cron(0 6 * * ? *)` in UTC, no flexible window; calls EC2 `StartInstances` on the processing instance, retried up to 3 times within an hour. Created off; safe to turn on (`processing_schedule_enabled`) now that D7's `daily_run` stops the instance | [`infra/schedule.tf`](../infra/schedule.tf) |
+| IAM role | `loansight-scheduler` | EventBridge Scheduler assumes it (only from this account) to start the processing instance and nothing else | [`infra/schedule.tf`](../infra/schedule.tf) |
 
 | Proposal | As built | Why |
 |---|---|---|
@@ -100,6 +101,7 @@ The EventBridge schedule that starts the processing instance every day is I2 (`i
 | Processing instance and its role in I2 | In I1 | Julio needed the pipeline on AWS for D2 (#14) before I2; I2 keeps the schedule and the end-to-end run |
 | Docker Compose with Airflow and Spark on the processing instance; the prototype ran it from a copy of the code | It runs a released image: CI builds `loansight-pipeline` with the code inside, and the instance pulls a tag | Each run is tied to one commit (`sha-<commit>`), the instance needs no git or build, and rolling back is changing the tag |
 | Processing disk 200 GB gp3 | 150 GB gp3 | Estimated peak about 75 GB before Spark's temporary files (unmeasured): OS and image about 8 GB, all 30 zips 16.7 GB and the two largest quarters unzipped about 50 GB (D2, Dec 8 2026). A disk can grow but never shrink, so it starts below 200 and grows if a run needs it |
+| Weekly EventBridge schedule (Mondays) | Daily at 06:00 UTC, created off (`processing_schedule_enabled`) | The team moved to a daily check for a new Fannie Mae release. Off until D7's `daily_run` stops the instance, so no scheduled start leaves it running all day |
 | Airflow task logs to S3 (`logs/airflow/`); container output not planned | Airflow task logs and every container's output on both instances go to CloudWatch | One place to read and search every log (console, `aws logs tail`, Logs Insights), readable while the processing instance is off, and Docker no longer keeps uncapped log files that could fill a disk |
 | Pipeline credentials as environment variables on the instance | Parameter Store parameters under `/loansight/pipeline/`; the instance writes `.env` from them on every start | Secrets are kept encrypted (`SecureString`, free on the standard tier), the team changes a setting without opening a shell on the instance, and a rebuilt instance gets its settings back without anyone copying a file |
 | Team access not listed | `loansight-developers` group | Kahan and Julio work on the bucket and the processing instance without admin rights |
