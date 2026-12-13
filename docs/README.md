@@ -8,6 +8,7 @@
 | [Agents](agents.md) | Router, agents, MCP tools, RAG, guardrails, fallbacks | Kahan |
 | [Evaluation](evaluation.md) | The 14-release check, fairness, LLM evaluation, KPIs | Dany, Kahan |
 | [Operations](operations.md) | Deploy, rollback, a new release, backfill, secrets, costs | Dany, Julio |
+| [Backfill run report (AWS)](backfill-aws-report.md) | The Dec 13 2026 backfill on the processing instance: timings, resource use, why gold ran slower than on dev, cost, recommendations | Dany |
 | [Token and cost report](cost-report.md) | LLM tokens and cost, AWS costs | Kahan |
 | [API spec](api/openapi.yaml) | OpenAPI 3.1 contract, published at [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app). **This is the staging spec, the contract we are building against. It switches to the production link after release.** | Dany, Kahan |
 | [Images](images/) | Architecture diagram (draw.io source, PNG, SVG) and app wireframes | |
