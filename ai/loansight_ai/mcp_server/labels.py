@@ -39,6 +39,12 @@ _NUM: dict[str, Callable[[Any], str]] = {
     "late_months_12m": lambda v: f"Late {v} of the last 12 months",
     "months_since_last_late": lambda v: f"Last late {v} months ago",
     "months_since_forbearance": lambda v: f"Last forbearance {v} months ago",
+    # Inputs of the payment-trouble model L_trouble_v2 (docs/model.md 4.2.1) that appear as drivers
+    "tier": lambda v: f"Tier {v}",
+    "consec_late": lambda v: f"Late {v} months in a row",
+    "worst_dq_12m": lambda v: f"Up to {v} payments behind in the last 12 months",
+    "cures_36m": lambda v: f"Caught up {v} times in the last 3 years",
+    "forb_months_12m": lambda v: f"Forbearance {v} of the last 12 months",
 }
 
 

@@ -1,6 +1,6 @@
 # Model and the payment-trouble list
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, the order check and the review queue are **planned** (Sections 6.2–8). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the review queue, the confirmation (rule 0) and fairness are **planned** (Sections 6.3 and 8). The pipeline does not call the model yet (D7). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
@@ -274,9 +274,9 @@ Loans 90+ days late are in tier 1 only if they are in forbearance; otherwise the
 
 **Reported, not adopted.** Tier 4 loans with 4+ late months that were late last month default at 20.0% (19.6–20.5), as often as tier 2 and more than tier 3's 8.4%. Moving them up between tiers 2 and 3 adds 494 defaults to the whole list's top 25% (113,840 against 113,346) and none to its top 10%. It changes the tiers, `tier_reason` and the API's tier values, so it needs its own issue.
 
-### 6.2 Order inside a tier: the rule or the model (planned)
+### 6.2 Order inside a tier: the rule or the model
 
-Each tier is ordered either by the r2 rule order (6.1) or by the model's probability of default, highest first (ties by `loan_id`). Any tier can use either. At each release the **order check** picks one per tier (Section 7.2, step 5; Section 8, rule 2), and the list, the API and the app show which one each tier used.
+Each tier is ordered either by the r2 rule order (6.1) or by the model's probability of default, highest first (ties by `loan_id`): `loan_scores.rank_in_tier`. Any tier can use either. At each release the **order check** picks one per tier (Section 7.2, step 5; Section 8, rule 2): `retrain.order_sources` in [`risk/loansight_risk/retrain.py`](../risk/loansight_risk/retrain.py) returns `rule` or `model` for each tier, which becomes `watchlist.order_source` (R5), so the list, the API and the app show which one each tier used.
 
 **Evidence: model against the r2 order at a queue of 50 per tier.** Defaults per 100 loans in each tier's first 50 on full data (the sample's first 10), rule / model, with the releases where the model was ahead. Model `L_trouble_v2`, walk-forward retraining, 20% sample, 14 releases from March 2022 to June 2025, run on 2026-12-11. Releases up to December 2023 were scored by models whose training window includes 2020; from March 2024 the windows start in 2021, as every later release's will:
 
@@ -295,24 +295,35 @@ Source: [`risk/analysis/queue_v2_r2/`](../risk/analysis/queue_v2_r2/README.md); 
 
 In each tier, the **50 highest-ranked loans with no review yet**, in the tier's order at that release. An analyst confirms or dismisses each one; a reviewed loan leaves the queue and the next one takes its place. Confirmed loans are tracked on their own page with their tier, rank and probability at the time. A queue of 50 is the size the order check and rule 0 judge.
 
-## 7. How the model is trained (planned)
+## 7. How the model is trained
 
 ### 7.1 One fit
 
-1. **Training rows:** every payment-trouble (R9) loan-release in the 8 training releases, with its `y`. No sampling: R9 loans are about 4% of loan-releases.
-2. **Fit:** `SimpleImputer(median)` → `StandardScaler` → `LogisticRegression(max_iter=3000)` for each `C` in {0.01, 0.1, 1.0}.
-3. **Choose `C`:** the one with the best PR-AUC on the held-out release's loans in tiers 1, 2 and 4, as tested.
-4. **Calibrate:** Platt scaling on the model's log-odds, fit on the held-out release's R9 loans. It does not change the order; the app shows the calibrated probability.
-5. **Score:** every R9 loan in the release being scored.
+**Where it lives:** [`risk/loansight_risk/model.py`](../risk/loansight_risk/model.py): `fit` and the `Model` class. Tests: [`risk/tests/test_model.py`](../risk/tests/test_model.py).
+
+1. **Training rows:** every payment-trouble (R9) loan-release in the 8 training releases, with its `y` (`loan_outcomes.default_next_12m`). No sampling: R9 loans are about 4% of loan-releases. `retrain.trouble_rows` selects them with the R9 and tier SQL of `rules.py`, and refuses a row whose outcome is not `complete`.
+2. **Inputs:** `model.design_matrix` builds Sections 4.1, 4.2 and 4.2.1 from `gold.loan_snapshots` columns and the tier. Category levels are those seen in the training rows, compared as text; a level not seen in training is all zeros. A missing credit score is left to the imputer in `min_score` and counts as 700 in `t1_score`.
+3. **Fit:** `SimpleImputer(median)` → `StandardScaler` → `LogisticRegression(max_iter=3000)` for each `C` in {0.01, 0.1, 1.0}. The imputer keeps a column that is empty in training (`keep_empty_features`), so the columns never shift.
+4. **Choose `C`:** the one with the best PR-AUC on the held-out release's loans in tiers 1, 2 and 4, as tested; on a tie, the smaller `C`.
+5. **Calibrate:** Platt scaling, `pd_calibrated = 1 / (1 + exp(−(calib_a × log-odds + calib_b)))`, fit by maximum likelihood (Newton's method) on every R9 loan of the held-out release. It does not change the order; the app shows the calibrated probability. `fit` also returns the held-out release's mean probability before and after calibration, its default rate, and the Brier score before and after ([`evaluation.md` Calibration](evaluation.md#calibration)).
+6. **Score:** every R9 loan in the release being scored (`retrain.score_trouble_loans`, Section 7.2).
+
+**The model file.** `Model.save` writes `models/{model_version}/model.json`: plain JSON, no pickle. It holds the design columns, the gold column behind each one, the category levels, the imputer's medians, the scaler's means and scales, the coefficients and intercept, `C`, `calib_a` and `calib_b`, and the releases used. `Model` scores from these with numpy only, so loading a model runs no code and does not depend on the scikit-learn version; a test checks it gives scikit-learn's probabilities.
+
+**Drivers.** `loan_scores.top_drivers` holds a loan's three largest coefficient × standardized value terms, largest first, so the first drivers are what raises the probability most. Each term is summed per `gold.loan_snapshots` column: the one-hot columns of `property_state` are one driver, the late-month bands are `late_months_12m`, `ltv_now` counts as `orig_ltv`, `t1_score` as `credit_score`, and the tier one-hot as `tier`. The terms plus the intercept equal the log-odds exactly (tested), and the agents label each driver with the loan's own value of that column.
 
 | Proposal | As built | Why |
 |---|---|---|
 | Train on every eligible loan (1-in-8 sample); use only the ranking of clean-record loans | Train on payment-trouble loans only; score them | The model now orders loans inside the tiers. A model trained on every loan with origination inputs (`O_all`) held fewer defaults than the r2 order in the top 10% of every tier (tier 1: 5,846 against 6,210; tier 2: 6,140 against 6,637; tier 4: 6,867 against 11,488; [`within_tier_v2_r2_results.txt`](../risk/analysis/queue_v2_r2/within_tier_v2_r2_results.txt)) |
 | Inputs 4.1–4.2 | Plus the six changes in 4.2.1 | Round 2: `L_trouble_v2`'s top 10% held more defaults than `L_trouble`'s (the same model without them) in every tier (tier 2: 8,214 against 6,598) |
+| Platt scaling on half of the test vintages, evaluated on the other half (AI spec 4.1) | Fit on every R9 loan of the held-out release, which also chooses `C` and runs both checks | One held-out release per retrain; Section 10, "Still open" 1 |
+| Drivers per one-hot column | Summed per `gold.loan_snapshots` column, three largest first | One driver per fact the analyst can see on the loan (AI spec 4.1 sums one-hot columns the same way) |
 
 ### 7.2 Retraining each release (walk-forward)
 
 A release's outcome is complete 12 months after its data-as-of month, so the model for release _R_ can learn only from releases at or before _R_ − 12 months.
+
+**Where it lives:** [`risk/loansight_risk/retrain.py`](../risk/loansight_risk/retrain.py). `retrain(release, snapshots, outcomes, current, registry=…)` runs steps 1–5 and returns the refit, the model in use and the `model_registry` row; `score_trouble_loans` writes `loan_scores`; `order_sources` gives each tier's order. They read `gold.loan_snapshots` and `gold.loan_outcomes` as DataFrames or as any DuckDB source (`read_parquet(…)`), loading only the R9 rows of the 9 releases needed. Tests: [`risk/tests/test_retrain.py`](../risk/tests/test_retrain.py).
 
 At each release _R_:
 
@@ -322,6 +333,19 @@ At each release _R_:
 4. **Champion and challenger:** the refit replaces the current model only if its top 10% of tiers 1, 2 and 4 on the held-out release holds at least as many defaults as the current model's (Section 8, rule 1), as tested.
 5. **Order check:** for each tier, compare the first 50 by the model in use with the first 50 by the rule on the held-out release, and record both counts. The tier uses the model at release _R_ if, summed over the latest 4 order checks (this release's and the 3 before it), the model's first 50 held more defaults than the rule's; otherwise, or on a tie, the rule. Four checks keep a tier from switching on one release's noise (Section 8, rule 2).
 6. **Record:** each score with its model version in `loan_scores`; each retrain, its held-out results and each tier's order check in `model_registry`; each tier's order at _R_ (`rule` or `model`) with the list.
+
+**As built, step by step:**
+
+| Step | What the code does |
+|---|---|
+| Model version | `{R}_r{n}`, where _n_ counts the retrains of release _R_ in `model_registry` (`2026-06_r1`; a rerun is `2026-06_r2`). `artifact_path` is `{artifact root}/{model_version}/` |
+| Champion check | Defaults in the top 10% (rounded) of each of tiers 1, 2 and 4 by the refit and by the model in use, on the held-out release, summed: `holdout_top_defaults_model` and `holdout_top_defaults_current`. The refit is promoted if it holds at least as many, or if no model is in use yet (`holdout_top_defaults_current` null). `decision_reason` gives both counts |
+| Order check | On the held-out release, defaults in each tier's first 50 by the **model in use after the champion check** and by the r2 rule order: `order_defaults_model` and `order_defaults_rule`, tiers 1–4 in order |
+| Each tier's order at _R_ | `order_sources(registry, R)` sums those over the latest 4 held-out releases up to _R_'s, using the last retrain of each. Until 4 checks exist, it sums the ones there are; with none, every tier uses the rule |
+| Partial outcomes | Training and held-out rows must have `outcome_status = complete`, or `retrain` stops with the releases named |
+| The file | `retrain` does not write files. The caller saves the refit (`result.refit.save(…)`); only a promoted refit is ever loaded to score |
+
+The held-out metrics that have no `model_registry` column (Brier score before and after calibration, held-out row count) are in the result's `metrics`.
 
 | Release _R_ | Held out | Training releases | Outcome status in the app |
 |---|---|---|---|
@@ -333,6 +357,50 @@ At each release _R_:
 
 **Why replay starts in March 2022.** Our loans start in 2019, so March 2022 is the first release with eight earlier releases of complete outcomes plus a held-out one. Training windows for releases up to December 2023 include 2020; from March 2024 they do not, and the model did better from then on (Section 6.2).
 
+### 7.3 Check on the 20% sample
+
+Does `retrain.py`, run release by release as the pipeline will run it, give the results the model was chosen on? Yes: on the 20% sample it reproduces the queue-sized test in [`risk/analysis/queue_v2_r2/`](../risk/analysis/queue_v2_r2/README.md) within noise, and the order check picks each tier's order from it.
+
+**Where it lives:** [`risk/analysis/retrain_walk_forward.py`](../risk/analysis/retrain_walk_forward.py), run on 2026-12-13. Output in [`retrain_walk_forward_results.txt`](../risk/analysis/retrain_walk_forward_results.txt); one row per release and tier in [`retrain_walk_forward.csv`](../risk/analysis/retrain_walk_forward.csv); the 14 `model_registry` rows in [`retrain_walk_forward_registry.csv`](../risk/analysis/retrain_walk_forward_registry.csv).
+
+**How it works:**
+
+1. **Data:** gold-shaped `loan_snapshots` and `loan_outcomes` rows built from the 20% sample with the definitions in `common/loansight_common` (windows _t_ − 35 to _t_, `cures_36m` reaching _t_ − 36, the lower credit score, blank when both are). Only payment-trouble rows are kept, since `retrain` reads nothing else: 1,541,732 loan-releases from March 2019 to June 2025.
+2. **Walk-forward:** for each of the 14 releases from March 2022 to June 2025, `retrain.retrain` with the model in use and the registry so far, then `score_trouble_loans` on the release. Training rows run from 187,113 (March 2022) to 618,305 (June 2025).
+3. **Compare:** each tier's first 10 on the sample stands in for the full data's first 50, as in `queue_v2_r2/`. The order check also uses 10 (`queue_size=10`).
+
+**Defaults in each tier's first 10, summed over the 14 releases** (this run / `queue_v2_r2`, 2026-12-11):
+
+| Tier | Rule order | Model | Releases the model is ahead | Order the check chose | Releases it chose the model |
+|---|---|---|---|---|---|
+| 1 | 127 / 127 | 95 / 94 | 2 / 2 | 127 | 0 of 14 |
+| 2 | 49 / 49 | 78 / 71 | 10 / 8 | 78 | 14 of 14 |
+| 3 | 38 / 38 | 55 / 53 | 7 / 9 | 47 | 9 of 14 |
+| 4 | 35 / 35 | 50 / 56 | 8 / 9 | 46 | 11 of 14 |
+| All | 249 | 278 | | **298** | |
+
+- **The rule order is identical**, so `retrain.trouble_rows` gives the same tiers and rule ranks as the earlier script.
+- **The model moved by 1 to 7 defaults a tier.** Each total covers 140 loans, so chance alone gives about ±6. The likely cause is the feature definitions: the earlier script used its own SQL (a 37-month window for `ever_late` and `ever_forb`, 9999 for a missing credit score), this run the gold definitions.
+- **The order the check chose** caught 298 defaults, against 249 for the rule everywhere and 278 for the model everywhere. In the 6 releases trained without 2020 (March 2024 on): 154, against 108 and 155.
+- **Champion check:** every refit was promoted (14 of 14), as in `queue_v2_r2/`. `C` was 0.01 for March 2022 – March 2023, then 0.1 or 1.0, and 1.0 from December 2024.
+
+**Tier 3 in the C choice and champion check.** Tier 3 (forbearance, not late now) defaulted at 4.6% in 2021, when forbearance was given widely under the CARES Act, and at about 14% in 2023–2024 ([`tier_order_results.txt`](../risk/analysis/tier_order_results.txt)), so we reran the walk-forward with all four tiers judged (`JUDGED_TIERS=1234`, [`retrain_walk_forward_t1234_results.txt`](../risk/analysis/retrain_walk_forward_t1234_results.txt), same day). Nothing changed: the same `C` at every release, every refit promoted, and the same defaults in every tier's first 10. Judging tier 3 can matter only in a release where it flips the champion decision, which did not happen on the sample. The code keeps tiers 1, 2 and 4, as tested.
+
+**What each input carries.** Mean absolute contribution (coefficient × standardized value) per input, as a share of the total, on the 85,301 payment-trouble loans of June 2025 ([`input_shares.py`](../risk/analysis/input_shares.py), [`input_shares_results.txt`](../risk/analysis/input_shares_results.txt), 2026-12-13). The model has 36 inputs and 170–176 design columns (109 of them servicer and state levels). Largest and smallest, for the first model trained without 2020 and the last:
+
+| Input | `2024-03_r1` | `2025-06_r1` |
+|---|---|---|
+| `months_since_last_late` | 16.3% | 13.9% |
+| `tier` | 11.5% | 10.9% |
+| `worst_dq_12m` (4.2.1) | 8.3% | 8.4% |
+| `credit_score` | 8.8% | 6.6% |
+| `consec_late` (4.2.1) | 1.5% | 0.5% |
+| `rate_change`, `high_balance`, `orig_upb`, `special_eligibility`, `ever_late_3y` | 0.1–0.5% each | 0.0–0.2% each |
+
+Correlated inputs split their weight (`orig_ltv` and `orig_cltv`; `has_co_borrower` and `num_borrowers`), so a small share does not prove an input useless. Whether to drop inputs is open (Section 10).
+
+**Limits.** The sample is the one `L_trouble_v2` and r2 were chosen on; the confirmation on loans outside it is rule 0 (R4). The order check here judges 10 loans a tier, so a tier's order rests on few defaults.
+
 ## 8. Evaluation and decision rules (planned)
 
 Every comparison gives the model and the rule the **same number of loans** from the same tier and reports defaults among them per 100 loans, alongside the tier's own default rate (a random pick).
@@ -343,8 +411,8 @@ Every comparison gives the model and the rule the **same number of loans** from 
 | Out of time, unusual training period: train 2019, test 2021 | Done (notebook 08) |
 | Order inside a tier, model against the r2 order, at queues of 50 to 1,000, 20% sample, 14 releases | Done (Section 6.2) |
 | **Confirmation (rule 0):** the replay March 2022 – June 2025 on loans outside the 20% sample, each tier ordered as the order check would have chosen | Before the live release (issue R4) |
-| Order check per tier | Each release |
-| Calibration: mean predicted against actual, Brier score, before and after calibration, on R9 loans | Each release |
+| Order check per tier | Each release (`retrain.retrain`; on the sample, Section 7.3) |
+| Calibration: mean predicted against actual, Brier score, before and after calibration, on R9 loans | Each release (`model.fit`; on the sample, [`evaluation.md` Calibration](evaluation.md#calibration)) |
 | Fairness: flag rate of the list and of each queue, and precision of each queue, by state and by HMDA metro band (minority applicant share, and share of applicants 62 or older; thirds of metros); reported, not used as inputs | Each release |
 
 **Decision rules (fixed on 2026-12-11, before the confirmation runs):**
@@ -356,7 +424,14 @@ Every comparison gives the model and the rule the **same number of loans** from 
 
 ## 9. Pipeline and notebooks
 
-**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"): `build_snapshot` → `update_outcomes` → `dq_gold` → `rules_and_tiers` and `retrain_model` → `champion_check` → `score_trouble_loans` → `order_check` → `build_watchlist` → `fairness_report` → `export_serving`. Each task calls a function in `risk/loansight_risk/`, so the task names can be wired before the functions are finished.
+**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"): `build_snapshot` → `update_outcomes` → `dq_gold` → `rules_and_tiers` and `retrain_model` → `champion_check` → `score_trouble_loans` → `order_check` → `build_watchlist` → `fairness_report` → `export_serving`. Each task calls a function in `risk/loansight_risk/`, so the task names can be wired before the functions are finished. D7 wires them; the functions built so far:
+
+| Task | Function | Writes |
+|---|---|---|
+| `rules_and_tiers` | `rules.loan_flags` | `gold/loan_flags` |
+| `retrain_model`, `champion_check`, `order_check` | `retrain.retrain`: one call, because the three share the held-out release's rows and the models; then `Model.save` for the refit | `gold/model_registry` (one row), `models/{model_version}/model.json` |
+| `score_trouble_loans` | `retrain.score_trouble_loans` with the model in use (`Model.load`) | `gold/loan_scores/release={R}` |
+| `build_watchlist` | `retrain.order_sources` gives each tier's `order_source` (R5 builds the rest) | `gold/watchlist` |
 
 **Shared code.** The target, eligibility, features, R9, tiers and their order, and the model pipeline are in `common/` and `risk/`, used by both the pipeline and the analyses. The pipeline never re-implements them.
 
@@ -392,6 +467,8 @@ Every comparison gives the model and the rule the **same number of loans** from 
 
 1. **Held-out release used four times.** The same held-out release chooses `C`, calibrates, decides the champion check and feeds the order check. Results on it are slightly optimistic; the confirmation (rule 0), on loans outside the sample, is the honest measure.
 2. **Review queue across releases.** Whether a loan dismissed in one release comes back to the queue if it moves up a tier or stays on the list a year later.
+3. **Which tiers judge the C choice and champion check.** Tiers 1, 2 and 4, as tested. Judging tier 3 too changed nothing on the sample (Section 7.3); it may matter once training windows hold no pandemic-era forbearance.
+4. **Inputs not tested one by one.** The six 4.2.1 changes were tested together, and only `num_units` was dropped on evidence (4.7). Several inputs carry under 0.5% of the contributions (Section 7.3). A drop-one-input test, and an L1 or elastic-net penalty in place of L2, are to be tested on the sample with a rule fixed before the run, before the confirmation.
 
 ## 11. Minimum version (if time is short)
 

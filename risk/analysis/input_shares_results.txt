@@ -1,0 +1,39 @@
+85,301 payment-trouble loans of 2025-06 (20% sample)
+Design columns: 2024-03_r1 170, 2025-06_r1 176; inputs (gold columns): 36
+                          2024-03_r1 %  2025-06_r1 %
+months_since_last_late            16.3          13.9
+tier                              11.5          10.9
+worst_dq_12m                       8.3           8.4
+credit_score                       8.8           6.6
+orig_cltv                          1.0           6.4
+late_months_12m                    4.8           5.5
+has_co_borrower                    3.5           5.1
+late_months_6m                     3.9           4.2
+orig_ltv                           1.3           3.5
+orig_interest_rate                 1.6           3.5
+loan_age                           5.1           3.1
+forb_months_12m                    3.5           2.9
+dti                                2.3           2.6
+servicer                           3.6           2.5
+cures_36m                          4.9           1.8
+loan_purpose                       1.8           1.7
+mi_pct                             1.4           1.7
+ever_forbearance_3y                0.9           1.7
+first_time_homebuyer               1.2           1.7
+months_since_forbearance           0.5           1.6
+property_state                     1.6           1.5
+forbearance_6m                     1.3           1.4
+occupancy_status                   1.3           1.2
+orig_loan_term                     1.8           1.2
+months_delinquent_now              0.3           1.1
+modified                           1.0           0.9
+num_borrowers                      0.9           0.8
+property_type                      1.2           0.6
+channel                            0.5           0.6
+in_forbearance_now                 1.3           0.5
+consec_late                        1.5           0.5
+rate_change                        0.1           0.2
+high_balance                       0.2           0.2
+orig_upb                           0.5           0.1
+special_eligibility                0.1           0.1
+ever_late_3y                       0.2           0.0
