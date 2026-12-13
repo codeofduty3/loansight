@@ -39,9 +39,10 @@ jobs:
               - scripts/ci/**
               - ruff.toml
             # common, api and ai test on the serving fixture, so a fixture change runs them too.
+            # The API runs the agents from ai/, so an ai change tests the API too.
             common: [common/**, tests/fixtures/**]
             risk: [common/**, risk/**]
-            api: [common/**, api/**, docs/api/openapi.yaml, tests/fixtures/**]
+            api: [common/**, ai/**, api/**, docs/api/openapi.yaml, tests/fixtures/**]
             app: [app/**]
             # ai/loansight_ai is in the pipeline image (daily_run's rag_refresh, D7).
             pipeline: [common/**, pipeline/**, ai/loansight_ai/**]

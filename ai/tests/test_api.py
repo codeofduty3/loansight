@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -121,6 +123,27 @@ def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
     assert body["citations"] == []
     assert any("no LLM deployment available" in w for w in body["warnings"])
     assert svc.gateway.providers == []  # no call left the machine
+
+
+class SlowLLM(FakeLLM):
+    async def complete_json(self, *args, **kwargs):
+        await asyncio.sleep(5)
+        return await super().complete_json(*args, **kwargs)
+
+
+def test_explain_that_times_out_returns_the_template(settings):
+    """openapi.yaml: an explanation the LLM can't produce is still 200, the template explanation."""
+    s = settings.model_copy(update={"agent_timeout_s": 0.2})
+    llm = SlowLLM({"explain": [citing_explanation]})
+    svc = AIService(s, llm=llm, data=LocalDataClient(DataService(s, embedder=HashEmbedder())))
+    with TestClient(create_app(svc)) as c:
+        r = c.post("/explain", json={"loan_id": MODEL_1})
+    body = r.json()
+    assert r.status_code == 200
+    ExplainResponse.model_validate(body)
+    assert (body["status"], body["fallback_used"], body["grounded"]) == ("fallback", True, None)
+    assert body["explanation"]["template"] is True
+    assert any("longer than 0.2 seconds" in w for w in body["warnings"])
 
 
 def test_repeated_explain_is_served_from_the_cache(settings, tmp_path):

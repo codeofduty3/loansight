@@ -8,9 +8,11 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | Planned |
-| P3 | `/ask` and `/explain`, from `ai/` | Planned |
+| P3 | `/ask` and `/explain`, from `ai/` | In progress: both endpoints run the agents; confirmation for expensive queries and the low-confidence label to come |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
+
+`/ask` and `/explain` are `loansight_ai`'s routes ([`ai/loansight_ai/api/routes.py`](../ai/loansight_ai/api/routes.py)), mounted on that router. The API installs `ai/` in the same environment and the same image, as proposal 5.5 has it ("everything runs in one Docker container"); the agents are described in [`docs/agents.md`](../docs/agents.md).
 
 ```bash
 cp api/.env.example api/.env
@@ -28,6 +30,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
+| `agents.py` | Builds the agents (`AIService` from `ai/`) from the API's settings: the serving pointer they read, the LLM keys, `llm_calls` in the API's SQLite file |
 | `config.py`, `security.py` | Settings from `LOANSIGHT_*` variables; the `X-API-Key` check |
 
 ## Release switching
@@ -39,6 +42,8 @@ The API always reads one serving file, the one `serving/current.json` names. It 
 3. Otherwise it gets the file. A local pointer's `path` is resolved against the folder above `serving/`, as `check_serving` does. An `s3://` pointer's file is downloaded once into `LOANSIGHT_SERVING_CACHE_DIR` as `{sha256}.duckdb`; older downloads, other than the live file, are deleted.
 4. It checks the file's size and SHA-256 against the pointer, opens it read-only, and checks that `watchlist` holds exactly the `served_releases`. It builds the `/releases` list once, here.
 5. Only then does it replace the live file. A request takes the live file once, so a switch during a request can't mix two releases; the old file closes when its last request finishes.
+
+6. With an `s3://` pointer, it writes `current.json` beside the downloaded file in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
 
 If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503 and `/releases` and `/model/registry` return 503.
 
@@ -76,9 +81,11 @@ One row per served release, newest first, built from the serving file when it lo
 | `LOANSIGHT_SERVING_REFRESH_SECONDS` | `900` | 15 minutes, as in the design; a new release is live within one refresh |
 | `LOANSIGHT_SERVING_CACHE_DIR` | `data/serving` | Downloaded serving files, named by SHA-256 so a download is never repeated |
 | `LOANSIGHT_S3_BUCKET` | unset | Bucket `/health` checks when the pointer is local |
-| `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews and LLM call logs (P2) |
-| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`; `/health` reports which are set |
+| `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews (P2), and the agents' `llm_calls` and response cache. Its folder also holds `ai/`: the agents' tool-call log (`ai/logs/tool_calls.jsonl`) and the folder they read the guidance index from (`ai/rag/`). Nothing copies the index there yet, so explanations on AWS have no citations until it does. If the file can't be opened, the agents log their calls in memory until a restart and `/health` reports `sqlite: error` |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`. The agents use them, and `/health` reports which are set |
 
 ## Tests
 
 Most tests build a small serving file in a temporary folder (`tests/conftest.py`), so they run without the DVC fixture. `tests/test_serving.py` covers the switch, the background refresh within one interval, bad pointers, and an S3 pointer through a fake client. `tests/test_fixture_file.py` runs the API on the real fixture; it skips until `make fixture-pull` has been run, and CI requires it when it can pull.
+
+`tests/test_agents.py` runs `/ask` and `/explain` through the real MCP server subprocess on that file, including after a release switch from an `s3://` pointer. The LLM's replies are recorded: `tests/recorded_llm.py` replays `tests/recordings/*.json`, real `gpt-oss` replies recorded on the test file (made-up loans, no Fannie Mae data), so the tests need no key and make no call. To record them again, run `LOANSIGHT_RECORD_LLM=1 GROQ_API_KEY=… make test-api`; a test that asks twice waits a minute between questions while recording, for Groq's free-tier token limit.

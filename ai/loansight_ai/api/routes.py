@@ -1,9 +1,6 @@
-"""AI endpoints (contract C4): POST /explain, POST /ask, GET /health, GET /ai/graph.
-
-Integration for the main app (Dany):
-    from loansight_ai.api.routes import router, ai_lifespan
-    app = FastAPI(lifespan=ai_lifespan)        # or call ai_lifespan inside your own lifespan
-    app.include_router(router)
+"""AI endpoints: ``router`` holds POST /ask and POST /explain, as ``docs/api/openapi.yaml`` specifies them;
+the API (``api/``, issue P3) mounts it on its protected router. ``ops_router`` holds GET /health and
+GET /ai/graph for this package's own service (``create_app``), which runs the agents without the API.
 """
 
 from __future__ import annotations
@@ -25,7 +22,8 @@ from loansight_ai.config import get_settings
 from loansight_ai.responses import AskRequest, AskResponse, ExplainRequest, ExplainResponse, Usage
 
 log = logging.getLogger("loansight.api")
-router = APIRouter()
+router = APIRouter(tags=["Agents"])
+ops_router = APIRouter(tags=["ops"])
 
 
 @asynccontextmanager
@@ -61,7 +59,7 @@ async def _run_agent(svc: AIService, coro):
 
 
 # ------------------------------------------------------------------------------ /ask
-@router.post("/ask", response_model=AskResponse, tags=["ai"])
+@router.post("/ask", response_model=AskResponse, operation_id="ask")
 async def ask(body: AskRequest, request: Request, response: Response) -> AskResponse:
     """The router sends the question to the Portfolio Analyst (question -> SQL -> grounded answer) or the
     Risk Explainer. Always one AskResponse; ``status`` says what happened."""
@@ -122,16 +120,18 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
 NOT_EXPLAINABLE = ("not_found", "not_listed", "release_not_served")
 
 
-@router.post("/explain", response_model=ExplainResponse, tags=["ai"])
+@router.post("/explain", response_model=ExplainResponse, operation_id="explainLoan")
 async def explain(body: ExplainRequest, request: Request, response: Response) -> ExplainResponse:
     """Risk Explainer: why a loan is on the payment-trouble list, explained with guide citations."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
     try:
         s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id, release=body.release))
-    except TimeoutError as e:
-        _log("/explain", tid, t0, status="error", error="timeout")
-        raise HTTPException(500, "The request timed out.") from e
+    except TimeoutError:
+        # openapi.yaml: when the narrative can't be generated the answer is still 200, the template
+        # explanation built from the loan's facts alone.
+        timed_out = f"the explanation took longer than {svc.s.agent_timeout_s:g} seconds"
+        s = await svc.agents.template_explanation(tid, body.loan_id, body.release, timed_out)
     if s.get("lookup_error") in NOT_EXPLAINABLE:
         _log("/explain", tid, t0, status="not_found", error=s["lookup_error"])
         raise HTTPException(404, s["answer"])
@@ -160,7 +160,7 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
 
 
 # ------------------------------------------------------------------------------ ops
-@router.get("/health", tags=["ops"])
+@ops_router.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     svc = _svc(request)
     out: dict[str, Any] = {"status": "ok"}
@@ -184,7 +184,7 @@ async def health(request: Request) -> dict[str, Any]:
     return out
 
 
-@router.get("/ai/graph", response_class=PlainTextResponse, tags=["ops"])
+@ops_router.get("/ai/graph", response_class=PlainTextResponse)
 async def graph(request: Request) -> str:
     """Mermaid diagram of the agent graph, generated from the code."""
     return _svc(request).agents.mermaid()
@@ -205,4 +205,5 @@ def create_app(service: AIService | None = None) -> FastAPI:
         description="Portfolio Analyst and Risk Explainer agents.",
     )
     app.include_router(router)
+    app.include_router(ops_router)
     return app

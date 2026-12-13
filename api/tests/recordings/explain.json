@@ -1,0 +1,16 @@
+{
+  "explain": [
+    {
+      "narrative": "Loan L10 is on the Payment\u2011Trouble list because it was flagged by a payment rule in December\u202f2025. The rule placed the loan in tier\u202f1, the highest priority tier, indicating the most severe payment\u2011risk signal. Its calibrated probability of default is 20\u202f%, reinforcing the rule\u2011based assessment.",
+      "driver_explanations": [
+        {
+          "feature": "tier",
+          "explanation": "The loan was assigned to tier\u202f1 by the payment\u2011rule engine, which means the rule identified a strong payment\u2011risk condition for this loan.",
+          "citation_ids": []
+        }
+      ],
+      "caveats": "",
+      "confidence": "high"
+    }
+  ]
+}

@@ -16,6 +16,9 @@
 #     (console.groq.com/docs/rate-limits; your account's limits: console.groq.com/settings/limits).
 #   OpenRouter ":free" models: 20 requests per minute for the whole account, so 10 for each fallback
 #     (openrouter.ai/docs/api-reference/limits).
+# A call refused at a limit is not retried (retry_policy: RateLimitErrorRetries 0): the router would
+# otherwise wait for the minute to pass, about 60 seconds, past the 10-second p95 target. It goes to the
+# fallback, or, with no fallback left, the agent answers at once with its fallback (issue P3).
 model_list:
   - model_name: llm-small
     litellm_params: {model: groq/openai/gpt-oss-20b, reasoning_effort: low, rpm: 30, tpm: 8000}
@@ -29,4 +32,5 @@ router_settings:
   timeout: 30
   num_retries: 2
   routing_strategy: usage-based-routing-v2
+  retry_policy: {RateLimitErrorRetries: 0}
   fallbacks: [{llm-small: [llm-small-fallback]}, {llm-large: [llm-large-fallback]}]

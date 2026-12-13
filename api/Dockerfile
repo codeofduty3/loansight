@@ -1,12 +1,24 @@
 # Build from the repo root:  docker build -f api/Dockerfile -t loansight-api .
+# One image for the API and the agents behind /ask and /explain (ai/), as in proposal 5.5.
 FROM python:3.11-slim AS base
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    LOANSIGHT_HF_CACHE_DIR=/opt/hf_cache
 WORKDIR /srv
 
+# The agents' pinned dependencies first (litellm is pinned exactly), so this layer is cached.
+COPY ai/requirements.lock ai/requirements.lock
+RUN pip install -r ai/requirements.lock
+
 COPY common/ common/
+COPY ai/pyproject.toml ai/pyproject.toml
+COPY ai/loansight_ai/ ai/loansight_ai/
 COPY api/ api/
-RUN pip install ./common ./api \
+RUN pip install ./common ./ai ./api \
  && useradd --system --uid 10001 loansight
+
+# The guidance index's embedding model, in the image: no download when the first question comes in.
+RUN python -c "from pathlib import Path; from loansight_ai.rag.index import FastEmbedder; FastEmbedder('BAAI/bge-small-en-v1.5', Path('/opt/hf_cache')).embed_query('warmup')" \
+ && chown -R loansight /opt/hf_cache
 USER loansight
 
 EXPOSE 8000

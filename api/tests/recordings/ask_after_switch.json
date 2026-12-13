@@ -1,0 +1,34 @@
+{
+  "route": [
+    {
+      "route": "analyst",
+      "confidence": 0.95,
+      "reason": "The question asks for aggregate counts of loans per tier, which is answerable from the payment-trouble list data."
+    },
+    {
+      "route": "analyst",
+      "confidence": 0.95,
+      "reason": "The question asks for aggregate counts of loans per tier, which is answerable from the payment-trouble list data."
+    }
+  ],
+  "plan_sql": [
+    {
+      "sql": "SELECT tier, COUNT(*) AS loan_count\nFROM watchlist\nWHERE release_month = DATE '2025-12-01'\nGROUP BY tier\nORDER BY tier",
+      "rationale": "Count payment\u2011trouble loans per tier for the specified release."
+    },
+    {
+      "sql": "SELECT tier, COUNT(*) AS loan_count FROM watchlist WHERE release_month = DATE '2026-06-01' GROUP BY tier ORDER BY tier",
+      "rationale": "Count payment\u2011trouble loans per tier for the specified release."
+    }
+  ],
+  "narrate": [
+    {
+      "answer": "There are three loans in each tier: tier\u202f1 has 3 loans, tier\u202f2 has 3 loans, tier\u202f3 has 3 loans, and tier\u202f4 also has 3 loans.",
+      "caveats": null
+    },
+    {
+      "answer": "Tier\u202f1 has 3 loans, Tier\u202f2 has 3 loans, Tier\u202f3 has 3 loans, and Tier\u202f4 has 3 loans.",
+      "caveats": null
+    }
+  ]
+}
