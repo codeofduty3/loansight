@@ -68,6 +68,9 @@ task times; on AWS, from the scheduler's lines in CloudWatch Logs
 | 1 | Delete `manifests/latest.json` so detect sees the release as new, then `airflow dags trigger fannie_release` | ~45 min of downloads, then 10–57 min per quarter's silver load, two at a time (~6.5 h for 30 quarters) | 20 min of downloads, then 0.8 min (2026Q2) to 57 min (2020Q4) per quarter's silver load, two at a time (4 h 27 min for 30 quarters); 4 h 48 min in all | `manifests/r-2026Q2.json`: every quarter `status: ok`; perf rows summed to 752,361,905 = the bronze count |
 | 2 | For each quarter-end `t` from `2019-03` to the silver state's `last_month`: `airflow dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'`, waiting for each run to succeed before the next | 2 min (2019-03) to 9 min (2026-06), growing with history; 3.5 h for 30 releases | 2.0 min (2019-03) to 14.8 min (2026-06), level at 14–15 min from 2024; 5 h 41 min for 30 releases | `_gold_<t>.json` `status: ok`; `gold/loan_snapshots/release=<t>/` exists (2026-06: 11,682,161 rows) |
 
+The AWS run is written up in full, with resource use and cost, in the
+[backfill run report](backfill-aws-report.md).
+
 Lessons from the backfills, for whoever runs the next one:
 
 - The two largest quarters (2021Q1, 2021Q2, the refinance peak) were
