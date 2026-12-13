@@ -101,5 +101,5 @@ variable "acme_email" {
 variable "developer_users" {
   description = "Existing IAM users in loansight-developers (data bucket, processing instance) and loansight-dvc-writers (DVC remote)."
   type        = list(string)
-  default     = ["jashkahan", "jsepulveda1818", "kahanjash15"]
+  default     = ["jsepulveda1818", "kahanjash15"]
 }
