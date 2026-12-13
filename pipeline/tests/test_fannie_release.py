@@ -173,6 +173,13 @@ def test_release_label_falls_back_to_newest_quarter():
     assert release.release_label(unversioned) == "r-2025Q3"
 
 
+def test_release_month_is_the_newest_quarters_end():
+    detected = {"files": [{"quarter": q} for q in ("2019Q1", "2026Q1", "2026Q2")]}
+    assert release.release_month(detected) == "2026-06"
+    assert release.release_month({"files": [{"quarter": "2019Q1"}]}) == "2019-03"
+    assert release.release_month({"files": [{"quarter": "2025Q3"}]}) == "2025-09"
+
+
 def test_detect_short_circuits_on_same_release(api_env, fake_s3, monkeypatch):
     monkeypatch.setenv("FANNIE_QUARTERS", "2019Q1-2019Q2")
     cfg = get_settings()

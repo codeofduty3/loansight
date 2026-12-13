@@ -5,3 +5,12 @@ boto3
 requests
 # 20% loan sampling in the train_stack DAG (same hash as the team prototype).
 duckdb
+# daily_run's rag_refresh (ai/loansight_ai/rag): guide pages, the glossary PDF
+# and local embeddings. fastembed and pypdf aren't in the Airflow constraints;
+# the rest resolve against them.
+fastembed
+pypdf
+beautifulsoup4
+httpx
+pandas
+pydantic-settings

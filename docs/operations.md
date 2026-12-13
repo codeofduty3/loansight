@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2, the schedule off until D7); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -22,7 +22,7 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 
 ## Processing instance
 
-The processing instance is the EC2 machine that runs Airflow and Spark (`loansight-processing`, r6i.2xlarge: 8 vCPU, 64 GB; [`infra/processing.tf`](../infra/processing.tf)). It holds no code. On every boot the `loansight-pipeline` service pulls the pipeline image named in `/opt/loansight/pipeline/image-tag` from ECR (`loansight-pipeline`), writes the settings from Parameter Store into `.env` and starts Airflow and Spark ([`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl)). It costs about $0.50 an hour while it runs. EventBridge Scheduler can start it every day at 06:00 UTC ([Daily schedule](#daily-schedule)), but that schedule is off until D7's `daily_run` stops the instance after each run, and nothing stops it by itself yet, so stop it when you're done. It has no SSH port: you connect with Session Manager.
+The processing instance is the EC2 machine that runs Airflow and Spark (`loansight-processing`, r6i.2xlarge: 8 vCPU, 64 GB; [`infra/processing.tf`](../infra/processing.tf)). It holds no code. On every boot the `loansight-pipeline` service pulls the pipeline image named in `/opt/loansight/pipeline/image-tag` from ECR (`loansight-pipeline`), writes the settings from Parameter Store into `.env` and starts Airflow and Spark ([`infra/templates/processing-cloud-init.sh.tftpl`](../infra/templates/processing-cloud-init.sh.tftpl)). It costs about $0.50 an hour while it runs. EventBridge Scheduler can start it every day at 06:00 UTC ([Daily schedule](#daily-schedule)), and the `daily_run` DAG stops it at the end of each day's run ([A new Fannie Mae release](#a-new-fannie-mae-release)); still stop it yourself when you finish a by-hand session, rather than waiting for that. It has no SSH port: you connect with Session Manager.
 
 **Where each command runs.** Every step below starts with one of these:
 
@@ -178,7 +178,7 @@ What you need first:
    cd /opt/loansight/pipeline && alias af='sudo docker compose exec airflow-scheduler airflow'
    ```
 
-   In the Airflow UI, open `fannie_release`. It runs every day by itself, and a scheduled run can start as soon as the pipeline is up. If a run is already running, it is doing this step: don't start another, go to step 10. Otherwise start one:
+   In the Airflow UI, open `fannie_release`. The `daily_run` controller triggers it once a day, and can have done so as soon as the pipeline came up. If a run is already running, it is doing this step: don't start another, go to step 10. Otherwise start one:
 
    ```bash
    af dags trigger fannie_release -r backfill-silver
@@ -296,9 +296,9 @@ Check: the last command prints `stopped`.
 
 ### Daily schedule
 
-EventBridge Scheduler starts the processing instance every day at 06:00 UTC (1:00 AM EST) through the schedule `loansight-processing-daily` ([`infra/schedule.tf`](../infra/schedule.tf)). The pipeline starts by itself when the instance boots, and D7's `daily_run` will stop the instance at the end of every run, including the runs that find no new release. The schedule's role, `loansight-scheduler`, can only start the processing instance. If the instance is already running at 06:00, for example for a long manual run, the start does nothing.
+EventBridge Scheduler starts the processing instance every day at 06:00 UTC (1:00 AM EST) through the schedule `loansight-processing-daily` ([`infra/schedule.tf`](../infra/schedule.tf)). The pipeline starts by itself when the instance boots, and `daily_run` stops the instance at the end of every run, including the runs that find no new release ([A new Fannie Mae release](#a-new-fannie-mae-release)). The schedule's role, `loansight-scheduler`, can only start the processing instance. If the instance is already running at 06:00, for example for a long manual run, the start does nothing.
 
-The schedule is **off** (`processing_schedule_enabled = false` in [`infra/variables.tf`](../infra/variables.tf)) until D7 ([#19](https://github.com/codeofduty3/loansight/issues/19)) merges: until then nothing stops the instance, so each scheduled start would leave it running all day. You need admin credentials for Terraform.
+The schedule was created **off** (`processing_schedule_enabled = false` in [`infra/variables.tf`](../infra/variables.tf)) and stays off until someone turns it on, because before D7's `daily_run` ([#19](https://github.com/codeofduty3/loansight/issues/19)) nothing stopped the instance and each scheduled start would have left it running all day. Now that `daily_run` is merged, it is safe to turn on. You need admin credentials for Terraform.
 
 1. **Laptop.** Set `processing_schedule_enabled = true` in `infra/terraform.tfvars` (`false` turns it off again).
 
@@ -503,10 +503,13 @@ Lessons from the backfills, for whoever runs the next one:
   The disk stayed below 16 MB/s and the job used about 3 of 8 vCPUs
   (`SPARK_CORES_MAX=3`). Silver is faster on AWS because it reads its zips
   from the local disk and is limited by CPU (74% on average across 8 vCPUs).
-- The instance does not stop by itself between or after the steps: the Dec
-  13 run sat idle for 4 h 26 min between step 1 and step 2. Start step 2 as
-  soon as `manifests/{release}.json` is written, and stop the instance when
-  the last gold run succeeds.
+- The instance does not stop by itself between the backfill's steps (the
+  by-hand gold replay is outside `daily_run`): the Dec 13 run sat idle for
+  4 h 26 min between step 1 and step 2. Start step 2 as soon as
+  `manifests/{release}.json` is written, and stop the instance when the last
+  gold run succeeds. Since D7, step 1's run also builds the newest release's
+  gold by itself (`build_gold_auto`), so step 2's last quarter-end is already
+  built; rerunning it is harmless.
 - Disk: 71 GB of 145 GB used during silver (04:25 UTC, 2021Q2 and 2021Q3
   loading) and 14 GB once `cleanup_local` had removed the zips. Gold writes
   its tables to S3 and leaves only `_gold_<t>.json` on the disk.
@@ -527,15 +530,56 @@ Where it differs from the proposal:
 
 | Proposal | As built | Why |
 |---|---|---|
-| Backfill steps 2–4 build gold, risk scores and the serving export per release | The `release` param runs only `build_gold`; risk and export are D7 (#19) | The risk tasks and `export_serving` did not exist yet when the backfill ran; D7 wires them behind the same param |
+| Backfill steps 2–4 build gold, risk scores and the serving export per release | The `release` param runs only `build_gold`; risk and export wire in behind it when R2 (#21) and R5 (#24) land (the rest of #19) | The risk tasks and `export_serving` did not exist yet when the backfill ran, and still don't |
+| A scheduled run ends at silver | Since D7, a detect run continues into gold for the new release (`build_gold_auto`); only the historical replay is per-release by hand | One DAG run goes from a new release to its gold tables with nobody triggering anything (#19) |
 
 ## A new Fannie Mae release
 
-_TODO (D7, #19): What happens when a new release is published, and how to check it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+What happens when Fannie Mae publishes a quarterly release, task by task. Once
+the instance is on, every step runs by itself: the `daily_run` controller DAG
+([`pipeline/dags/daily_run.py`](../pipeline/dags/daily_run.py), D7 #19)
+triggers the pipeline and stops the instance afterwards. Nobody triggers
+anything by hand; the per-release `release` param stays only for the
+[backfill](#backfill) and reruns. Durations are from the Dec 13 2026 backfill
+([run report](backfill-aws-report.md)).
 
 | Step | What happens | Trigger or command | Check |
 |---|---|---|---|
-| _[1]_ | _[Ingestion downloads the new quarter]_ | _[`fannie_release` (polls for new releases)]_ | _[Manifest written for the release]_ |
+| 1 | The instance starts; the stack boots with it | By hand ([Start, connect and stop](#start-connect-and-stop)) until I2 (#39) adds the daily 06:00 UTC EventBridge schedule | `docker compose ps`: Airflow healthy |
+| 2 | `daily_run` triggers `fannie_release` and waits for it | Airflow, `@daily` | Both runs in the UI |
+| 3 | `detect_release` asks the API what release is live and compares it with `manifests/latest.json`. Same release (about 12 weeks in 13): the run ends here | — | Run `success` in about a minute; its log says "already ingested" |
+| 4 | New release: every quarter's zip downloads again (two at a time, ~20 min), silver reloads only the quarters whose data changed, `write_manifest` writes `manifests/r-<q>.json` and points `latest.json` at it | — | The manifest: every quarter `status: ok` |
+| 5 | `build_gold_auto` builds `gold/loan_snapshots/release=<t>` for the release's quarter-end month and refreshes `gold/loan_outcomes` for the four releases before it (~15 min) | Runs after the manifest — this is the step that was manual before D7 | `record_gold_auto` logs the snapshot rows; `gold/loan_snapshots/release=<t>/` exists |
+| 6 | `rag_refresh` downloads the Fannie Mae guides again, re-embeds only changed passages and syncs the index to `s3://…/loansight/rag/` | `daily_run`, beside step 2 | Task log: `changed`, `embedded`, `reused` |
+| 7 | `stop_instance` waits for other work to go quiet (a rescheduled sensor counts as idle), then stops the instance | `daily_run`, trigger rule `all_done` | The instance is `stopped` |
+
+Where it differs from the proposal:
+
+| Proposal | As built | Why |
+|---|---|---|
+| A `weekly_run` controller | `daily_run`, every day | The team moved to a daily check for a new release (PR #99) |
+| `watch_glossary` watches the glossary for a new edition | Not built. A new edition is uploaded by hand to `s3://…/loansight/rag/raw/glossary.pdf`; the next `rag_refresh` re-embeds the fields that changed | The glossary's site answers scripts with HTTP 403 ([docs/agents.md](agents.md#guidance-index-rag)) |
+| The release run continues into risk scoring and `export_serving` | Gold is the last step so far; the risk tasks and the export wire in behind it when R2 (#21) and R5 (#24) land (the rest of #19) | Those functions don't exist yet |
+
+## Rerunning a failed task
+
+Every pipeline task can be cleared and rerun safely — each writes to a
+temporary location and swaps only after its checks pass, or rewrites its
+output whole — with one exception in `daily_run`, marked below. Clear a task
+in the Airflow UI (the task's square → Clear), or from the instance shell with
+`af tasks clear` ([First run on AWS](#first-run-on-aws), step 9, sets up `af`).
+
+| Task | Safe to rerun? | How | Check |
+|---|---|---|---|
+| `download_zip` | Yes: every try asks for a fresh signed link | Clear the quarter's mapped task instance | The zip under `bronze/fannie_mae/zip/<release>/` |
+| `gate_layout`, `spark_to_silver` | Yes: silver writes to `_tmp` and swaps per quarter only after `dq_silver` passes. When the run already failed for good, `cleanup_local` has deleted every zip: clear the quarter's `download_zip`, `gate_layout` and `spark_to_silver` together | Clear the three task instances in the same run | `silver/_state/fannie_mae/<quarter>.json` |
+| `write_manifest` | Yes: rewrites the manifest, the `latest.json` pointer last | Clear it | `manifests/r-<q>.json` |
+| `build_gold_auto`, `build_gold` | Yes: gold writes to `gold/_tmp/<t>/` and swaps only after `dq_gold` passes | Clear it, or trigger a fresh param run: `af dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'` | `gold/loan_snapshots/release=<t>/` |
+| `record_gold_auto`, `record_gold` | Yes: reads the gold metrics file | Clear it | Task log: snapshot rows |
+| `cleanup_local` | Yes: removing what is already gone does nothing | Clear it | `landing/` and `staging/` empty on the shared volume |
+| `rag_refresh` | Yes: an unchanged build uploads nothing; a changed one uploads the pointer last | Clear it | `rag/current.json` in S3 |
+| `stop_instance` | Yes: stopping a stopped instance does nothing | Clear it | The instance is `stopped` |
+| `run_fannie_release` | **No**: clearing it triggers a second `fannie_release` run | Rerun the failed task inside `fannie_release` instead | — |
 
 ## Rerunning a failed task
 

@@ -30,6 +30,7 @@ from datetime import UTC, date, datetime
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
+from pyspark.storagelevel import StorageLevel
 
 from common import Fs, build_spark, write_metrics
 from loansight_common import labels
@@ -83,15 +84,13 @@ def read_performance(spark: SparkSession, silver: str) -> DataFrame:
     return perf
 
 
-def build_snapshot(spark: SparkSession, silver: str, t: date) -> DataFrame:
+def build_snapshot(spark: SparkSession, silver: str, t: date, perf_to_t: DataFrame) -> DataFrame:
     c = F.col
     t_lit = F.lit(t)
     # t-36 .. t: the window is t-35 .. t; month t-36 is read only as the month before a
     # cure in t-35 (features.py).
     reach_start = labels.add_months(t, -LOOKBACK_MONTHS)
-    reach = read_performance(spark, silver).filter(
-        (c("period") >= F.lit(reach_start)) & (c("period") <= t_lit)
-    )
+    reach = perf_to_t.filter((c("period") >= F.lit(reach_start)) & (c("period") <= t_lit))
     prev_dq = F.lag("months_delinquent").over(Window.partitionBy("loan_id").orderBy("period"))
     reach = reach.withColumn("_cure", (F.coalesce(c("months_delinquent"), F.lit(0)) == 0) & (prev_dq >= 1))
     perf = reach.filter(month_diff(t_lit, c("period")) < LOOKBACK_MONTHS)
@@ -185,7 +184,7 @@ def build_snapshot(spark: SparkSession, silver: str, t: date) -> DataFrame:
     return snap.select(*SNAPSHOT_COLUMNS)
 
 
-def build_outcomes(spark: SparkSession, silver: str, gold: str, t_prime: date, t: date) -> DataFrame:
+def build_outcomes(spark: SparkSession, gold: str, t_prime: date, t: date, perf_to_t: DataFrame) -> DataFrame:
     """The loan_outcomes rows for the loans snapshotted at t_prime, seen with
     data through t. Spark mirror of labels.outcome_for_loan."""
     c = F.col
@@ -194,9 +193,7 @@ def build_outcomes(spark: SparkSession, silver: str, gold: str, t_prime: date, t
 
     # Capped at t, the release's data horizon: a run must never read months
     # after its own release, even when silver already holds them (backfill).
-    perf = spark.read.parquet(f"{silver}/fannie_performance").filter(
-        (c("period") > F.lit(t_prime)) & (c("period") <= F.lit(min(window_end, t)))
-    )
+    perf = perf_to_t.filter((c("period") > F.lit(t_prime)) & (c("period") <= F.lit(min(window_end, t))))
     is_default = default_cond(c("months_delinquent"), c("borrower_assistance"), c("zero_balance_code"))
     # min_by skips rows whose ordering value is null, so keying on the
     # exit-row period picks the code of the FIRST exit row, not of the
@@ -237,18 +234,14 @@ def build_outcomes(spark: SparkSession, silver: str, gold: str, t_prime: date, t
 # ------------------------------------------------------------------ dq_gold --
 
 
-def _collect_sample(spark, silver: str, snap_uri: str, t: date, n: int):
+def _collect_sample(spark, silver: str, snap_uri: str, t: date, n: int, perf_to_t):
     """A deterministic sample of written snapshot rows, with every silver
-    month up to t for those loans. Months after t are not read at all, so the
+    month up to t for those loans. perf_to_t holds no month after t, so the
     recomputation is blind to them by construction."""
     snap = spark.read.parquet(snap_uri)
     sample_rows = snap.orderBy(F.xxhash64("loan_id")).limit(n).collect()
     ids = [r["loan_id"] for r in sample_rows]
-    perf = (
-        read_performance(spark, silver)
-        .filter(F.col("loan_id").isin(ids) & (F.col("period") <= F.lit(t)))
-        .collect()
-    )
+    perf = perf_to_t.filter(F.col("loan_id").isin(ids)).collect()
     orig = spark.read.parquet(f"{silver}/fannie_origination").filter(F.col("loan_id").isin(ids)).collect()
     return sample_rows, perf, orig
 
@@ -257,12 +250,12 @@ def _num(x):
     return float(x) if x is not None else None
 
 
-def dq_snapshot_sample(spark, silver: str, snap_uri: str, t: date, n: int) -> list[str]:
+def dq_snapshot_sample(spark, silver: str, snap_uri: str, t: date, n: int, perf_to_t) -> list[str]:
     """Recompute each sampled loan with the common/ functions and compare
     every snapshot column. Returns human-readable mismatches."""
     from loansight_common.features import BehaviorMonth
 
-    sample_rows, perf, orig = _collect_sample(spark, silver, snap_uri, t, n)
+    sample_rows, perf, orig = _collect_sample(spark, silver, snap_uri, t, n, perf_to_t)
     perf_by_loan: dict[str, list] = {}
     for r in perf:
         perf_by_loan.setdefault(r["loan_id"], []).append(
@@ -302,16 +295,12 @@ def dq_snapshot_sample(spark, silver: str, snap_uri: str, t: date, n: int) -> li
     return problems
 
 
-def dq_outcome_sample(spark, silver: str, out_uri: str, t_prime: date, t: date, n: int) -> list[str]:
+def dq_outcome_sample(spark, out_uri: str, t_prime: date, t: date, n: int, perf_to_t) -> list[str]:
     from loansight_common.labels import MonthRow
 
     rows = spark.read.parquet(out_uri).orderBy(F.xxhash64("loan_id")).limit(n).collect()
     ids = [r["loan_id"] for r in rows]
-    perf = (
-        spark.read.parquet(f"{silver}/fannie_performance")
-        .filter(F.col("loan_id").isin(ids) & (F.col("period") <= F.lit(t)))
-        .collect()
-    )
+    perf = perf_to_t.filter(F.col("loan_id").isin(ids)).collect()
     by_loan: dict[str, list] = {}
     for r in perf:
         by_loan.setdefault(r["loan_id"], []).append(
@@ -361,9 +350,20 @@ def main(argv: list[str] | None = None) -> int:
         fs = Fs(spark, gold)
         fs.delete(tmp_root)
 
+        # One read of silver performance for the whole build. Every pass
+        # (snapshot, the outcome refreshes, the dq samples) works on months
+        # <= t, so the window is read from S3 once and reused from the local
+        # cache: a late 2026 build read ~11.5 GB from S3, twice the table,
+        # before this (issue #19, AWS backfill report).
+        perf_to_t = (
+            read_performance(spark, silver)
+            .filter(F.col("period") <= F.lit(t))
+            .persist(StorageLevel.MEMORY_AND_DISK)
+        )
+
         snap_tmp = f"{tmp_root}/loan_snapshots"
         (
-            build_snapshot(spark, silver, t)
+            build_snapshot(spark, silver, t, perf_to_t)
             .repartitionByRange(F.col("loan_id"))
             .sortWithinPartitions("loan_id")
             .write.mode("overwrite")
@@ -378,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
             if not fs.exists(f"{gold}/loan_snapshots/release={label}"):
                 continue  # earlier than the backfill has built yet
             out_tmp = f"{tmp_root}/loan_outcomes/{label}"
-            build_outcomes(spark, silver, gold, t_prime, t).repartitionByRange(
+            build_outcomes(spark, gold, t_prime, t, perf_to_t).repartitionByRange(
                 F.col("loan_id")
             ).sortWithinPartitions("loan_id").write.mode("overwrite").parquet(out_tmp)
             updates.append((label, out_tmp))
@@ -390,10 +390,10 @@ def main(argv: list[str] | None = None) -> int:
         if dup:
             problems.append(f"{dup} duplicate loan_ids in the snapshot")
         n_sample = min(args.sample_n, metrics["snapshot_rows"])
-        problems += dq_snapshot_sample(spark, silver, snap_tmp, t, n_sample)
+        problems += dq_snapshot_sample(spark, silver, snap_tmp, t, n_sample, perf_to_t)
         if updates:
             label, out_tmp = updates[-1]
-            problems += dq_outcome_sample(spark, silver, out_tmp, parse_release(label), t, n_sample)
+            problems += dq_outcome_sample(spark, out_tmp, parse_release(label), t, n_sample, perf_to_t)
         metrics["dq"] = {"duplicate_loan_ids": dup, "sample_size": n_sample, "mismatches": len(problems)}
         if problems:
             metrics["status"] = "failed_dq"
