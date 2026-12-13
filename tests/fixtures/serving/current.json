@@ -7,8 +7,8 @@
     "2026-06"
   ],
   "path": "loansight_fixture.duckdb",
-  "sha256": "64c362f8e9acdd64ff4f33e8692477346b4412c7f14280350e486543a9a59b78",
+  "sha256": "02eebebd2cda343959c475f39d8a128a30f8244e78e695488d28ede12c2fde5f",
   "size_bytes": 3682304,
   "model_version": "2026-06_r1",
-  "built_at": "2026-12-11T21:40:11Z"
+  "built_at": "2026-12-13T00:33:25Z"
 }

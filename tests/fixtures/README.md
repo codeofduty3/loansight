@@ -39,7 +39,7 @@ It pulls the inputs into `inputs/` with `dvc pull` (2.31 GB the first time; late
 | Input | What it is |
 |---|---|
 | `{yyyy}Q{q}_sample.parquet` | The 20% sample, one file per acquisition quarter from 2019 Q1 to 2024 Q4, in the raw Fannie Mae layout (columns `f1` … `f114`) |
-| `hmda_msa/hmda_msa_{year}.csv` | HMDA metro counts for 2024 and 2025, from `make fixture-hmda` |
+| `hmda_context/hmda_year={y}/*.parquet` | The pipeline's `gold/hmda_context` partitions for 2024 and 2025 (counts, shares and bands per metro; D6, #18) |
 
 To build from a local copy without S3, run the build script directly (`--sample-dir` defaults to `inputs/`):
 
@@ -51,13 +51,14 @@ common/.venv/bin/python tests/fixtures/build_fixture.py --sample-dir /path/to/sa
 
 ### Refresh the inputs
 
-To pull HMDA counts for new years, edit the years in the `fixture-hmda` target, then run it. On 2026-12-10 it streamed about 5 GB from the CFPB Data Browser in about 20 minutes and kept two 19 KB files:
+<a id="hmda-context"></a>The HMDA bands come straight from the pipeline's `gold/hmda_context` table (D6, #18), so the fixture and production share one definition — there is nothing to recompute here. To refresh a year (or add a new one), copy its partition out of the lake into `inputs/`:
 
 ```bash
-make fixture-hmda
+aws s3 cp --recursive s3://damg7245-codeofduty3/loansight/gold/hmda_context/hmda_year=2025 \
+  tests/fixtures/inputs/hmda_context/hmda_year=2025
 ```
 
-[`pull_hmda.py`](pull_hmda.py) downloads each state's HMDA CSV (conventional home-purchase and refinance records), counts applications per metro, and deletes the CSV. It saves each state's counts in `~/.cache/loansight/hmda_parts/` as it goes, so a rerun skips the states already done; they stay out of `inputs/` so DVC doesn't track them.
+(Until D6, a stopgap script `pull_hmda.py` pulled the counts from the CFPB API itself — `make fixture-hmda`, removed with it.)
 
 After any change to `inputs/` (new HMDA years, a new sample), push it so the rest of the team gets the same files, then commit the changed `inputs.dvc`:
 
@@ -67,7 +68,7 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-11 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
+Built on 2026-12-12 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
 
 | Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
 |---|---|---|---|---|---|---|---|---|
@@ -95,7 +96,7 @@ Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during th
 | `pd_raw`, `pd_calibrated`, `rank_in_tier` by probability, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs of the payment-trouble loans, not the R2 model |
 | `order_source` | **No** | Fixed in `ORDER_SOURCE` in `build_fixture.py` (tier 1 rule, tiers 2–4 model), not an order check |
 | `model_registry` | **No** | One placeholder row per served release; every metric is made up, and `decision_reason` says so |
-| HMDA bands in `fairness_report` | Yes | HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06) metro counts, cut into thirds of metros by minority share and by share of applicants over 62, as `hmda_context` defines them. 369 of the 374 fixture metros get a band; the other 5 became non-metro in 2025 |
+| HMDA bands in `fairness_report` | Yes | Read from the pipeline's `gold/hmda_context` for HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06): thirds of metros by minority share and by share of applicants over 62. 374 of the 380 fixture metros get a band; of the other 6, five became non-metro in 2025 and San Juan, PR (41980) is outside `hmda_context`, which covers the 50 states and DC (build of 2026-12-12) |
 | `code_labels` | Yes | Labels for the codes in the Fannie Mae glossary |
 
 Don't quote numbers from this file as results.
