@@ -1,7 +1,8 @@
 # CloudWatch log groups. Docker on each instance sends every container's output to its instance's
 # group (the awslogs driver, set in /etc/docker/daemon.json by the first-boot scripts), one stream
 # per container. Docker keeps only a small capped local copy, so logs never fill a disk.
-# Airflow sends its task logs to the airflow-tasks group itself (remote logging, I2).
+# Airflow sends its task logs to the airflow-tasks group itself (remote logging, I2): the settings
+# that turn it on are the parameters at the end of this file.
 
 locals {
   log_groups = {
@@ -89,4 +90,26 @@ resource "aws_iam_policy" "developers_logs" {
 resource "aws_iam_group_policy_attachment" "developers_logs" {
   group      = aws_iam_group.developers.name
   policy_arn = aws_iam_policy.developers_logs.arn
+}
+
+# Remote logging for Airflow on the processing instance (I2). These are settings, not secrets, so
+# Terraform keeps them; the instance lays every /loansight/pipeline/ parameter over .env on each start
+# (parameters.tf), and Compose passes .env to every Airflow container. Only the instance gets them: a
+# PC's .env has none, so local task logs stay in pipeline/logs/. aws_default has no keys, so Airflow
+# uses the instance role; defining it saves a "connection not found" warning on every upload.
+locals {
+  airflow_remote_logging = {
+    AIRFLOW__LOGGING__REMOTE_LOGGING         = "True"
+    AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER = "cloudwatch://${aws_cloudwatch_log_group.this["airflow_tasks"].arn}"
+    AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID     = "aws_default"
+    AIRFLOW_CONN_AWS_DEFAULT                 = jsonencode({ conn_type = "aws", extra = { region_name = var.region } })
+  }
+}
+
+resource "aws_ssm_parameter" "airflow_remote_logging" {
+  for_each       = local.airflow_remote_logging
+  name           = "/loansight/pipeline/${each.key}"
+  description    = "Airflow task logs to CloudWatch (infra/logs.tf)"
+  type           = "String"
+  insecure_value = each.value
 }

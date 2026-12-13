@@ -80,6 +80,12 @@ variable "pipeline_image_tag" {
   default     = "staging"
 }
 
+variable "processing_schedule_enabled" {
+  description = "Start the processing instance every day at 06:00 UTC (schedule.tf). Off until D7's daily_run stops the instance after each run (#19); until then a scheduled start would run it all day."
+  type        = bool
+  default     = false
+}
+
 variable "log_retention_days" {
   description = "How long CloudWatch keeps the /loansight/* logs."
   type        = number

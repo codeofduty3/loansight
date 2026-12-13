@@ -1,8 +1,9 @@
 # Pipeline settings and secrets live in SSM Parameter Store under /loansight/pipeline/, one
 # parameter per .env variable (for example /loansight/pipeline/FANNIE_CLIENT_SECRET). On every start
 # the processing instance writes its .env from the template in the image with these laid over it.
-# Terraform holds only the permissions, never the values: values written here would sit in plain
-# text in the state file. The team sets them with `aws ssm put-parameter` (docs/operations.md).
+# Terraform holds only the permissions, not the secrets: values written here would sit in plain
+# text in the state file. The team sets them with `aws ssm put-parameter` (docs/operations.md). The
+# one exception is the four non-secret remote-logging settings, which logs.tf sets.
 
 locals {
   pipeline_parameter_arns = [
