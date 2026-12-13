@@ -64,7 +64,7 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 | IAM policies | `LoansightProcessingParameters`, `LoansightDevelopersParameters` | The processing role reads `/loansight/pipeline/*` to write `.env` on every start; `loansight-developers` reads and writes it | [`infra/parameters.tf`](../infra/parameters.tf) |
 | Budget | `loansight-monthly` | Email to `alert_email` when actual monthly cost passes 80% of `budget_limit_usd` ($60, so $48) | [`infra/budget.tf`](../infra/budget.tf) |
 
-The EventBridge schedule that starts the processing instance on Mondays is I2 (`infra/schedule.tf`, not built yet).
+The EventBridge schedule that starts the processing instance every day is I2 (`infra/schedule.tf`, not built yet).
 
 | Proposal | As built | Why |
 |---|---|---|

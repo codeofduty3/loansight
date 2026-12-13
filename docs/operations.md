@@ -415,11 +415,11 @@ the live API, MinIO standing in for S3 on a local machine):**
   (2026Q2 is 17 MB / 0.6M rows).
 - **Differs from the proposal:** an unzipped quarter is up to ~26 GB, not ~8.5 GiB. With two
   quarters processing at once that is ~50 GB of raw text on disk at peak, plus Spark
-  temporary files, so the per-quarter cleanup task is load-bearing for the 200 GB disk.
+  temporary files, so the per-quarter cleanup task is load-bearing for the 150 GB disk.
 - The live API's quarter endpoints expose no version field, so a release is identified by
   the newest acquisition quarter it offers (label `r-{yyyyQq}`); a new release is detected
   when a new quarter appears.
-- r6i.2xlarge with 200 GB gp3 stands, with the margin above. Spark memory, the serving-file
+- r6i.2xlarge stands, with the margin above; the disk is 150 GB gp3 (see As built below). Spark memory, the serving-file
   size (5 GB limit) and loan lookup time are measured when D3/D4/D7 build those steps;
   the numbers land here and in issue #14.
 - **As built (I1, Dec 12 2026):** the disk starts at 150 GB, not 200, because a disk can grow

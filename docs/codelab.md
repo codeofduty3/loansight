@@ -78,7 +78,7 @@ Duration: 3:00
 
 Everything runs on AWS (us-east-1) and is created with Terraform.
 
-1. **Airflow** (Docker on a processing EC2 instance, r6i.2xlarge, started weekly by EventBridge Scheduler and stopped when the run ends) checks for a new release, requests each quarter's signed link and lands the zip in **S3 bronze**.
+1. **Airflow** (Docker on a processing EC2 instance, r6i.2xlarge, started daily by EventBridge Scheduler and stopped when the run ends) checks for a new release, requests each quarter's signed link and lands the zip in **S3 bronze**.
 2. **Spark** on the same instance detects the file layout (`layouts.yaml`), types the fields and writes **silver**. Checks for corrections, row counts and value ranges stop the run on failure.
 3. Spark builds, for each quarterly release, one row per active loan described with only data available at that release (`loan_snapshots`), and the 12-month outcome in its own table (`loan_outcomes`). This is **gold**.
 4. The **rules engine** flags loans with payment trouble, assigns tiers and orders each tier by its rule. The **model** is retrained on payment-trouble loans, calibrated, checked against the current model, and scores the payment-trouble loans. The **order check** picks the rule or the model for each tier. The list and each tier's order go to **watchlist**.
@@ -105,7 +105,7 @@ Every column of every table is listed in [`docs/data.md`](https://github.com/cod
 
 **Data engineering challenges** the pipeline handles:
 
-- **Layout changes:** no header row. Each file's field count picks a known layout from `layouts.yaml`; an unknown count stops the load, and a weekly task warns when Fannie Mae's glossary changes.
+- **Layout changes:** no header row. Each file's field count picks a known layout from `layouts.yaml`; an unknown count stops the load, and a daily task warns when Fannie Mae's glossary changes.
 - **Corrections:** each release re-sends past months. Row counts and a fingerprint per month catch changes; small corrections rewrite that quarter, large ones stop the run.
 - **Monthly rows to release snapshots:** hundreds of millions of loan-month rows become one row per active loan per release (about 11 million rows a release).
 - **Point in time:** no feature may use a month after the release. The check (blank later months, features must not change) runs on a sample of loans every release.

@@ -74,7 +74,7 @@ flowchart LR
 | `hmda_annual_ingest` | Yearly sensor: HMDA year published | Julio | HMDA aggregates → gold `hmda_context` | 🔜 |
 | `score_and_publish` | Data-aware: runs when gold `loan_features` or `models/champion` changes | Kahan | Score → build snapshot → validate → publish | ✅ PoC CLIs · 🔜 DAG |
 | `model_retrain` | Quarterly, and only when a vintage's 36-month labels have matured | Kahan | Train challenger → evaluate → promotion rule → promote | ✅ PoC CLI · 🔜 DAG |
-| `rag_refresh` | Weekly | Kahan | Re-fetch the guide → re-embed changed chunks → publish index | ✅ PoC CLI · 🔜 DAG |
+| `rag_refresh` | Daily | Kahan | Re-fetch the guide → re-embed changed chunks → publish index | ✅ PoC CLI · 🔜 DAG |
 
 DAGs are chained with Airflow **data-aware scheduling** (Datasets, called Assets in Airflow 3): a task that publishes a partition emits a dataset event, and downstream DAGs run on it. No fixed cron couples the teams.
 
@@ -357,7 +357,7 @@ flowchart LR
 | Retrieval | Driver → topic filter + query phrase, k = 2 per driver | Add hybrid keyword search if evaluation shows misses |
 | Citations | Only retrieved chunk ids accepted; URL + effective date stored | Same |
 | Evaluation | Manual spot checks | ~30 labeled driver queries; hit rate @k |
-| Versioning | `corpus_version` = hash of model name + chunk hashes; unchanged corpus = no-op | Weekly `rag_refresh` DAG |
+| Versioning | `corpus_version` = hash of model name + chunk hashes; unchanged corpus = no-op | Daily `rag_refresh` task |
 
 ---
 

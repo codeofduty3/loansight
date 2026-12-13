@@ -7,9 +7,9 @@ hash) -> write ``rag/{corpus_version}/`` -> flip ``rag/current.json`` atomically
 into one entry per field instead. Its site blocks scripts, so it is saved by hand in ``rag/raw/`` and is
 not downloaded again; replacing the file re-embeds the fields whose text changed.
 
-Re-running with unchanged sources is a no-op ("corpus unchanged"). ``rag_refresh`` is the weekly Airflow
-task (proposal 5.3): it downloads every page again and reports whether anything changed. It has no Airflow
-imports, so it runs the same way in tests, from the command line and in the DAG.
+Re-running with unchanged sources is a no-op ("corpus unchanged"). ``rag_refresh`` is the daily Airflow
+task (weekly in proposal 5.3): it downloads every page again and reports whether anything changed.
+It has no Airflow imports, so it runs the same way in tests, from the command line and in the DAG.
 
 Usage:
     python -m loansight_ai.rag.ingest [--refresh]   # --refresh re-downloads instead of using cached HTML
@@ -310,7 +310,7 @@ def rag_refresh(
     embedder: Embedder | None = None,
     corpus_file: Path = PACKAGE_ROOT / "rag" / "corpus.yaml",
 ) -> dict:
-    """Weekly Airflow task: download every source page again and rebuild only if a passage changed.
+    """Daily Airflow task: download every source page again and rebuild only if a passage changed.
 
     The glossary PDF is read from ``rag/raw/``, where it was saved by hand (its site blocks scripts).
 
