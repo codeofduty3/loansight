@@ -1,16 +1,19 @@
 """Fannie Mae release ingestion: detect a new release, download every quarter,
-load silver.
+load silver, build the release's gold tables.
 
 The design (proposal 5.3, DAG `fannie_release`): the API offers only the
 latest release, and every quarterly zip in it is rewritten at each release, so
 a run downloads every acquisition quarter from 2019 Q1 to the newest one.
 Silver then keeps only what is new (reconcile_months, inside the Spark job).
+After the manifest, the same run builds gold for the release's data-as-of
+month (D7, #19), so a new release flows to gold with no one triggering
+anything.
 
 Triggered with the `release` param set to a quarter-end month (e.g. 2026-06),
 the run skips download and silver and only builds that release's gold tables
 (proposal 5.3, "Backfill": steps 2-4 run this way, one release at a time;
 D7 adds the risk and export tasks behind the same param). With the param
-empty — every scheduled run — the branch takes the normal watch path.
+empty the branch takes the normal watch path.
 
 Tasks
 -----
@@ -38,23 +41,28 @@ write_manifest   manifests/{release}.json (per quarter: file, size, SHA-256,
                  manifests/latest.json at it.
 cleanup_local    Mapped per quarter, runs whatever happened (all_done), so the
                  disk does not fill with zips and extracted files.
-build_gold       Param runs only. spark_jobs/gold_fannie_mae.py for the given
+gold_release_month  Detect runs only: the quarter-end month of the newest
+                 quarter the release offers (2026Q2 -> 2026-06), for build_gold.
+build_gold       Param runs: spark_jobs/gold_fannie_mae.py for the given
                  release month: gold/loan_snapshots/release=t, and refreshed
                  gold/loan_outcomes for the four releases before t. Its dq_gold
                  recomputes a sample with the common/ functions (docs/data.md).
+                 Detect runs run the same job as build_gold_auto, after
+                 write_manifest, with the month from gold_release_month.
 record_gold      Reads the gold metrics file, fails unless status is ok, and
-                 logs the snapshot and outcome counts.
+                 logs the snapshot and outcome counts (record_gold_auto on the
+                 detect path).
 
-Runs daily until the daily_run controller DAG (D7) exists to trigger it. The
-short circuit ends a run with no new release early, but on AWS each run still
-pays for the processing instance's time while it is on. One run at a time
-(max_active_runs=1).
+No schedule: the daily_run controller DAG (D7) triggers it every day and stops
+the processing instance afterwards; trigger it by hand for a backfill or a
+rerun. One run at a time (max_active_runs=1).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -94,9 +102,56 @@ def _gold_metrics_path(release_month: str) -> Path:
     return Path(cfg.shared_dir, "staging", "fannie_mae", f"_gold_{release_month}.json")
 
 
+def _gold_conf() -> dict[str, str]:
+    """spark_conf with the single-job core cap: gold runs alone, so it may use
+    more of the worker than the side-by-side silver jobs (issue #19; unset,
+    it keeps SPARK_CORES_MAX and nothing changes)."""
+    conf = spark_conf()
+    cores = os.getenv("SPARK_GOLD_CORES_MAX", "").strip()
+    if cores:
+        conf["spark.cores.max"] = cores
+    return conf
+
+
+def _gold_operator(task_id: str, release_month: str) -> SparkSubmitOperator:
+    """The gold Spark job for one release month (a literal or a template)."""
+    return SparkSubmitOperator(
+        task_id=task_id,
+        conn_id="spark_default",
+        application=f"{SPARK_JOBS_DIR}/gold_fannie_mae.py",
+        py_files=f"{SPARK_JOBS_DIR}/common.py",
+        name="gold_fannie_mae",
+        conf=_gold_conf(),
+        retries=1,
+        execution_timeout=timedelta(hours=6),
+        application_args=[
+            "--silver",
+            cfg.silver_s3a(),
+            "--gold",
+            cfg.gold_s3a(),
+            "--release",
+            release_month,
+            "--metrics-out",
+            str(_gold_metrics_path(release_month)),
+        ],
+    )
+
+
+def _check_gold(t: str) -> dict:
+    """Read the gold job's metrics file and fail unless its checks passed."""
+    metrics = json.loads(_gold_metrics_path(t).read_text())
+    if metrics.get("status") != "ok":
+        raise RuntimeError(f"gold checks failed for {t}: {metrics}")
+    log.info(
+        "gold %s: %s snapshot rows; outcomes refreshed for %s",
+        t, metrics["snapshot_rows"], ", ".join(metrics["outcome_releases"]) or "no earlier release",
+    )  # fmt: skip
+    return metrics
+
+
 @dag(
     dag_id=DAG_ID,
-    schedule="@daily",
+    schedule=None,  # the daily_run controller triggers it (D7); by hand for backfills
     start_date=pendulum.datetime(2026, 12, 1, tz="America/New_York"),
     catchup=False,
     max_active_runs=1,
@@ -168,18 +223,18 @@ def fannie_release():
         files.remove(Path(record["local_zip"]))
         files.remove(_staging(detected["release"]) / record["quarter"])
 
+    @task
+    def gold_release_month(detected: dict) -> str:
+        return release.release_month(detected)
+
     @task(outlets=[FANNIE_GOLD])
     def record_gold() -> dict:
         ctx = get_current_context()
-        t = ctx["params"]["release"]
-        metrics = json.loads(_gold_metrics_path(t).read_text())
-        if metrics.get("status") != "ok":
-            raise RuntimeError(f"gold checks failed for {t}: {metrics}")
-        log.info(
-            "gold %s: %s snapshot rows; outcomes refreshed for %s",
-            t, metrics["snapshot_rows"], ", ".join(metrics["outcome_releases"]) or "no earlier release",
-        )  # fmt: skip
-        return metrics
+        return _check_gold(ctx["params"]["release"])
+
+    @task(outlets=[FANNIE_GOLD])
+    def record_gold_auto(month: str) -> dict:
+        return _check_gold(month)
 
     mode = choose_mode()
     detected = detect_release()
@@ -200,26 +255,17 @@ def fannie_release():
     manifest = write_manifest(detected, records)
     silver >> manifest >> cleanup_local.partial(detected=detected).expand(record=records)
 
-    gold = SparkSubmitOperator(
-        task_id="build_gold",
-        conn_id="spark_default",
-        application=f"{SPARK_JOBS_DIR}/gold_fannie_mae.py",
-        py_files=f"{SPARK_JOBS_DIR}/common.py",
-        name="gold_fannie_mae",
-        conf=spark_conf(),
-        retries=1,
-        execution_timeout=timedelta(hours=6),
-        application_args=[
-            "--silver",
-            cfg.silver_s3a(),
-            "--gold",
-            cfg.gold_s3a(),
-            "--release",
-            "{{ params.release }}",
-            "--metrics-out",
-            str(_gold_metrics_path("{{ params.release }}")),
-        ],
-    )
+    # Detect path: gold follows the manifest, so a new release flows to gold by
+    # itself (D7). The month comes from the detected files, not the release
+    # label, which can be an opaque source version string.
+    month = gold_release_month(detected)
+    gold_auto = _gold_operator("build_gold_auto", "{{ ti.xcom_pull(task_ids='gold_release_month') }}")
+    recorded_auto = record_gold_auto(month)
+    manifest >> gold_auto
+    month >> gold_auto >> recorded_auto
+
+    # Param path: one release by hand (backfill steps 2-4, reruns, corrections).
+    gold = _gold_operator("build_gold", "{{ params.release }}")
     mode >> detected
     mode >> gold >> record_gold()
 

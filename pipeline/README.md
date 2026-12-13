@@ -1,11 +1,15 @@
 # LoanSight ingestion: Fannie Mae + HMDA through bronze, silver and gold
 
 Airflow 3 and Spark 4 in Docker. Two DAGs watch the data sources, download new
-data as soon as it is published, and write it through the lake's layers in S3:
+data as soon as it is published, and write it through the lake's layers in S3.
+A third, `daily_run` (D7, #19), is the controller: it triggers `fannie_release`
+once a day, refreshes the guidance index (`rag_refresh`,
+[docs/agents.md](../docs/agents.md#guidance-index-rag)), and stops the
+processing instance when the day's work is done.
 
 | DAG | Source | Watches for | Default check |
 |---|---|---|---|
-| `fannie_release` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new quarterly release; then downloads every acquisition quarter, 2019Q1 → the newest | daily |
+| `fannie_release` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new quarterly release; then downloads every acquisition quarter, 2019Q1 → the newest, loads silver and builds the release's gold | daily, triggered by `daily_run` |
 | `hmda_bronze` | CFPB HMDA Data Browser API | a revised dataset for 2019–2025 (`HMDA_YEARS`), a newly published year, or a year whose `hmda_context` is missing or stale; then bronze → `silver/hmda_clean` → `gold/hmda_context` (the proposal's `hmda_annual`; D6, #18) | every 60 min |
 
 ```
@@ -50,9 +54,11 @@ watcher picks it up on the next check.
 
 ## How "as soon as new data is available" works
 
-Each DAG runs daily. Its first task is a **sensor in reschedule mode**: it checks
-the source every N minutes and frees its worker slot between checks. It compares
-what the source offers now with the **manifests in S3**:
+Each source is checked daily. `hmda_bronze`'s first task is a **sensor in
+reschedule mode**: it checks the source every N minutes and frees its worker
+slot between checks. `fannie_release` is triggered once a day by `daily_run`;
+its `detect_release` checks once and ends the run when nothing is new. Both
+compare what the source offers now with the **manifests in S3**:
 
 * **Fannie Mae** rewrites every quarterly file at each quarterly release (new
   performance months are added), so each listed file has a version (the API's

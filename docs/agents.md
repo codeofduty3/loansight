@@ -215,11 +215,15 @@ On 2026-12-12 the first build with the Servicing Guide embedded its 90 new chunk
 Guide vectors; a second run embedded nothing. [`ai/tests/test_rag.py`](../ai/tests/test_rag.py) checks both
 cases, and that a change to one subsection re-embeds only that passage.
 
-**Daily refresh.** `rag_refresh()` in [`ingest.py`](../ai/loansight_ai/rag/ingest.py) is the `rag_refresh`
-task of the daily run (`daily_run`; weekly in proposal 5.3; Julio wires it into Airflow in D7). It runs the build above with
-`--refresh`, so every guide page is downloaded again rather than read from `rag/raw/`, and it has no Airflow
-imports. The glossary is read from its saved file each time; replacing the file with a new edition
-re-embeds only the fields whose text changed. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no
+**Daily refresh.** `rag_refresh()` in [`ingest.py`](../ai/loansight_ai/rag/ingest.py) runs as the
+`rag_refresh` task of the `daily_run` DAG (weekly in proposal 5.3; wired in D7, #19). On the processing
+instance, whose disk starts empty every boot, the task wraps it with an S3 sync
+([`pipeline/src/loansight/rag_sync.py`](../pipeline/src/loansight/rag_sync.py)): it pulls
+`loansight/rag/` (the live index, so unchanged vectors are reused, and `raw/glossary.pdf`), runs the build
+above with `--refresh`, so every guide page is downloaded again, and when a passage changed pushes the new
+version folder up, `rag/current.json` last — the API instance reads the index from that prefix. The
+glossary is read from its saved file each time; uploading a new edition over
+`s3://…/loansight/rag/raw/glossary.pdf` re-embeds only the fields whose text changed. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no
 passage changed, so the run can stop there), `embedded` and `reused`. A page that can't be fetched after 3
 tries, or whose layout no longer has `#topic_content`, stops the task with an error, and the index in use stays
 as it was.
@@ -397,4 +401,3 @@ provider SDK; a test checks this.
 | No model parameters | `reasoning_effort: low` on the two Groq models | `gpt-oss` reasons before answering; low effort keeps latency and tokens down (as in the prototype) |
 | `llm_config.yaml` | Lives in the package, `ai/loansight_ai/llm/` | It ships with the installed package, so the Docker image needs no extra copy step |
 | Response cache keyed by model alias, prompt, output schema and release | Also keyed by the models behind the alias, and by the serving file's SHA-256 instead of the release | Issue A5: a cached reply belongs to one model version. The SHA-256 changes with the release, and also when the risk model or the data changes |
-

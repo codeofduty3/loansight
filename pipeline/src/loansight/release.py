@@ -52,6 +52,15 @@ def release_label(listed: list[RemoteFile]) -> str:
     return f"r-{max(f.quarter for f in listed)}"
 
 
+def release_month(detected: dict) -> str:
+    """The release's data-as-of month: the quarter-end of the newest quarter it
+    offers, e.g. files up to 2026Q2 -> "2026-06". The gold job takes this month,
+    not the release label, which can be an opaque source version string."""
+    newest = max(f["quarter"] for f in detected["files"])
+    year, quarter = int(newest[:4]), int(newest[-1])
+    return f"{year:04d}-{quarter * 3:02d}"
+
+
 def last_release(cfg: Settings) -> str | None:
     doc = storage.get_json(cfg, cfg.path(LATEST_KEY)) or {}
     return doc.get("release")

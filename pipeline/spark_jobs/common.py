@@ -81,6 +81,12 @@ def build_spark(app_name: str) -> SparkSession:
     b = b.config("spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version", "2")
     region = os.getenv("AWS_DEFAULT_REGION", "us-east-1")
     b = b.config("spark.hadoop.fs.s3a.endpoint.region", region)
+    # Parquet reads seek instead of streaming; "random" skips the read-ahead
+    # S3A does for sequential files. Default unchanged ("normal", adaptive):
+    # issue #19 asks to measure on a late gold build before adopting it.
+    fadvise = os.getenv("S3A_INPUT_FADVISE", "").strip()
+    if fadvise:
+        b = b.config("spark.hadoop.fs.s3a.experimental.input.fadvise", fadvise)
 
     # Pass the driver's credentials to the executors through Hadoop config.
     # (Spark redacts *access.key / *secret.key values in its UI.)

@@ -39,6 +39,21 @@ def upload_file(cfg: Settings, local_path: str, key: str, metadata: dict[str, st
     return uri
 
 
+def download_file(cfg: Settings, key: str, local_path: str) -> bool:
+    """Download a key into local_path; False (not an error) when it doesn't exist."""
+    from pathlib import Path
+
+    Path(local_path).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        client(cfg).download_file(cfg.s3_bucket, key, local_path, Config=_TRANSFER)
+    except ClientError as err:
+        if err.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
+            return False
+        raise
+    log.info("Downloaded s3://%s/%s -> %s", cfg.s3_bucket, key, local_path)
+    return True
+
+
 def put_json(cfg: Settings, key: str, obj: Any) -> str:
     body = json.dumps(obj, indent=2, sort_keys=True, default=str).encode()
     client(cfg).put_object(Bucket=cfg.s3_bucket, Key=key, Body=body, ContentType="application/json")

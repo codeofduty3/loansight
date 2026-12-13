@@ -43,7 +43,8 @@ jobs:
             risk: [common/**, risk/**]
             api: [common/**, api/**, docs/api/openapi.yaml, tests/fixtures/**]
             app: [app/**]
-            pipeline: [common/**, pipeline/**]
+            # ai/loansight_ai is in the pipeline image (daily_run's rag_refresh, D7).
+            pipeline: [common/**, pipeline/**, ai/loansight_ai/**]
             ai: [common/**, ai/**, tests/fixtures/**]
             infra: [infra/**]
       - id: select

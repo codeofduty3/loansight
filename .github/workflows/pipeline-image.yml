@@ -12,6 +12,7 @@ on:
     paths:
       - pipeline/**
       - common/**
+      - ai/loansight_ai/**  # in the image for daily_run's rag_refresh (D7)
       - .dockerignore
       - .github/workflows/pipeline-image.yml
   workflow_dispatch:

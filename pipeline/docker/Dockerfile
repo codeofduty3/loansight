@@ -26,6 +26,11 @@ RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" -r /tmp/requ
       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt" \
  && python -c "import os, pyspark; print(os.path.dirname(pyspark.__file__))" > /tmp/spark_home
 
+# The guidance-index embedding model (ai/loansight_ai/config.py, embedding_model), baked in so
+# rag_refresh never downloads it at run time: the daily run is the same offline on every boot.
+ENV LOANSIGHT_HF_CACHE_DIR=/opt/airflow/hf_cache
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/opt/airflow/hf_cache')"
+
 # hadoop-aws + AWS SDK jars matching PySpark's Hadoop version (for s3a://).
 COPY pipeline/docker/fetch_s3a_jars.py /tmp/fetch_s3a_jars.py
 RUN python /tmp/fetch_s3a_jars.py /tmp/s3a-jars
@@ -41,11 +46,14 @@ ENV SPARK_HOME=/opt/spark \
     PYSPARK_PYTHON=python \
     SPARK_WORKER_DIR=/tmp/spark-work \
     SPARK_LOCAL_DIRS=/tmp/spark-local \
-    PYTHONPATH=/opt/airflow/src:/opt/airflow/common
+    PYTHONPATH=/opt/airflow/src:/opt/airflow/common:/opt/airflow/ai
 USER airflow
 
 # The code, last so a code change doesn't rebuild the layers above.
 COPY --chown=airflow:0 common/loansight_common /opt/airflow/common/loansight_common
+# Only the ai package source: daily_run's rag_refresh imports loansight_ai.rag
+# (its LLM modules are never imported here, so their dependencies aren't installed).
+COPY --chown=airflow:0 ai/loansight_ai /opt/airflow/ai/loansight_ai
 COPY --chown=airflow:0 pipeline/src /opt/airflow/src
 COPY --chown=airflow:0 pipeline/spark_jobs /opt/airflow/spark_jobs
 COPY --chown=airflow:0 pipeline/dags /opt/airflow/dags

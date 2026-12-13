@@ -7,6 +7,7 @@ x-code-mounts: &code-mounts
   - ./src:/opt/airflow/src
   - ./spark_jobs:/opt/airflow/spark_jobs
   - ../common:/opt/airflow/common
+  - ../ai/loansight_ai:/opt/airflow/ai/loansight_ai
 
 services:
   airflow-apiserver:

@@ -1,6 +1,6 @@
 # Architecture
 
-**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1); the other sections are filled in as their issues land
+**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow with R2/R5); the other sections are filled in as their issues land
 
 How the parts of LoanSight fit together and where each one runs.
 
@@ -16,19 +16,45 @@ _TODO (Z2, #44): The architecture diagram as built, then one row per component. 
 
 ## Data flow
 
-_TODO (D7, #19): How data moves from bronze to the serving file, task by task. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+How Fannie Mae data moves from the source to gold, task by task, in one
+`fannie_release` run (every path is under `loansight/` in the bucket; the DAG
+is [`pipeline/dags/fannie_release.py`](../pipeline/dags/fannie_release.py)).
+The risk tables and the serving file follow gold when R2 (#21) and R5 (#24)
+land (the rest of #19): `rules_and_tiers` through `fairness_report`, then
+`export_serving` writing `serving/{release}/loansight.duckdb` and
+`serving/current.json` last.
 
 | Step | Task | Reads | Writes |
 |---|---|---|---|
-| _[1]_ | _[`build_snapshot`]_ | _[`silver/fannie_performance`]_ | _[`gold/loan_snapshots/release=YYYY-MM/`]_ |
+| 1 | `detect_release` | The source API's file list; `manifests/latest.json` | Nothing; ends the run when the release is already ingested |
+| 2 | `download_zip` (mapped per quarter, two at a time) | A fresh signed link per try | `bronze/fannie_mae/zip/{release}/{yyyyQq}.zip` |
+| 3 | `gate_layout` → `spark_to_silver` (mapped per quarter, two at a time) | The local zip; `layouts.yaml` | `silver/fannie_performance/` and `silver/fannie_origination/` (partitioned by acquisition quarter), `silver/_state/fannie_mae/{quarter}.json` |
+| 4 | `write_manifest` | Each quarter's silver metrics | `manifests/{release}.json`, then `manifests/latest.json` |
+| 5 | `build_gold_auto` (after the manifest; `build_gold` on a param run) | Silver performance once, cached for every pass (snapshot, outcome refreshes, `dq_gold`); `silver/fannie_origination` | `gold/loan_snapshots/release={t}/`; refreshed `gold/loan_outcomes/release={t'}/` for the four releases before `t` |
+| 6 | `rag_refresh` (in `daily_run`, beside the release run) | The Fannie Mae guide pages; `rag/raw/glossary.pdf` and `rag/current.json` in S3 | `rag/{corpus_version}/`, then `rag/current.json` |
+
+HMDA flows in its own DAG: `bronze/hmda/` → `silver/hmda_clean/` →
+`gold/hmda_context/`, with a manifest per year ([data.md](data.md#hmda-context)).
 
 ## Pipeline orchestration (Airflow DAGs)
 
-_TODO (D7, #19): Each DAG, what starts it and its tasks in order. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Five DAGs ([`pipeline/dags/`](../pipeline/dags/)). `daily_run` is the
+controller (D7, #19): the instance is only on for the daily window it drives,
+so it ends by stopping the instance, whatever happened before.
 
 | DAG | Trigger | Tasks, in order | Runs on |
 |---|---|---|---|
-| _[`fannie_release`]_ | _[New Fannie Mae release in bronze]_ | _[`gate_layout` → … → `export_serving`]_ | _[Processing EC2 instance]_ |
+| `daily_run` | `@daily`; runs when the instance wakes (EventBridge daily at 06:00 UTC once I2, #39, lands) | `run_fannie_release` (trigger and wait) and `rag_refresh` side by side → `stop_instance` (`all_done`; waits for other work to go quiet, idle sensors don't count; off AWS it does nothing) | Processing instance |
+| `fannie_release` | Triggered by `daily_run`; by hand with the `release` param for the backfill and reruns | `choose_mode` → `detect_release` → `list_quarters` → `download_zip` → `gate_layout` → `spark_to_silver` → `write_manifest` → `gold_release_month` → `build_gold_auto` → `record_gold_auto` (and `cleanup_local`); param path: `build_gold` → `record_gold` | Processing instance |
+| `hmda_bronze` | `@daily`, on its own: an hourly sensor inside the run checks the CFPB API, and the DAG retriggers itself after a load | `wait_for_new_hmda` → `download_state` → `spark_bronze` → `write_manifests` → `spark_silver` → `spark_gold` → `write_context_manifests` → `resume_watching` | Processing instance |
+| `train_stack` | By hand | `sample_quarters` → `fetch_hmda_rates` → `spark_train_stack` → `report` → `publish_to_s3` | Dev stack |
+| `gold_marts` | The `train_stack` asset | `spark_gold_marts` → `report` → `publish_to_s3` | Dev stack |
+
+| Proposal | As built | Why |
+|---|---|---|
+| A `weekly_run` controller | `daily_run` | The team moved to a daily check for a new Fannie Mae release (PR #99) |
+| The controller includes `watch_glossary` | Not built: a new glossary edition is uploaded to S3 by hand and `rag_refresh` picks it up | The glossary's site answers scripts with HTTP 403 ([agents.md](agents.md#guidance-index-rag)) |
+| `rules_and_tiers` … `export_serving` in the release run | Gold is the last task so far | The risk functions (R2, R5) aren't built yet; they wire in behind gold in the rest of #19 |
 
 ## AWS resources (Terraform)
 
@@ -95,4 +121,3 @@ _TODO (Z2, #44): The top-level folders as built. Replace the example row with re
 | Folder | What it holds | Owner |
 |---|---|---|
 | _[`pipeline/`]_ | _[Airflow DAGs and Spark jobs]_ | _[Julio]_ |
-
