@@ -68,7 +68,7 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-11 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
+Built on 2026-12-12 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
 
 | Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
 |---|---|---|---|---|---|---|---|---|
@@ -96,7 +96,7 @@ Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during th
 | `pd_raw`, `pd_calibrated`, `rank_in_tier` by probability, `top_drivers` | **No** | `COEFFICIENTS` in `build_fixture.py`: a fixed formula on standardized inputs of the payment-trouble loans, not the R2 model |
 | `order_source` | **No** | Fixed in `ORDER_SOURCE` in `build_fixture.py` (tier 1 rule, tiers 2–4 model), not an order check |
 | `model_registry` | **No** | One placeholder row per served release; every metric is made up, and `decision_reason` says so |
-| HMDA bands in `fairness_report` | Yes | Read from the pipeline's `gold/hmda_context` for HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06): thirds of metros by minority share and by share of applicants over 62. 369 of the 374 fixture metros get a band; the other 5 became non-metro in 2025 |
+| HMDA bands in `fairness_report` | Yes | Read from the pipeline's `gold/hmda_context` for HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06): thirds of metros by minority share and by share of applicants over 62. 374 of the 380 fixture metros get a band; of the other 6, five became non-metro in 2025 and San Juan, PR (41980) is outside `hmda_context`, which covers the 50 states and DC (build of 2026-12-12) |
 | `code_labels` | Yes | Labels for the codes in the Fannie Mae glossary |
 
 Don't quote numbers from this file as results.
