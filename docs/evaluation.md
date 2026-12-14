@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R3, R4, R5, A6–A8, T1 · **Status:** Calibration written (R2, on the 20% sample, Dec 13); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Calibration written (R2, on the 20% sample, Dec 13); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
