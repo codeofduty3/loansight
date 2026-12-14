@@ -153,7 +153,9 @@ def build_watchlist(
     ``snapshots`` and ``scores`` (``gold.loan_snapshots``, ``gold.loan_scores``) may hold other
     releases; only R's rows are read. ``order_sources`` is ``retrain.order_sources(registry, R)``.
     ``previous`` is ``gold.watchlist`` for the release before (other releases are ignored); leave
-    it None only for the first release ever listed, where every loan is ``new``.
+    it None only for the first release ever listed, where every loan is ``new``. A ``previous``
+    with no rows for the release before raises, like :func:`build_list_movement`, rather than
+    marking every loan ``new``.
     """
     con = con if con is not None else duckdb.connect()
     month = f"release_month = DATE '{parse_release(release).isoformat()}'"
@@ -161,6 +163,11 @@ def build_watchlist(
     snap = _view(con, "_wl_snapshots", snapshots, month)
     sc = _view(con, "_wl_scores", scores, month) if scores is not None else None
     prev = _view(con, "_wl_previous", previous, prev_month) if previous is not None else None
+    if prev is not None and con.execute(f"SELECT count(*) FROM {prev}").fetchone()[0] == 0:  # noqa: S608
+        raise ValueError(
+            f"previous has no watchlist rows for {previous_release(release)}; pass None only for the "
+            "first release ever listed"
+        )
     con.execute(f"CREATE OR REPLACE TEMP TABLE _wl_now AS {watchlist_now_sql(snap, sc, order_sources)}")
     df = con.execute(watchlist_sql("_wl_now", prev) + " ORDER BY rank").df()
     if df.empty:

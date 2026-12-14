@@ -42,7 +42,7 @@ Loans with a clean payment record are not listed.
 
 1. **Point-in-time inputs.** Every input for month _t_ uses only months ≤ _t_. Notebook 09 checks this: it rebuilds the March 2024 features with every later month blanked and confirms they are identical.
 2. **Outcome fields are never inputs.** Fields filled only at or after default or exit are used for the target only (Section 4.4).
-3. **External data by publication date.** HMDA is used only for the fairness check, never as a model input. It uses the latest year **published** by month _t_: two years back for January–June, one year back for July–December.
+3. **External data by publication date.** HMDA is used only for the fairness check, never as a model input. Release _t_ uses the latest HMDA year loaded in `gold/hmda_context` up to the year before _t_'s year (`fairness.hmda_year_for`). Year N is published in the spring or summer of N + 1, and a release runs when Fannie Mae publishes it, about six months after _t_, so year _t_ − 1 is normally loaded by then; if it isn't, the report falls back to the year before, and each `fairness_report` row records the `hmda_year` it used. The check is on publication by the run, not by month _t_: no model reads HMDA, so a year published after _t_ can't leak into a prediction.
 4. **Release delay.** Data is always some months old by the time analysts see it, so every flag shows its data-as-of month.
 
 ## 4. Inputs (independent variables)
@@ -316,7 +316,7 @@ Source: [`risk/analysis/queue_v2_r2/`](../risk/analysis/queue_v2_r2/README.md); 
 1. `tier` and `reason` (`tier_reason`) from the rules (6.1); `rule_rank_in_tier`, the loan's place in its tier under the r2 rule order.
 2. `order_source` per tier from `order_sources`, which is `retrain.order_sources(registry, R)`. In a `rule` tier, `rank_in_tier` is `rule_rank_in_tier`; in a `model` tier, it is `loan_scores.rank_in_tier`. A model tier needs a score for every loan, or the call fails.
 3. `rank`: by tier, then `rank_in_tier`. `pd_calibrated` comes from `loan_scores` in every tier, and is null when no model scored the release.
-4. `previous_tier` and `previous_rank` from `previous`, the list of the release three months before; `change_since_previous` is `new` (not on it), `moved_up`, `moved_down` or `same` by `rank`. Only the first release ever listed runs without `previous`.
+4. `previous_tier` and `previous_rank` from `previous`, the list of the release three months before; `change_since_previous` is `new` (not on it), `moved_up`, `moved_down` or `same` by `rank`. Only the first release ever listed runs without `previous`; a `previous` with no rows for the release before stops the call instead of marking every loan `new`.
 
 `rule_rank_in_tier` is stored in every tier so the rule's first 50 can be counted even where the model orders the tier: the Releases and model page's queue results (U2, `/model/queue-results`), which count the defaults in each tier's first 50 by the order used, by r2 and by the model at every release with complete outcomes, on every loan on the list (the development sample included, so not a test of rule 0).
 

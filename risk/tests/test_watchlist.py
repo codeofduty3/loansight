@@ -141,6 +141,12 @@ def test_same_rank_is_same():
     assert w.change_since_previous.tolist() == ["same", "same"]
 
 
+def test_a_previous_list_without_the_release_before_is_refused(now):
+    wrong = wl.build_watchlist(NOW, now, wl.RULE_ORDER)  # June 2025, not March
+    with pytest.raises(ValueError, match="previous has no watchlist rows for 2025-03"):
+        wl.build_watchlist(NOW, now, wl.RULE_ORDER, previous=wrong)
+
+
 def test_without_previous_every_loan_is_new(now):
     assert set(wl.build_watchlist(NOW, now, wl.RULE_ORDER).change_since_previous) == {"new"}
 
