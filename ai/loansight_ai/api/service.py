@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
+import secrets
+import time
 
 from loansight_ai.agents.data_client import DataClient, MCPDataClient
 from loansight_ai.agents.graph import LoanSightAgents
@@ -12,6 +16,8 @@ from loansight_ai.llm.gateway import LLMClient, LLMGateway
 from loansight_common.schemas import ServingPointer
 
 log = logging.getLogger(__name__)
+
+CONFIRM_TTL_S = 600  # openapi.yaml: a confirm_token is valid for 10 minutes, for this question only
 
 
 def mcp_env(settings: Settings) -> dict[str, str]:
@@ -33,6 +39,7 @@ class AIService:
         self.data = data if data is not None else MCPDataClient(env=mcp_env(settings))
         self.agents = LoanSightAgents(settings, self.gateway, self.data)
         self.agent_slots = asyncio.Semaphore(settings.max_concurrent_agent_requests)
+        self._confirm_key = secrets.token_bytes(32)  # per process: a restart voids open tokens
 
     async def start(self) -> None:
         self.snapshot_pointer()  # fail fast if there is no serving snapshot
@@ -46,6 +53,22 @@ class AIService:
     def snapshot_pointer(self) -> ServingPointer:
         """``serving/current.json``: the live release, the serving file's SHA-256 and the model in use."""
         return ServingPointer.model_validate_json(self.s.serving_pointer.read_text())
+
+    def _confirm_sig(self, expires: int, question: str, release: str) -> str:
+        msg = f"{expires}\n{release}\n{question.strip()}".encode()
+        return hmac.new(self._confirm_key, msg, hashlib.sha256).hexdigest()
+
+    def confirm_token(self, question: str, release: str) -> str:
+        """A token that confirms this question at this release, for ``CONFIRM_TTL_S`` seconds."""
+        expires = int(time.time()) + CONFIRM_TTL_S
+        return f"{expires}.{self._confirm_sig(expires, question, release)}"
+
+    def confirmed(self, token: str, question: str, release: str) -> bool:
+        """True when ``token`` is ``confirm_token``'s for this question and release, and hasn't expired."""
+        expires, _, sig = token.partition(".")
+        if not expires.isdigit() or int(expires) < time.time():
+            return False
+        return hmac.compare_digest(sig, self._confirm_sig(int(expires), question, release))
 
     def usage(self, trace_id: str) -> dict:
         store = getattr(self.gateway, "store", None)

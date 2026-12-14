@@ -8,7 +8,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | Planned |
-| P3 | `/ask` and `/explain`, from `ai/` | In progress: both endpoints run the agents, with the guidance index from S3; confirmation for expensive queries and the low-confidence label to come |
+| P3 | `/ask` and `/explain`, from `ai/` | In progress: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; the low-confidence label to come |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
 

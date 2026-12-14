@@ -124,6 +124,8 @@ class AgentState(TypedDict, total=False):
     fallback_used: bool
     grounded: bool | None
     # analyst
+    confirmed: bool  # the user confirmed a query on the gold tables (the full tables in S3)
+    estimated_rows: int | None  # with status needs_confirmation: EXPLAIN's estimate of the rows read
     sql_failures: list[dict]
     sql_result: dict
     data_version: str
@@ -162,9 +164,18 @@ class LoanSightAgents:
         self.graph = self._build()
 
     # ================================================================== public API
-    async def ask(self, question: str, trace_id: str, release: str | None = None) -> AgentState:
+    async def ask(
+        self, question: str, trace_id: str, release: str | None = None, confirmed: bool = False
+    ) -> AgentState:
         return await self.graph.ainvoke(
-            {"entry": "ask", "question": question, "release": release, "trace_id": trace_id, "warnings": []}
+            {
+                "entry": "ask",
+                "question": question,
+                "release": release,
+                "confirmed": confirmed,
+                "trace_id": trace_id,
+                "warnings": [],
+            }
         )
 
     async def explain(self, trace_id: str, loan_id: str, release: str | None = None) -> AgentState:
@@ -300,11 +311,26 @@ class LoanSightAgents:
 
     async def run_sql(self, state: AgentState) -> AgentState:
         sql = state["sql_result"]["pending_sql"]
-        res = await self.data.call("run_sql", sql=sql, trace_id=state["trace_id"])
+        res = await self.data.call(
+            "run_sql", sql=sql, confirmed=state.get("confirmed", False), trace_id=state["trace_id"]
+        )
         if res.get("data_version") and self._schema and res["data_version"] != self._schema[0]:
             self._schema = None  # snapshot refreshed: rebuild the schema prompt next time
         if res.get("ok"):
             return {"next": "narrate", "sql_result": res, "data_version": res.get("data_version")}
+        if res.get("error_code") == "needs_confirmation":
+            n = res.get("estimated_rows")
+            about = f"about {n:,} rows" if n is not None else "an unknown number of rows"
+            return {
+                "next": END,
+                "status": "needs_confirmation",
+                "fallback_used": False,
+                "sql_result": {"sql_executed": res.get("sql_executed") or sql},
+                "estimated_rows": n,
+                "data_version": res.get("data_version"),
+                "answer": f"This query reads the full loan tables in S3 ({about}), which takes longer "
+                "than the serving file. Send the same question again with the confirm token to run it.",
+            }
         failures = [
             *state.get("sql_failures", []),
             {

@@ -178,7 +178,9 @@ class AskResponse(AgentEnvelope):
         default=None, description="Which agent answered; guardrail when the input check refused the question"
     )
     sql: str | None = Field(
-        default=None, description="The SQL that ran (or the last one tried, when status is error)"
+        default=None,
+        description="The SQL that ran (the last one tried, when status is error; the one waiting, when "
+        "status is needs_confirmation)",
     )
     columns: list[str] = Field(default_factory=list)
     rows: list[list[Any]] = Field(default_factory=list)

@@ -48,9 +48,11 @@ def build_server(service: DataService) -> MCPServer:
         return service.schema_overview()
 
     @mcp.tool(annotations=READ_ONLY)
-    def run_sql(sql: str, trace_id: str | None = None) -> dict[str, Any]:
-        """Run one read-only DuckDB SELECT. Returns columns, rows (max 200) or a structured error."""
-        return service.run_sql(sql, trace_id)
+    def run_sql(sql: str, trace_id: str | None = None, confirmed: bool = False) -> dict[str, Any]:
+        """Run one read-only DuckDB SELECT. Returns columns, rows (max 200) or a structured error. A query
+        on a gold table (the full tables in S3) runs only with confirmed=true; otherwise it returns
+        error_code needs_confirmation and estimated_rows."""
+        return service.run_sql(sql, trace_id, confirmed)
 
     @mcp.tool(annotations=READ_ONLY)
     def get_loan(loan_id: str, release: str | None = None, trace_id: str | None = None) -> dict[str, Any]:
