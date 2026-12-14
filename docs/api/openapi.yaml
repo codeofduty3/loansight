@@ -206,7 +206,8 @@ paths:
         A review records the analyst's judgment of the flag; it does not change the loan, its score
         or the list. Reviewing a loan removes it from its tier's queue; the next unreviewed loan in the tier replaces it.
         `confirm`: the drivers make sense and the loan is worth watching.
-        `dismiss`: the drivers look wrong or misleading; a reason is required. Reasons are read when the model is retrained.
+        `dismiss`: the drivers look wrong or misleading.
+        Either decision can carry an optional note (`reason`); notes are read when the model is retrained.
         A new decision on the same loan and release replaces the previous one, and both are kept in the history.
         The SQLite file is copied to S3 right after the decision is saved.
       parameters:
@@ -239,7 +240,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '422':
-          description: Invalid body, for example a dismissal without a reason
+          description: Invalid body, for example an unknown decision or a note over 1,000 characters
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -728,14 +729,9 @@ components:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
         decision: {type: string, enum: [confirm, dismiss]}
         reason:
-          type: string
-          minLength: 10
+          type: [string, 'null']
           maxLength: 1000
-          description: Required when `decision` is `dismiss`
-      if:
-        properties: {decision: {const: dismiss}}
-      then:
-        required: [reason]
+          description: Optional note on either decision. Blank or missing means no note
 
     Review:
       type: object
@@ -744,7 +740,7 @@ components:
         loan_id: {type: string}
         release: {$ref: '#/components/schemas/ReleaseMonth'}
         decision: {type: string, enum: [confirm, dismiss]}
-        reason: {type: [string, 'null']}
+        reason: {type: [string, 'null'], description: The optional note; null when none was given}
         reviewer: {type: string, format: email}
         decided_at: {type: string, format: date-time}
 

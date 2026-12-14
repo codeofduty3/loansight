@@ -625,7 +625,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] Find a loan and the release selector on every page
-- [ ] Payment-trouble list, showing which order each tier uses (rule or model); each tier's review queue (confirm or dismiss each flag; a reason is required to dismiss; a reviewed loan leaves the queue and the next one appears); loan detail
+- [ ] Payment-trouble list, showing which order each tier uses (rule or model); each tier's review queue (confirm or dismiss each flag, with an optional note on either; dismiss asks for confirmation; a reviewed loan leaves the queue and the next one appears); loan detail
 - [ ] Confirmed-loans page (`GET /reviews`): every confirmed loan with when and by whom, its probability then, where it is at the live release, and whether it has defaulted since; filters for decision, release and reviewer; CSV download
 - [ ] Talks only to the API
 
