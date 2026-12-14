@@ -1,6 +1,6 @@
 # Architecture
 
-**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow with R2/R5); the other sections are filled in as their issues land
+**Owner:** Dany · **Written in issues:** D7, I1, I2, I3 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow with R2/R5); environments as built (I3, Dec 13 2026); the other sections are filled in as their issues land
 
 How the parts of LoanSight fit together and where each one runs.
 
@@ -69,7 +69,7 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 | VPC, subnet, internet gateway, route table | `loansight`, `loansight-public` | `10.20.0.0/16` with one public subnet `10.20.1.0/24` in `us-east-1a`, routed to the internet | [`infra/network.tf`](../infra/network.tf) |
 | ECR repository | `loansight-api` | The API image, pushed by `deploy.yml`; keeps the last 10 images, scans on push | [`infra/ecr.tf`](../infra/ecr.tf) |
 | ECR repository | `loansight-pipeline` | The pipeline image: Airflow, Spark, the pipeline code and its Compose file. Pushed by [`pipeline-image.yml`](../.github/workflows/pipeline-image.yml) as `staging`, `main` and `sha-<commit>`, or by `make pipeline-image`; keeps the last 10 images | [`infra/ecr.tf`](../infra/ecr.tf) |
-| EC2 instance | `loansight-api` | t3.medium, 30 GB gp3. Caddy and two API containers, production and staging, from `/opt/loansight/compose.yaml`; always on | [`infra/api.tf`](../infra/api.tf), [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl) |
+| EC2 instance | `loansight-api` | t3.medium, 30 GB gp3. Caddy and two API containers, production and staging, from `/opt/loansight/compose.yaml`; always on. On every boot the `loansight-api` service runs `/opt/loansight/start.sh`, which writes each environment's secrets from Parameter Store (`/loansight/api/<environment>/`) and starts the containers; `deploy.yml` runs the same script through SSM | [`infra/api.tf`](../infra/api.tf), [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl) |
 | Elastic IP | `loansight-api` | Fixed address for the API. The hostnames are `api.<ip>.sslip.io` and `staging-api.<ip>.sslip.io` (output `api_urls`), or `api.` and `staging-api.` under `api_domain` when it is set | [`infra/api.tf`](../infra/api.tf) |
 | Security group | `loansight-api` | In: 80 (certificate challenge, redirect) and 443. Out: 80 and 443 | [`infra/api.tf`](../infra/api.tf) |
 | IAM role and instance profile | `loansight-api` | Read `loansight/serving/`, `rag/` and `gold/` but not `gold/hmda_context/`; read and write `loansight/backups/`; list the bucket (`/health` calls `HeadBucket`, which needs it with no prefix); pull `loansight-api` from ECR; Session Manager | [`infra/api.tf`](../infra/api.tf) |
@@ -79,7 +79,7 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 | OIDC identity provider | `token.actions.githubusercontent.com` | Lets GitHub Actions sign in to AWS without keys | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
 | IAM role | `loansight-ci-dvc-read` | CI reads the test fixture under `loansight/dvc/`; any workflow in `codeofduty3/loansight` can assume it (repo variable `AWS_CI_ROLE_ARN`) | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
 | IAM role | `loansight-ci-pipeline-push` | `pipeline-image.yml` pushes `loansight-pipeline`; only workflows on `staging` or `main` can assume it (repo variable `AWS_PIPELINE_PUSH_ROLE_ARN`) | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
-| IAM role | `loansight-github-deploy` | `deploy.yml` (I3) pushes the API image and restarts the containers through SSM `AWS-RunShellScript` on the API instance; only jobs in the `staging` or `production` GitHub environment can assume it | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
+| IAM role | `loansight-github-deploy` | `deploy.yml` pushes the API image and runs `start.sh` through SSM `AWS-RunShellScript` on the API instance; only jobs in the `staging` or `production` GitHub environment can assume it (repo variable `AWS_DEPLOY_ROLE_ARN`) | [`infra/github_oidc.tf`](../infra/github_oidc.tf) |
 | IAM policy and group | `LoansightDvcPush`, `loansight-dvc-writers` | List, read and write (no delete) under `loansight/dvc/` | [`infra/iam.tf`](../infra/iam.tf) |
 | IAM policy and group | `LoansightDevelopers`, `loansight-developers` | List, read and write under `loansight/` (no writes to `tfstate/`, no deletes in `dvc/`); start, stop and Session Manager (shell or port forward) on the processing instance; push `loansight-pipeline` to test a branch | [`infra/iam.tf`](../infra/iam.tf) |
 | Group memberships | `kahanjash15`, `jsepulveda1818` (`developer_users`) | Kahan and Julio, in both groups. The IAM users themselves aren't managed here | [`infra/iam.tf`](../infra/iam.tf) |
@@ -88,7 +88,7 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 | IAM policies | `LoansightApiLogs`, `LoansightProcessingLogs`, `LoansightDevelopersLogs` | The API role writes `/loansight/api`; the processing role writes `/loansight/processing` and `/loansight/airflow-tasks`; `loansight-developers` reads all three | [`infra/logs.tf`](../infra/logs.tf) |
 | SSM parameters | `/loansight/pipeline/*` | The pipeline's settings and secrets, one per `.env` variable. Set by the team, not by Terraform, so the values stay out of its state | [`docs/operations.md`](operations.md#pipeline-settings) |
 | SSM parameters | `/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING`, `…REMOTE_BASE_LOG_FOLDER`, `…REMOTE_LOG_CONN_ID`, `AIRFLOW_CONN_AWS_DEFAULT` | The one set Terraform writes: plain settings, no secrets. They turn on Airflow's remote logging to `/loansight/airflow-tasks` with the instance role (`aws_default` has no keys) | [`infra/logs.tf`](../infra/logs.tf) |
-| IAM policies | `LoansightProcessingParameters`, `LoansightDevelopersParameters` | The processing role reads `/loansight/pipeline/*` to write `.env` on every start; `loansight-developers` reads and writes it | [`infra/parameters.tf`](../infra/parameters.tf) |
+| IAM policies | `LoansightProcessingParameters`, `LoansightApiParameters`, `LoansightDevelopersParameters` | The processing role reads `/loansight/pipeline/*` to write `.env` on every start; the API role reads `/loansight/api/*` to write each environment's secrets file; `loansight-developers` reads and writes both | [`infra/parameters.tf`](../infra/parameters.tf) |
 | Budget | `loansight-monthly` | Email to `alert_email` when actual monthly cost passes 80% of `budget_limit_usd` ($60, so $48) | [`infra/budget.tf`](../infra/budget.tf) |
 | EventBridge schedule | `loansight-processing-daily` | `cron(0 6 * * ? *)` in UTC, no flexible window; calls EC2 `StartInstances` on the processing instance, retried up to 3 times within an hour. Created off; safe to turn on (`processing_schedule_enabled`) now that D7's `daily_run` stops the instance | [`infra/schedule.tf`](../infra/schedule.tf) |
 | IAM role | `loansight-scheduler` | EventBridge Scheduler assumes it (only from this account) to start the processing instance and nothing else | [`infra/schedule.tf`](../infra/schedule.tf) |
@@ -110,11 +110,28 @@ Both instances run Ubuntu 24.04 in the public subnet of LoanSight's own VPC (`us
 
 ## Environments: staging and production
 
-_TODO (I3, #40): What differs between staging and production. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Staging and production run the same code from different branches: a merge to `staging` deploys staging, a merge to `main` deploys production after an approval. Both APIs run on the one API instance, as two containers behind Caddy, and read the same serving file. The rest is kept apart: their image tags, secrets, SQLite files and Streamlit apps ([`deploy.yml`](../.github/workflows/deploy.yml), [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl)). How to deploy, roll back and set secrets: [Operations: Environments](operations.md#environments).
 
 | Part | Staging | Production |
 |---|---|---|
-| _[App URL]_ | _[the `loansight-staging` Streamlit app]_ | _[the production Streamlit app]_ |
+| Branch | `staging` | `main` |
+| Deploy | Every merge, no approval (GitHub environment `staging`) | Every merge, after an approval (GitHub environment `production`) |
+| API URL | `https://staging-api.<ip>.sslip.io` (`terraform output api_urls`) | `https://api.<ip>.sslip.io` |
+| API container | `api-staging` on `loansight-api`, capped at 1.5 GB | `api-production` on `loansight-api`, capped at 1.5 GB |
+| API image | `loansight-api:sha-<commit>`, also tagged `staging` | `loansight-api:sha-<commit>`, also tagged `production` |
+| API secrets | Parameter Store `/loansight/api/staging/` | Parameter Store `/loansight/api/production/` |
+| Settings that aren't secret | `/opt/loansight/staging.env` (`LOANSIGHT_ENV=staging`) | `/opt/loansight/production.env` (`LOANSIGHT_ENV=production`) |
+| Reviews and LLM call log (SQLite) | `/opt/loansight/data/staging/loansight.sqlite` | `/opt/loansight/data/production/loansight.sqlite` |
+| Serving file and guidance index | `serving/current.json`, `rag/current.json` (shared) | The same files |
+| Streamlit app | `loansight-staging`, tracks `staging` | `loansight`, tracks `main` |
+| API spec site | [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) |
+| Codelab | [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) | [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app) |
+
+| Proposal | As built | Why |
+|---|---|---|
+| Deploy on merge to `main` only ([proposal 5.7](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)) | `staging` deploys staging, `main` deploys production | The team tests a change on staging before it reaches the production app |
+| The API on a Render web service ([AI spec 10](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#10-deployment)) | Two containers on the API instance (EC2), behind Caddy | One instance hosts both environments, reads S3 with its role and needs no Render plan with 1 GB or more |
+| Secrets as Render environment variables and GitHub Actions secrets | API secrets in Parameter Store; GitHub Actions signs in to AWS through OIDC, with no AWS keys | The same flow as the pipeline's settings: set once with `aws ssm put-parameter`, encrypted, read again on every start and deploy, and never in Terraform state or GitHub |
 
 ## Repository layout
 

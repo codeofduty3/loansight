@@ -1,6 +1,6 @@
 resource "aws_ecr_repository" "api" {
   name                 = "loansight-api"
-  image_tag_mutability = "MUTABLE" # deploy.yml (I3) moves the production and staging tags
+  image_tag_mutability = "MUTABLE" # deploy.yml moves the production and staging tags
   force_delete         = true      # `terraform destroy` removes the images with the repository
 
   image_scanning_configuration {

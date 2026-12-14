@@ -1,5 +1,6 @@
 # The API instance: always on, Caddy (HTTPS) in front of two API containers, production and staging,
-# one hostname each. The containers are started by deploy.yml (I3) once an image is in ECR.
+# one hostname each. The loansight-api service starts them on every boot and deploy.yml runs its
+# start.sh through SSM to deploy an image; secrets come from Parameter Store (parameters.tf).
 
 resource "aws_eip" "api" {
   domain = "vpc"

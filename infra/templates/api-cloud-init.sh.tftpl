@@ -1,11 +1,14 @@
 #!/bin/bash
-# API instance first boot (infra/api.tf). Installs Docker, writes the Compose stack to /opt/loansight
-# and starts Caddy. deploy.yml (I3) adds the API key and LLM keys and starts the API containers.
+# API instance first boot (infra/api.tf). Installs Docker, writes the Compose stack and start.sh to
+# /opt/loansight and installs the loansight-api service, which runs start.sh on every boot: it
+# starts Caddy, writes each environment's secrets from Parameter Store (/loansight/api/<environment>/)
+# and starts the API containers. deploy.yml runs start.sh through SSM to deploy a new image.
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y docker.io docker-compose-v2 amazon-ecr-credential-helper
+snap install aws-cli --classic
 systemctl enable --now docker
 
 # Every container's output goes to CloudWatch, one stream per container. "non-blocking" keeps a
@@ -49,7 +52,8 @@ ${staging_host} {
 }
 CADDY
 
-# The image tags come from /opt/loansight/.env, which deploy.yml writes (PRODUCTION_TAG, STAGING_TAG).
+# The image tags come from /opt/loansight/.env (PRODUCTION_TAG, STAGING_TAG), which start.sh writes
+# when deploy.yml names a tag. The secrets files are written by start.sh from Parameter Store.
 cat > compose.yaml <<'COMPOSE'
 services:
   caddy:
@@ -68,7 +72,7 @@ services:
     env_file:
       - path: production.env
       - path: production.secrets.env
-        required: false
+        required: false   # start.sh writes it before it starts api-production
     volumes: ["./data/production:/srv/data"]
 
   api-staging:
@@ -78,7 +82,7 @@ services:
     env_file:
       - path: staging.env
       - path: staging.secrets.env
-        required: false
+        required: false   # start.sh writes it before it starts api-staging
     volumes: ["./data/staging:/srv/data"]
 
 volumes:
@@ -100,4 +104,126 @@ AWS_DEFAULT_REGION=${region}
 ENV
 done
 
+cat > write_secrets.py <<'WRITE'
+"""Write an environment's secrets file from its settings in Parameter Store.
+
+stdin is the JSON from `aws ssm get-parameters-by-path`. Each parameter's last path segment is the
+variable name (/loansight/api/staging/GROQ_API_KEY sets GROQ_API_KEY). Compose reads the file after
+<environment>.env, so a parameter can also change a setting from that file. Exits 3, writing
+nothing, if LOANSIGHT_API_KEY isn't set: the API doesn't start without it.
+"""
+
+import json
+import os
+import re
+import sys
+
+out = sys.argv[1]
+params = {}
+for p in json.load(sys.stdin).get("Parameters", []):
+    name = p["Name"].rsplit("/", 1)[-1]
+    value = p["Value"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        sys.exit(p["Name"] + ": the last part of the name must be a variable name")
+    if "'" in value or "\n" in value:
+        sys.exit(p["Name"] + ": a value can't contain a single quote or a line break")
+    params[name] = value
+if "LOANSIGHT_API_KEY" not in params:
+    sys.exit(3)
+lines = ["# Written by start.sh from Parameter Store. Change the parameters, not this file."]
+# Single quotes: Compose takes the value as written, with no $ interpolation.
+lines += [name + "='" + params[name] + "'" for name in sorted(params)]
+os.umask(0o077)
+with open(out + ".tmp", "w") as f:
+    f.write("\n".join(lines) + "\n")
+os.replace(out + ".tmp", out)
+print("wrote " + out + ": " + ", ".join(sorted(params)))
+WRITE
+
+cat > start.sh <<'START'
+#!/bin/bash
+# Start Caddy and the API containers, with each environment's secrets read again from Parameter
+# Store (/loansight/api/<environment>/).
+#   start.sh                     both environments, on the tags in .env (the loansight-api service, on boot)
+#   start.sh staging             one environment, on its tag in .env (after changing a parameter)
+#   start.sh staging sha-<sha>   one environment, on that image: deploy.yml, or a rollback
+# With no environment named, one that can't start doesn't stop the other, and the script exits 0.
+set -euo pipefail
+cd /opt/loansight
+export AWS_DEFAULT_REGION=${region}
+export PATH="$PATH:/snap/bin"
+
+if [ $# -gt 0 ]; then
+  case "$1" in
+    production|staging) envs=$1 ;;
+    *) echo "usage: start.sh [production|staging [tag]]" >&2; exit 2 ;;
+  esac
+else
+  envs="production staging"
+fi
+
+# A tag given here wins over .env for this run; it is saved to .env only once its container is healthy.
+var=""
+if [ $# -gt 1 ]; then
+  var=$(echo "$1" | tr '[:lower:]' '[:upper:]')_TAG
+  export "$var=$2"
+fi
+
 docker compose up -d caddy
+
+failed=0
+for env in $envs; do
+  status=0
+  aws ssm get-parameters-by-path --path "/loansight/api/$env/" --recursive --with-decryption --output json \
+    | python3 write_secrets.py "$env.secrets.env" || status=$?
+  if [ "$status" = 3 ]; then
+    echo "$env: not started, /loansight/api/$env/LOANSIGHT_API_KEY isn't set in Parameter Store (docs/operations.md#secrets)" >&2
+    failed=1
+    continue
+  elif [ "$status" != 0 ]; then
+    echo "$env: not started, its settings in Parameter Store couldn't be read" >&2
+    failed=1
+    continue
+  fi
+  # Wait for the image's health check: /health answers 200 (ok or degraded) within 3 minutes.
+  if docker compose pull "api-$env" && docker compose up -d --no-deps --wait --wait-timeout 180 "api-$env"; then
+    if [ -n "$var" ]; then
+      touch .env
+      { grep -v "^$var=" .env || true; echo "$var=$2"; } > .env.tmp
+      mv .env.tmp .env
+    fi
+    echo "$env: running $(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q "api-$env")")"
+  else
+    echo "$env: the container didn't become healthy; see its log: docker compose logs --tail 50 api-$env" >&2
+    failed=1
+    if [ -n "$var" ]; then
+      echo "$env: going back to the image in .env" >&2
+      unset "$var"
+      docker compose up -d --no-deps "api-$env" || true
+    fi
+  fi
+done
+
+if [ $# -gt 0 ]; then exit "$failed"; fi
+exit 0
+START
+chmod +x start.sh
+
+cat > /etc/systemd/system/loansight-api.service <<'UNIT'
+[Unit]
+Description=LoanSight API (Caddy and the production and staging API containers)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/loansight/start.sh
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now loansight-api

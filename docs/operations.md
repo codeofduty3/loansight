@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); environments, deploy, rollback and secrets as built (I3, Dec 13 2026); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -18,7 +18,8 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 | See what the pipeline is doing, or why it failed | [Read the logs](#read-the-logs) |
 | Make room when the instance's disk is nearly full | [Grow the disk](#grow-the-disk) |
 | Know how long the backfill takes, or rerun quarters that failed | [Backfill](#backfill) |
-| Deploy, roll back or manage secrets for the API | [Deploy](#deploy), [Rollback](#rollback), [Secrets](#secrets) (not written yet) |
+| Deploy, roll back or manage secrets for the API | [Deploy](#deploy), [Rollback](#rollback), [Secrets](#secrets) |
+| Set or change the API key or an LLM key | [Secrets](#secrets) |
 
 ## Processing instance
 
@@ -591,35 +592,139 @@ _TODO (D7, #19): Which tasks are safe to rerun, and how. Replace the example row
 
 ## Environments
 
-_TODO (I3, #40): Where each environment runs and what deploys it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Two environments, staging and production, each with its own API container, secrets, SQLite file and Streamlit app. Both API containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
-| _[Staging]_ | _[the `loansight-staging` app, the staging API]_ | _[Merge to `staging`]_ | _[Staging API instance]_ |
+| Staging | API `https://staging-api.<ip>.sslip.io` (`terraform output api_urls`), the `loansight-staging` Streamlit app, [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` on the API instance; Streamlit Community Cloud; Vercel |
+| Production | API `https://api.<ip>.sslip.io`, the `loansight` Streamlit app, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` on the API instance; Streamlit Community Cloud; Vercel |
 
 ## Deploy
 
-_TODO (I3, #40): How a change reaches each environment. Put each command in its own `bash` block below the table. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+A merge deploys its environment with no manual steps: the [`Deploy`](../.github/workflows/deploy.yml) workflow builds what changed, and Streamlit Community Cloud redeploys the app from its branch. A merge to `main` waits for an approval in the `production` GitHub environment before its API job runs.
 
-| Step | What to do | Check |
+| Part | When it deploys | How |
 |---|---|---|
-| _[1]_ | _[Merge the PR into `staging`]_ | _[The `Deploy` workflow run is green]_ |
+| API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:sha-<commit>` and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> sha-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check. If the new container doesn't become healthy, it starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS |
+| Streamlit app | Every push to the app's branch | Streamlit Community Cloud: `loansight-staging` tracks `staging`, `loansight` tracks `main` ([`app/README.md`](../app/README.md)) |
+| API spec site | `docs/api/**` changed | The `api-docs` job deploys to Vercel |
+| Codelab | `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changed | The `codelab` job builds with claat and deploys to Vercel |
+
+1. **GitHub.** Merge the PR into `staging`, or the release PR into `main`.
+2. **GitHub.** For `main`: open the `Deploy` run and approve the `production` deployment (**Review deployments**).
+3. **Check.** The `Deploy` run is green. Its summary shows the image tag and the `/health` answer, `ok` or `degraded`. From a laptop:
+
+   ```bash
+   curl -s https://staging-api.<ip>.sslip.io/health
+   ```
+
+**If the API job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which most often means the serving file can't be read. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging` or `api-production`; [Read the logs](#read-the-logs)).
+
+### Set up deploys (once)
+
+An admin does this once, after the PR that adds the `api` job is merged. You need admin credentials (`aws login`) and admin rights on the GitHub repository.
+
+1. **Laptop.** Apply Terraform and rebuild the API instance, so its first boot installs `start.sh` and the `loansight-api` service. The Elastic IP and the URLs stay the same. The rebuild deletes the SQLite files on the old instance, so do it before reviews are recorded there (the S3 backup and restore come with P2).
+
+   ```bash
+   cd infra && terraform apply -replace=aws_instance.api
+   ```
+
+2. **Laptop.** Set the repository variables the `api` job reads.
+
+   ```bash
+   gh variable set AWS_DEPLOY_ROLE_ARN --body "$(terraform -chdir=infra output -raw github_deploy_role_arn)"
+   ```
+
+   ```bash
+   gh variable set API_INSTANCE_ID --body "$(terraform -chdir=infra output -raw api_instance_id)"
+   ```
+
+3. **Laptop.** Create the two GitHub environments. `staging` accepts deploys from `staging` only, `production` from `main` only, after your approval. Then set each one's `API_URL`, which the job uses to check `/health`.
+
+   ```bash
+   gh api -X PUT repos/codeofduty3/loansight/environments/staging -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true" && gh api -X POST repos/codeofduty3/loansight/environments/staging/deployment-branch-policies -f name=staging
+   ```
+
+   ```bash
+   gh api -X PUT repos/codeofduty3/loansight/environments/production -F "reviewers[][type]=User" -F "reviewers[][id]=$(gh api user -q .id)" -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true" && gh api -X POST repos/codeofduty3/loansight/environments/production/deployment-branch-policies -f name=main
+   ```
+
+   ```bash
+   gh variable set API_URL --env staging --body "$(terraform -chdir=infra output -json api_urls | jq -r .staging)"
+   ```
+
+   ```bash
+   gh variable set API_URL --env production --body "$(terraform -chdir=infra output -json api_urls | jq -r .production)"
+   ```
+
+4. **Laptop.** Set each environment's API secrets in Parameter Store ([Secrets](#secrets)).
+5. **Streamlit Community Cloud.** Create the `loansight-staging` app from branch `staging` and the `loansight` app from `main`, both with main file `app/Home.py`. Give each the secrets `api_url` (its environment's API URL) and `api_key` (its environment's `LOANSIGHT_API_KEY`).
+6. **GitHub.** Run the `Deploy` workflow on `staging` (**Actions**, **Deploy**, **Run workflow**).
+7. **Check.** The `api` job is green and `/health` on the staging URL answers. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` ends with `staging: running` and the image.
 
 ## Rollback
 
-_TODO (I3, #40): How to go back to the previous version. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Go back to an earlier API image when a deploy works but the new version misbehaves. ECR keeps the last 10 `loansight-api` images ([`infra/ecr.tf`](../infra/ecr.tf)), each tagged `sha-<commit>`. A deploy whose container fails its health check already goes back by itself ([Deploy](#deploy)). To roll back the Streamlit app, revert the PR on its branch.
 
-| Step | What to do | Check |
-|---|---|---|
-| _[1]_ | _[Redeploy the previous image SHA]_ | _[`/health` reports the old SHA]_ |
+1. **Laptop.** Find the commit of the image to go back to: the last green `Deploy` run before the bad one. Its summary names the tag.
+
+   ```bash
+   gh run list --workflow deploy.yml --branch staging --status success --limit 5
+   ```
+
+2. **GitHub.** Run the `Deploy` workflow on the environment's branch (`staging` or `main`) with `api_tag` set to that tag. It redeploys the image without building. For `main`, approve the deployment.
+
+   ```bash
+   gh workflow run deploy.yml --ref staging -f api_tag=sha-<commit>
+   ```
+
+3. **Check.** The run is green and its summary shows `loansight-api:sha-<commit>`. The next merge deploys the new commit as usual, so revert the bad change before then.
 
 ## Secrets
 
-_TODO (I3, #40): Every secret, who uses it and where it's set. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
 
 | Secret | Used by | Where it's set | How to rotate |
 |---|---|---|---|
-| _[`VERCEL_API_DOCS_TOKEN`]_ | _[`deploy.yml`, API spec job]_ | _[GitHub repository secret]_ | _[New Vercel token, then `gh secret set`]_ |
+| `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`), and the app's `api_key` secret in Streamlit Community Cloud | New value in Parameter Store, restart the environment (step 3 below), then the same value in the app's secrets |
+| `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (default provider) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
+| `OPENROUTER_API_KEY` | The agents (fallback provider) | Parameter Store `/loansight/api/<environment>/OPENROUTER_API_KEY` (`SecureString`) | New key in OpenRouter, then Parameter Store and restart |
+| `api_url`, `api_key` | The Streamlit app | Each app's secrets in Streamlit Community Cloud | Edit the app's secrets; the app restarts |
+| `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET` | The pipeline | Parameter Store `/loansight/pipeline/` | [Pipeline settings](#pipeline-settings) |
+| `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
+| `VERCEL_CODELAB_TOKEN`, `VERCEL_CODELAB_PROJECT_ID` | `deploy.yml`, Codelab job | GitHub repository secrets | New Vercel token scoped to the Codelab project, then `gh secret set VERCEL_CODELAB_TOKEN` |
+| `VERCEL_ORG_ID` | `deploy.yml`, both Vercel jobs | GitHub repository secret | Changes only with the Vercel team |
+
+GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the repository variables `AWS_DEPLOY_ROLE_ARN`, `AWS_PIPELINE_PUSH_ROLE_ARN` and `AWS_CI_ROLE_ARN` ([`infra/github_oidc.tf`](../infra/github_oidc.tf)). Each environment needs at least `LOANSIGHT_API_KEY`: without it `start.sh` doesn't start that environment's container. Without an LLM key the API still runs, `/health` reports `llm: unavailable` and the agents return their template answers. A parameter can also change any setting from `<environment>.env`, such as `LOANSIGHT_SERVING_REFRESH_SECONDS`. A value can't contain a single quote or a line break.
+
+1. **Laptop.** Set a secret without leaving it in your shell history: type it at the prompt. Use `production` in the name for production.
+
+   ```bash
+   for v in LOANSIGHT_API_KEY GROQ_API_KEY OPENROUTER_API_KEY; do printf '%s: ' "$v"; read -rs V; echo; [ -n "$V" ] && aws ssm put-parameter --name "/loansight/api/staging/$v" --type SecureString --overwrite --value "$V" --query Version --output text; done; unset V
+   ```
+
+   For a new API key, generate one instead of typing it, and keep it to paste into the app's `api_key`:
+
+   ```bash
+   aws ssm put-parameter --name /loansight/api/staging/LOANSIGHT_API_KEY --type SecureString --overwrite --value "$(openssl rand -hex 32)" --query Version --output text
+   ```
+
+2. **Laptop.** List what is set, without the values.
+
+   ```bash
+   aws ssm get-parameters-by-path --path /loansight/api/ --recursive --query 'Parameters[].[Name,Type]' --output table
+   ```
+
+3. **Laptop.** Restart the environment so it reads them; the next deploy does the same. This needs SSM rights on the API instance (an admin, or the `Deploy` workflow: [Rollback](#rollback) with the running tag).
+
+   ```bash
+   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["/opt/loansight/start.sh staging"]' --query Command.CommandId --output text
+   ```
+
+4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
+
+To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 
 ## Backups and restore
 
