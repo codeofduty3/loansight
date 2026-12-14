@@ -84,3 +84,78 @@ resource "aws_iam_group_policy_attachment" "developers_parameters" {
   group      = aws_iam_group.developers.name
   policy_arn = aws_iam_policy.developers_parameters.arn
 }
+
+# --- The record: every parameter the instances read --------------------------------------------
+# Terraform doesn't create, import or change these (logs.tf's four aside): values set here or
+# imported would sit in its state, and an imported parameter would be overwritten by the next
+# apply. It checks instead. On every plan and apply the check below compares Parameter Store with
+# this list and warns about a required parameter that is missing, a parameter that isn't on the
+# list, or one with the wrong type. It reads names and types only, never decrypted values.
+# A PR that starts reading a new variable adds it here and to docs/operations.md.
+locals {
+  pipeline_parameters = {
+    FANNIE_CLIENT_ID      = { type = "SecureString", required = true, purpose = "Fannie Mae API client ID" }
+    FANNIE_CLIENT_SECRET  = { type = "SecureString", required = true, purpose = "Fannie Mae API client secret" }
+    AIRFLOW_JWT_SECRET    = { type = "SecureString", required = true, purpose = "Signs Airflow's logins" }
+    FANNIE_TOKEN_URL      = { type = "String", required = false, purpose = "Fannie Mae API value, as on a PC" }
+    FANNIE_TOKEN_SCOPE    = { type = "String", required = false, purpose = "Fannie Mae API value, as on a PC" }
+    FANNIE_API_BASE       = { type = "String", required = false, purpose = "Fannie Mae API value, as on a PC" }
+    FANNIE_LIST_PATH      = { type = "String", required = false, purpose = "Fannie Mae API value, as on a PC" }
+    FANNIE_FILE_URL_PATH  = { type = "String", required = false, purpose = "Fannie Mae API value, as on a PC" }
+    FANNIE_EXTRA_HEADERS  = { type = "String", required = false, purpose = "Fannie Mae API value, as on a PC" }
+    SPARK_WORKER_CORES    = { type = "String", required = true, purpose = "Spark size for the processing instance" }
+    SPARK_WORKER_MEMORY   = { type = "String", required = true, purpose = "Spark size for the processing instance" }
+    SPARK_EXECUTOR_CORES  = { type = "String", required = true, purpose = "Spark size for the processing instance" }
+    SPARK_EXECUTOR_MEMORY = { type = "String", required = true, purpose = "Spark size for the processing instance" }
+    SPARK_CORES_MAX       = { type = "String", required = true, purpose = "Spark size for the processing instance" }
+  }
+
+  # Set for each environment, under /loansight/api/staging/ and /loansight/api/production/.
+  api_parameters = {
+    LOANSIGHT_API_KEY  = { type = "SecureString", required = true, purpose = "X-API-Key; start.sh doesn't start the environment without it" }
+    GROQ_API_KEY       = { type = "SecureString", required = false, purpose = "LLM provider for /ask and /explain (default)" }
+    OPENROUTER_API_KEY = { type = "SecureString", required = false, purpose = "LLM provider for /ask and /explain (fallback)" }
+  }
+
+  expected_parameters = merge(
+    { for k, v in local.pipeline_parameters : "/loansight/pipeline/${k}" => v },
+    { for k in keys(local.airflow_remote_logging) : "/loansight/pipeline/${k}" => { type = "String", required = true, purpose = "Set by logs.tf" } },
+    merge([for env in ["staging", "production"] : { for k, v in local.api_parameters : "/loansight/api/${env}/${k}" => v }]...),
+  )
+}
+
+check "parameters" {
+  # with_decryption = false: SecureString values come back encrypted, and only names and types are used.
+  data "aws_ssm_parameters_by_path" "loansight" {
+    path            = "/loansight/"
+    recursive       = true
+    with_decryption = false
+  }
+
+  assert {
+    condition = alltrue([for name, p in local.expected_parameters : contains(data.aws_ssm_parameters_by_path.loansight.names, name) if p.required])
+    error_message = "Required parameters missing from Parameter Store (set them as in docs/operations.md): ${join(", ", [
+      for name, p in local.expected_parameters : name if p.required && !contains(data.aws_ssm_parameters_by_path.loansight.names, name)
+    ])}"
+  }
+
+  assert {
+    condition = alltrue([for name in data.aws_ssm_parameters_by_path.loansight.names : contains(keys(local.expected_parameters), name)])
+    error_message = "Parameters in Parameter Store that aren't in infra/parameters.tf (add them to the list, or delete them): ${join(", ", [
+      for name in data.aws_ssm_parameters_by_path.loansight.names : name if !contains(keys(local.expected_parameters), name)
+    ])}"
+  }
+
+  assert {
+    condition = alltrue([
+      for i, name in data.aws_ssm_parameters_by_path.loansight.names :
+      data.aws_ssm_parameters_by_path.loansight.types[i] == local.expected_parameters[name].type
+      if contains(keys(local.expected_parameters), name)
+    ])
+    error_message = "Parameters with the wrong type (put them again with the type in infra/parameters.tf): ${join(", ", [
+      for i, name in data.aws_ssm_parameters_by_path.loansight.names :
+      "${name} is ${data.aws_ssm_parameters_by_path.loansight.types[i]}, not ${local.expected_parameters[name].type}"
+      if contains(keys(local.expected_parameters), name) && data.aws_ssm_parameters_by_path.loansight.types[i] != local.expected_parameters[name].type
+    ])}"
+  }
+}

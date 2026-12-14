@@ -80,8 +80,8 @@ pipeline-image:  ## Build and push the pipeline image as sha-<commit> and TAG (d
 	docker push $(ECR_REGISTRY)/loansight-pipeline:$(TAG)
 	@echo "On the instance: echo $(TAG) | sudo tee /opt/loansight/pipeline/image-tag && sudo systemctl restart loansight-pipeline"
 
-tf-check:  ## terraform fmt and validate, without the backend
-	cd infra && terraform fmt -check -recursive && terraform init -backend=false -input=false >/dev/null && terraform validate
+tf-check:  ## terraform fmt, validate and test, without the backend or AWS access
+	cd infra && terraform fmt -check -recursive && terraform init -backend=false -input=false >/dev/null && terraform validate && terraform test
 
 clean:  ## Remove local virtualenvs and caches
 	rm -rf $(TOOLS) */.venv .ruff_cache .pytest_cache */.pytest_cache

@@ -349,7 +349,7 @@ Check: on the instance, `sudo journalctl -u loansight-pipeline -n 20 --no-pager`
 
 ### Pipeline settings
 
-The pipeline's settings and secrets live in SSM Parameter Store, one parameter per `.env` variable, under `/loansight/pipeline/` ([`infra/parameters.tf`](../infra/parameters.tf)). On every start the `loansight-pipeline` service writes `/opt/loansight/pipeline/.env`: the template from the image ([`pipeline/.env.example`](../pipeline/.env.example)) with each parameter laid over the variable of the same name. Because `.env` is rewritten on every start, change a setting in Parameter Store and restart the service, not in the file. The values never pass through Terraform, so they are not in its state. You need to be in `loansight-developers`.
+The pipeline's settings and secrets live in SSM Parameter Store, one parameter per `.env` variable, under `/loansight/pipeline/` ([`infra/parameters.tf`](../infra/parameters.tf)). On every start the `loansight-pipeline` service writes `/opt/loansight/pipeline/.env`: the template from the image ([`pipeline/.env.example`](../pipeline/.env.example)) with each parameter laid over the variable of the same name. Because `.env` is rewritten on every start, change a setting in Parameter Store and restart the service, not in the file. The values never pass through Terraform, so they are not in its state. Every parameter is listed in [`infra/parameters.tf`](../infra/parameters.tf) (`pipeline_parameters`); `terraform plan` warns about one that is required and missing, one that isn't on the list, or one with the wrong type ([Which secrets are set](#which-secrets-are-set)). You need to be in `loansight-developers`.
 
 | Parameter | Type | Value |
 |---|---|---|
@@ -358,7 +358,7 @@ The pipeline's settings and secrets live in SSM Parameter Store, one parameter p
 | `/loansight/pipeline/AIRFLOW_JWT_SECRET` | `SecureString` | Any long random string |
 | `/loansight/pipeline/SPARK_*` | `String` | Sizes for the instance, when the template's PC sizes are too small |
 | `/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER`, `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID`, `AIRFLOW_CONN_AWS_DEFAULT` | `String` | Set by Terraform ([`infra/logs.tf`](../infra/logs.tf)), not by hand: they send Airflow's task logs to `/loansight/airflow-tasks` ([Read the logs](#read-the-logs)). Change them in `logs.tf`; a `put-parameter` would be undone by the next `terraform apply` |
-| Any other variable in the template | `String` | Only to change its value |
+| Any other variable in the template | `String` | Only to change its value; add it to `pipeline_parameters` in `parameters.tf` too, or `terraform plan` warns about it |
 
 `S3_BUCKET=damg7245-codeofduty3` and `S3_ROOT=loansight` come from the template. Don't set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `S3_ENDPOINT_URL`: the instance uses its role. A value can't contain a single quote or a line break; the service stops with an error if one does.
 
@@ -725,6 +725,24 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
+
+### Which secrets are set
+
+Terraform keeps the record of which parameters exist, not their values. [`infra/parameters.tf`](../infra/parameters.tf) lists every parameter the instances read, with its type, whether it's required and what it's for (`pipeline_parameters`, `api_parameters`, and the four in `logs.tf`). Terraform never imports or writes them: a value imported into Terraform would sit in its state, and the next `apply` would overwrite it. Instead, on every `terraform plan` and `apply` the `parameters` check reads the names and types under `/loansight/` (never the decrypted values) and warns about:
+
+| Warning | Means | Fix |
+|---|---|---|
+| Required parameters missing from Parameter Store | A required parameter on the list isn't set | Set it as above or in [Pipeline settings](#pipeline-settings) |
+| Parameters in Parameter Store that aren't in `infra/parameters.tf` | Someone set a parameter that isn't on the list, such as a leftover `FANNIE_QUARTERS` | Add it to the list in a PR, or delete it |
+| Parameters with the wrong type | For example a secret saved as `String` instead of `SecureString` | Delete it and put it again with the listed type |
+
+A warning doesn't stop the apply. A PR that makes the API or the pipeline read a new variable adds it to the list, and to the tables on this page, in the same PR.
+
+Who changed a value, and when: Parameter Store keeps each parameter's last 100 versions, and CloudTrail logs every `PutParameter` and `DeleteParameter` with the user who made it (not the value).
+
+```bash
+aws ssm get-parameter-history --name /loansight/api/staging/LOANSIGHT_API_KEY --query 'Parameters[].[Version,LastModifiedDate,LastModifiedUser]' --output table
+```
 
 ## Backups and restore
 
