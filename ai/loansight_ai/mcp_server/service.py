@@ -102,20 +102,31 @@ class DataService:
 
     # ------------------------------------------------------------------ dependencies
     def index(self) -> GuidanceIndex | None:
+        """The guidance index ``rag_dir/current.json`` names. A new ``corpus_version`` there (the API
+        downloads a new one from S3) is loaded on the next search; until it loads, the open index stays.
+        A failed load is tried again after 60 seconds."""
         with self._lock:
-            retry_due = time.monotonic() - self._index_failed_at > 60
-            if self._index is None and retry_due:
+            pointer = self.s.rag_dir / "current.json"
+            if self._index is not None:
                 try:
-                    if not (self.s.rag_dir / "current.json").exists():
-                        raise FileNotFoundError("guidance index not built (run loansight_ai.rag.ingest)")
-                    embedder = self._embedder or FastEmbedder(self.s.embedding_model, self.s.hf_cache_dir)
-                    self._embedder = embedder
-                    self._index = GuidanceIndex.load(self.s.rag_dir, embedder)
-                    self._index_error = None
-                except Exception as e:  # index missing or embedder failed: degrade, don't crash
-                    self._index_failed_at = time.monotonic()
-                    self._index_error = f"{type(e).__name__}: {e}"
-                    log.warning("guidance index unavailable: %s", self._index_error)
+                    live = json.loads(pointer.read_text())["corpus_version"]
+                except (OSError, ValueError, KeyError):
+                    live = self._index.corpus_version  # pointer unreadable: keep the open index
+                if live == self._index.corpus_version:
+                    return self._index
+            if time.monotonic() - self._index_failed_at <= 60:
+                return self._index
+            try:
+                if not pointer.exists():
+                    raise FileNotFoundError("guidance index not built (run loansight_ai.rag.ingest)")
+                embedder = self._embedder or FastEmbedder(self.s.embedding_model, self.s.hf_cache_dir)
+                self._embedder = embedder
+                self._index = GuidanceIndex.load(self.s.rag_dir, embedder)
+                self._index_error = None
+            except Exception as e:  # index missing or embedder failed: degrade, don't crash
+                self._index_failed_at = time.monotonic()
+                self._index_error = f"{type(e).__name__}: {e}"
+                log.warning("guidance index unavailable: %s", self._index_error)
             return self._index
 
     def code_labels(self) -> dict[str, dict[str, str]]:

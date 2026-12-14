@@ -189,12 +189,15 @@ def serving_root(tmp_path) -> Path:
 
 @pytest.fixture
 def env(monkeypatch, tmp_path, serving_root):
-    """Settings for a test app: the small serving file, a temporary SQLite, the Groq key set."""
+    """Settings for a test app: the small serving file, a temporary SQLite, no guidance index, the
+    Groq key set."""
     monkeypatch.setenv("LOANSIGHT_API_KEY", TEST_KEY)
     monkeypatch.setenv("LOANSIGHT_ENV", "test")
     monkeypatch.setenv("LOANSIGHT_SERVING_POINTER", str(serving_root / "serving" / "current.json"))
     monkeypatch.setenv("LOANSIGHT_SERVING_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("LOANSIGHT_SQLITE_PATH", str(tmp_path / "db" / "loansight.sqlite"))
+    # No guidance index unless a test builds one (the agent recordings were made without one).
+    monkeypatch.setenv("LOANSIGHT_RAG_POINTER", str(tmp_path / "rag" / "current.json"))
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("LOANSIGHT_S3_BUCKET", raising=False)

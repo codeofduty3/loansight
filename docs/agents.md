@@ -227,7 +227,11 @@ instance, whose disk starts empty every boot, the task wraps it with an S3 sync
 ([`pipeline/src/loansight/rag_sync.py`](../pipeline/src/loansight/rag_sync.py)): it pulls
 `loansight/rag/` (the live index, so unchanged vectors are reused, and `raw/glossary.pdf`), runs the build
 above with `--refresh`, so every guide page is downloaded again, and when a passage changed pushes the new
-version folder up, `rag/current.json` last — the API instance reads the index from that prefix. The
+version folder up, `rag/current.json` last. The API reads that pointer (`LOANSIGHT_RAG_POINTER`) at
+startup and with the serving pointer every 15 minutes; when it names a new `corpus_version` it downloads
+that version folder, then writes its own `current.json` last, and the MCP server loads the new index on its
+next search (`index()` in [`service.py`](../ai/loansight_ai/mcp_server/service.py); a failed load keeps the
+open index) ([api/README.md](../api/README.md#guidance-index)). The
 glossary is read from its saved file each time; uploading a new edition over
 `s3://…/loansight/rag/raw/glossary.pdf` re-embeds only the fields whose text changed. It returns the new `rag/current.json` plus three fields for the DAG: `changed` (false when no
 passage changed, so the run can stop there), `embedded` and `reused`. A page that can't be fetched after 3
