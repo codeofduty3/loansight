@@ -143,3 +143,30 @@ def test_empty_release_is_refused():
     snaps, outs, w, bands = gold()
     with pytest.raises(ValueError, match="no active loans in 2025-09"):
         fr.build_fairness_report("2025-09", snaps, outs, w, bands)
+
+
+def test_hmda_year_falls_back_when_the_year_before_is_missing():
+    snaps, outs, w, bands = gold()
+    # HMDA 2024 not loaded yet: the June 2025 release uses 2023, where metro 11111 is low.
+    older = bands[bands.hmda_year == 2023]
+    r = rows(fr.build_fairness_report(NOW, snaps, outs, w, older))
+    low = r[("list", "hmda_minority", "low")]
+    assert low.hmda_year == 2023
+    assert low.active_loans == 4
+    assert ("list", "hmda_minority", "high") not in r
+
+
+def test_a_year_after_the_release_year_minus_one_is_never_used():
+    snaps, outs, w, bands = gold()
+    later = pd.DataFrame(
+        {"msa": ["11111"], "hmda_year": [2025], "minority_band": ["middle"], "age62_band": ["middle"]}
+    )
+    r = rows(fr.build_fairness_report(NOW, snaps, outs, w, pd.concat([bands, later])))
+    assert r[("list", "hmda_minority", "high")].hmda_year == 2024
+    assert ("list", "hmda_minority", "middle") not in r
+
+
+def test_no_hmda_year_at_all_is_refused():
+    snaps, outs, w, bands = gold()
+    with pytest.raises(ValueError, match="no HMDA bands for 2024 or earlier"):
+        fr.build_fairness_report(NOW, snaps, outs, w, bands[bands.hmda_year > 2024])

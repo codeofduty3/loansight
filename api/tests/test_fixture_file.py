@@ -65,6 +65,36 @@ def test_fixture_registry(fixture_client, api_key):
         assert len(r["order_defaults_model"]) == len(r["order_defaults_rule"]) == 4
 
 
+def test_fixture_design_check_is_r4s_confirmation(fixture_client, api_key):
+    """The fixture carries R4's real rule-0 rows (tests/fixtures/README.md)."""
+    body = fixture_client.get("/model/design-check", headers={"X-API-Key": api_key}).json()
+    assert len(body["rows"]) == 112
+    l43 = next(v for v in body["verdicts"] if (v["population"], v["model_name"]) == ("outside_sample", "L43"))
+    assert (l43["confirmed"], l43["difference"]) == (True, 340)
+    assert (round(l43["interval_low"]), round(l43["interval_high"])) == (285, 396)
+
+
+def test_fixture_queue_results(fixture_client, api_key):
+    """Every release with complete outcomes (2025-06 only in the fixture), tiers 1-4; in a tier the model
+    ordered, the model's first 50 are the tier's first 50."""
+    h = {"X-API-Key": api_key}
+    complete = [
+        r for r in fixture_client.get("/releases", headers=h).json() if r["outcome_status"] == "complete"
+    ]
+    body = fixture_client.get("/model/queue-results", headers=h).json()
+    assert [r["release"] for r in body["releases"]] == [r["release"] for r in complete] == ["2025-06"]
+    tiers = body["releases"][0]["tiers"]
+    assert [t["tier"] for t in tiers] == [1, 2, 3, 4]
+    assert sum(t["trouble_loans"] for t in tiers) == complete[0]["trouble_loans"]
+    assert {str(t["tier"]): t["order_source"] for t in tiers} == complete[0]["tier_order"]
+    for t in tiers:
+        assert max(t["defaults_chosen"], t["defaults_rule"], t["defaults_model"]) <= t["defaults"]
+        if t["order_source"] == "model":
+            assert t["defaults_model"] == t["defaults_chosen"]
+        else:
+            assert t["defaults_rule"] == t["defaults_chosen"]
+
+
 def test_fixture_lists(fixture_client, api_key):
     """The list endpoints on real loans: every loan on one list page set, the summaries add up to it."""
     h = {"X-API-Key": api_key}
@@ -110,3 +140,17 @@ def test_fixture_reports(fixture_client, api_key):
             assert [(row["scope"], row["group_value"]) for row in body["rows"]] == [
                 (scope, band) for scope in ("list", "queue") for band in ("low", "middle", "high")
             ]
+
+
+def test_fixture_review_queue(fixture_client, api_key):
+    """The queues on real loans, before any review: each tier's first 50 by rank_in_tier, and the same
+    loans marked on the list."""
+    h = {"X-API-Key": api_key}
+    body = fixture_client.get("/review-queue", headers=h).json()
+    live = fixture_client.get("/releases", headers=h).json()[0]
+    assert sum(t["tier_loans"] for t in body["tiers"]) == live["trouble_loans"]
+    for t in body["tiers"]:
+        assert len(t["items"]) == min(50, t["tier_loans"])
+        assert [i["rank_in_tier"] for i in t["items"]] == list(range(1, len(t["items"]) + 1))
+    page = fixture_client.get("/watchlist?tier=1", headers=h).json()
+    assert sum(r["in_review_queue"] for r in page["items"]) == len(body["tiers"][0]["items"])

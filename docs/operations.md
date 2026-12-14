@@ -520,7 +520,7 @@ run.
 
    It worked if `fairness_report` lists `release=2022-03/` through the newest release and `current.json` names `serving/<newest>/loansight.duckdb` with its SHA-256 and `served_releases`.
 
-3. **Laptop.** One-off, not part of any DAG (R4, #23): put the design check's 112-row result in gold, from the repository root. It stays out of the serving file until U2 (#37) adds it to the contract.
+3. **Laptop.** One-off, not part of any DAG (R4, #23): put the design check's 112-row result in gold, from the repository root (done Dec 14 2026). `export_serving` copies it into the serving file (`design_check`, in the contract since U2, `SCHEMA_VERSION` 5), so this upload must exist before the first export.
 
    ```bash
    python -c "import duckdb; duckdb.sql(\"COPY (SELECT * FROM read_csv('risk/analysis/design_check_full/design_check.csv')) TO 'design_check.parquet' (FORMAT parquet)\")" && aws s3 cp design_check.parquet s3://damg7245-codeofduty3/loansight/gold/design_check/design_check.parquet && rm design_check.parquet

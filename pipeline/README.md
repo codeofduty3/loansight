@@ -129,7 +129,8 @@ s3://<bucket>/
     loan_flags/release=.../  loan_scores/  watchlist/    the risk tables, one parquet file per
     list_movement/  fairness_report/                     release partition (docs/data.md)
     model_registry/<version>.parquet                     one row per retrain
-    design_check/design_check.parquet                    one-off upload (R4), not written by a DAG
+    design_check/design_check.parquet                    one-off upload (R4), not written by a DAG;
+                                                         copied into the serving file (U2, schema 5)
   models/<version>/model.json                            each retrain's fitted model
   serving/<release>/loansight.duckdb                     the serving file (docs/data.md, Serving file)
   serving/current.json                                   pointer to the live serving file, written last

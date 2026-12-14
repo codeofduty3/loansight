@@ -7,7 +7,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from loansight_ai.api.routes import router as agent_router
@@ -15,6 +15,7 @@ from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
 from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
+from loansight_api.design_check import read_design_check
 from loansight_api.gold import GoldTables
 from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
@@ -22,6 +23,7 @@ from loansight_api.lists import ListFilters, read_movement, read_summary, read_w
 from loansight_api.loans import read_loan
 from loansight_api.models import (
     Change,
+    DesignCheck,
     Error,
     FairnessReport,
     FromStatus,
@@ -30,18 +32,25 @@ from loansight_api.models import (
     ModelVersion,
     Movement,
     PortfolioSummary,
+    QueueResults,
     Release,
+    Review,
+    ReviewQueue,
+    ReviewRequest,
     WatchlistPage,
     WatchlistSummary,
 )
+from loansight_api.queue_results import read_queue_results
 from loansight_api.releases import read_registry
 from loansight_api.reports import read_fairness, read_portfolio
+from loansight_api.reviews import ReviewStore, queued, read_queue, reviewable
 from loansight_api.security import require_api_key
 from loansight_api.serving import ServingRelease, ServingState
 from loansight_api.silver import SilverHistory
 from loansight_common.releases import RELEASE_PATTERN
 
 SERVING_UNAVAILABLE = {503: {"model": Error, "description": "No serving file is loaded"}}
+EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 RELEASE_NOT_FOUND = {
     404: {
         "model": Error,
@@ -94,6 +103,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.serving = state
     app.state.gold = GoldTables(settings.gold_root)
     app.state.silver = SilverHistory(settings.silver_root)
+    app.state.reviews = ReviewStore(settings.sqlite_path)
     guidance = GuidanceState(settings, state.s3)
     app.state.guidance = guidance
     # The agents behind /ask and /explain; loansight_ai's routes find them in app.state.ai.
@@ -160,6 +170,26 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         return read_registry(live.cursor())
 
     @protected.get(
+        "/model/design-check",
+        tags=["Releases and model"],
+        operation_id="designCheck",
+        response_model=DesignCheck,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def design_check(live: Annotated[ServingRelease, Depends(get_live)]) -> DesignCheck:
+        return read_design_check(live.cursor())
+
+    @protected.get(
+        "/model/queue-results",
+        tags=["Releases and model"],
+        operation_id="queueResults",
+        response_model=QueueResults,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def queue_results(live: Annotated[ServingRelease, Depends(get_live)]) -> QueueResults:
+        return read_queue_results(live.cursor(), {r.release: r.model_version for r in live.releases})
+
+    @protected.get(
         "/loans/{loan_id}",
         tags=["Loans"],
         operation_id="getLoan",
@@ -181,7 +211,15 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         state = request.app.state
         cur = live.cursor()
         detail = read_loan(
-            cur, state.gold, state.silver, loan_id, release, p.live_release, p.served_releases, models
+            cur,
+            state.gold,
+            state.silver,
+            state.reviews,
+            loan_id,
+            release,
+            p.live_release,
+            p.served_releases,
+            models,
         )
         if detail is None:
             raise HTTPException(
@@ -202,6 +240,7 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         },
     )
     def list_watchlist(
+        request: Request,
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
         tier: Annotated[int | None, Query(ge=1, le=4)] = None,
@@ -218,8 +257,10 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     ):
         filters = ListFilters(tier, state, acq_year, channel, purpose, msa, change, from_status, loan_id)
         is_live = release == live.pointer.live_release
+        cur = live.cursor()
+        in_queue = queued(cur, release, request.app.state.reviews.latest(release))
         out, rows = read_watchlist(
-            live.cursor(), release, is_live, filters, None if format == "csv" else page
+            cur, release, is_live, filters, None if format == "csv" else page, in_queue
         )
         if format == "csv":
             return Response(
@@ -256,6 +297,63 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         release: Annotated[str, Depends(get_release)],
     ) -> Movement:
         return read_movement(live.cursor(), release)
+
+    @protected.get(
+        "/review-queue",
+        tags=["Reviews"],
+        operation_id="getReviewQueue",
+        response_model=ReviewQueue,
+        response_model_exclude_unset=True,
+        responses={**RELEASE_NOT_FOUND, **SERVING_UNAVAILABLE},
+    )
+    def review_queue(
+        request: Request,
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+        tier: Annotated[int | None, Query(ge=1, le=4)] = None,
+    ) -> ReviewQueue:
+        latest = request.app.state.reviews.latest(release)
+        return read_queue(live.cursor(), release, release == live.pointer.live_release, latest, tier)
+
+    @protected.post(
+        "/watchlist/{loan_id}/review",
+        tags=["Reviews"],
+        operation_id="reviewLoan",
+        status_code=status.HTTP_201_CREATED,
+        response_model=Review,
+        responses={
+            404: {"model": Error, "description": "No such loan or release"},
+            409: {
+                "model": Error,
+                "description": "The loan is not in that release's review queue "
+                "and has no review for that release",
+            },
+            **SERVING_UNAVAILABLE,
+        },
+    )
+    def review_loan(
+        loan_id: str,
+        body: ReviewRequest,
+        request: Request,
+        live: Annotated[ServingRelease, Depends(get_live)],
+        x_analyst: Annotated[
+            str, Header(pattern=EMAIL, description="Email of the signed-in analyst, set by the Streamlit app")
+        ],
+    ) -> Review:
+        if body.release not in live.pointer.served_releases:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"release {body.release} is not served")
+        store = request.app.state.reviews
+        ok = reviewable(live.cursor(), loan_id, body.release, store.latest(body.release))
+        if ok is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no loan {loan_id}")
+        if not ok:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"loan {loan_id} is not in the {body.release} review queue "
+                "and has no review for that release",
+            )
+        reason = (body.reason or "").strip() or None  # a blank note is no note
+        return store.add(loan_id, body.release, body.decision, reason, x_analyst)
 
     @protected.get(
         "/portfolio/summary",

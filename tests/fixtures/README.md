@@ -68,7 +68,7 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-14 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 4 (one list, with `watchlist.rule_rank_in_tier`). The list, list movement and fairness report come from `risk/loansight_risk/watchlist.py` and `fairness.py`, the code the pipeline runs; the counts below are unchanged from the build of 2026-12-12. The file is 3.68 MB.
+Built on 2026-12-14 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 5 (one list, with `watchlist.rule_rank_in_tier`, and R4's `design_check` rows). The list, list movement and fairness report come from `risk/loansight_risk/watchlist.py` and `fairness.py`, the code the pipeline runs; the counts below are unchanged from the build of 2026-12-12. The file is 3.94 MB. Only `design_check` (R4's 112 rows) is new since the `rule_rank_in_tier` build of the same day: the other tables have the same rows, with probabilities equal to within 6e-16 (floating-point summation order).
 
 | Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
 |---|---|---|---|---|---|---|---|---|
@@ -97,6 +97,7 @@ Fannie Mae's `msa` (field 32) moved to the 2023 OMB metro delineations during th
 | `order_source` | **No** | Fixed in `ORDER_SOURCE` in `build_fixture.py` (tier 1 rule, tiers 2–4 model), not an order check |
 | `model_registry` | **No** | One placeholder row per served release; every metric is made up, and `decision_reason` says so |
 | HMDA bands in `fairness_report` | Yes | Read from the pipeline's `gold/hmda_context` for HMDA 2024 (for 2025-06 and 2025-12) and 2025 (for 2026-06): thirds of metros by minority share and by share of applicants over 62. 374 of the 380 fixture metros get a band; of the other 6, five became non-metro in 2025 and San Juan, PR (41980) is outside `hmda_context`, which covers the 50 states and DC (build of 2026-12-12) |
+| `design_check` | Yes, but not from the sample | R4's 112 rule-0 rows on the loans **outside** the sample (`L43` and `L_trouble_v2`, 14 releases × 4 tiers each), read from [`risk/analysis/design_check_full/design_check.csv`](../../risk/analysis/design_check_full/design_check.csv) (run 2026-12-14). They don't match the fixture's loans or `model_registry` |
 | `code_labels` | Yes | Labels for the codes in the Fannie Mae glossary |
 
 Don't quote numbers from this file as results.

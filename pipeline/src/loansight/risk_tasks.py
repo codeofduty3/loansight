@@ -425,6 +425,12 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
     fair = gold_view(con, cfg, "fairness_report", "_ex_fairness", served)
     registry = gold_view(con, cfg, "model_registry", "_ex_registry")
     perf = performance_view(con, cfg, "_ex_performance")
+    # design_check is one file, not release partitions: the one-off upload of R4's result
+    # (docs/operations.md, backfill steps 3 and 4). In the contract since U2 (SCHEMA_VERSION 5).
+    con.execute(
+        "CREATE OR REPLACE TEMP VIEW _ex_design AS SELECT * FROM read_parquet("  # noqa: S608
+        f"'s3://{cfg.s3_bucket}/{_gold_key(cfg, 'design_check')}/*.parquet')"
+    )
 
     con.execute(
         "CREATE TEMP TABLE _ex_listed AS "
@@ -437,6 +443,7 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
         "loan_flags": f"SELECT * FROM {flags} WHERE payment_trouble",  # noqa: S608
         "fairness_report": f"SELECT * FROM {fair}",  # noqa: S608
         "model_registry": f"SELECT * FROM {registry}",  # noqa: S608
+        "design_check": "SELECT * FROM _ex_design",
         "listed_loans": "SELECT * FROM _ex_listed",
         "loan_history": sv.loan_history_sql("_ex_listed", perf),
         "portfolio_summary": sv.portfolio_summary_sql(snap, flags, out, scores, watch, "_ex_served", live),

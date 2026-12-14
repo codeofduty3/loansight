@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from loansight_common.releases import RELEASE_PATTERN
 
 OutcomeStatus = Literal["unknown", "so_far", "complete"]
 Decision = Literal["promoted", "kept_current"]
@@ -62,6 +65,79 @@ class ModelVersion(BaseModel):
     promoted: bool
     decision: Decision
     decision_reason: str
+
+
+class DesignCheckRow(BaseModel):
+    """One ``design_check`` row: a tier's review queue at a replayed release, chosen order against r2."""
+
+    population: Literal["sample", "outside_sample"]
+    model_name: str
+    release: str
+    tier: int
+    model_version: str
+    train_includes_2020: bool
+    order_source: OrderSource
+    trouble_loans: int
+    defaults: int
+    queue_size: int
+    defaults_rule: int
+    defaults_model: int
+    defaults_chosen: int
+    only_chosen_loans: int
+    only_chosen_defaults: int
+    only_rule_defaults: int
+    run_at: str
+    code_commit: str
+
+
+class DesignCheckVerdict(BaseModel):
+    """Decision rule 0 on one population and model specification, recomputed from its rows."""
+
+    population: Literal["sample", "outside_sample"]
+    model_name: str
+    confirmed: bool
+    releases: int
+    first_release: str
+    last_release: str
+    queue_size: int
+    defaults_chosen: int
+    defaults_rule: int
+    defaults_model: int
+    difference: int
+    interval_low: float
+    interval_high: float
+    run_at: str
+    code_commit: str
+
+
+class DesignCheck(BaseModel):
+    draws: int
+    seed: int
+    verdicts: list[DesignCheckVerdict]
+    rows: list[DesignCheckRow]
+
+
+class TierQueueResult(BaseModel):
+    """A tier at one release: defaults in its first ``queue_size`` loans by each order."""
+
+    tier: int
+    order_source: OrderSource
+    trouble_loans: int
+    defaults: int
+    defaults_chosen: int
+    defaults_rule: int
+    defaults_model: int | None
+
+
+class ReleaseQueueResults(BaseModel):
+    release: str
+    model_version: str | None
+    tiers: list[TierQueueResult]
+
+
+class QueueResults(BaseModel):
+    queue_size: int
+    releases: list[ReleaseQueueResults]
 
 
 # ---------------------------------------------------------------- the payment-trouble list (P2)
@@ -122,6 +198,24 @@ class ReleasePoint(BaseModel):
     pd_calibrated: float | None
 
 
+ReviewDecision = Literal["confirm", "dismiss"]
+
+
+class ReviewRequest(BaseModel):
+    release: str = Field(pattern=RELEASE_PATTERN.pattern)
+    decision: ReviewDecision
+    reason: str | None = Field(None, max_length=1000)
+
+
+class Review(BaseModel):
+    loan_id: str
+    release: str
+    decision: ReviewDecision
+    reason: str | None
+    reviewer: str
+    decided_at: datetime
+
+
 class LoanDetail(BaseModel):
     """Fields with no data are left unset, and so left out of the response."""
 
@@ -138,6 +232,8 @@ class LoanDetail(BaseModel):
     outcome: Outcome | None = None
     payment_history: list[HistoryMonth] | None = None
     release_history: list[ReleasePoint] | None = None
+    in_review_queue: bool | None = None
+    latest_review: Review | None = None
 
 
 class WatchlistRow(BaseModel):
@@ -156,6 +252,7 @@ class WatchlistRow(BaseModel):
     state: str
     loan_age: int
     change_since_previous: Change
+    in_review_queue: bool
     outcome: Outcome | None = None
 
 
@@ -237,3 +334,23 @@ class FairnessReport(BaseModel):
     release: str
     hmda_year: int | None = None
     rows: list[FairnessRow]
+
+
+class QueueItem(WatchlistRow):
+    queue_rank: int
+
+
+class TierQueue(BaseModel):
+    tier: int
+    order_source: OrderSource
+    tier_loans: int
+    reviewed: int
+    confirmed: int
+    dismissed: int
+    items: list[QueueItem]
+
+
+class ReviewQueue(BaseModel):
+    release: str
+    size: int
+    tiers: list[TierQueue]
