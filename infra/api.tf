@@ -63,6 +63,8 @@ data "aws_iam_policy_document" "api" {
       "${local.data_root}/serving/*",
       "${local.data_root}/rag/*",
       "${local.data_root}/gold/*",
+      # A loan off the list: its 36-month payment history (P2).
+      "${local.data_root}/silver/fannie_performance/*",
     ]
   }
   statement {
