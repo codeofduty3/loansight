@@ -9,7 +9,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | U2 | `/model/queue-results`: defaults in each tier's first 50 by the order used, the r2 rule order and the model, per release with complete outcomes ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue` and `POST /watchlist/{loan_id}/review` built (reviews in SQLite); `/reviews` and the S3 backups to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec; the S3 backups and restore to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -36,7 +36,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `loans.py` | What `/loans/{loan_id}` returns, read from the serving file |
 | `reports.py` | What `/portfolio/summary` and `/fairness` return, read from the serving file |
 | `gold.py` | `GoldTables`: one loan's `loan_snapshots` and `loan_outcomes` rows from the gold tables, for a loan not on the list |
-| `reviews.py` | `ReviewStore`: the `reviews` table in SQLite; the review queues, computed per request; what `/review-queue` returns |
+| `reviews.py` | `ReviewStore`: the `reviews` table in SQLite; the review queues, computed per request; what `/review-queue` and `/reviews` return |
 | `silver.py` | `SilverHistory`: one loan's months from `silver/fannie_performance`, for the payment history of a loan not on the list |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
@@ -157,12 +157,25 @@ A loan's current decision for a release is its latest row; a changed decision ad
 | Who can be reviewed | A loan in its tier's queue for the release, or one that already has a review for it (a changed decision); otherwise 409. No such loan in `loan_index`, or a release not served: 404 |
 | Request | `release` (`YYYY-MM`), `decision`, and an optional `reason` on either decision, up to 1,000 characters; spaces around it are dropped. A bad body or a missing or malformed `X-Analyst`: 422 |
 | `/review-queue` | Every tier, or only `tier`, with `tier_loans`, and `reviewed`, `confirmed` and `dismissed` counted from each loan's current decision. Items are `/watchlist` rows with `queue_rank` |
+| `/reviews` | Each loan and release's current decision, newest first, 100 a page or every row with `format=csv`; `decision` (`confirm` by default, `dismiss` or `all`), `reviewed_release` and `reviewer` filter on the current decision. A malformed `reviewed_release` or `reviewer`: 422 |
 
 | Issue | As built | Why |
 |---|---|---|
 | #34: a reason is required to dismiss | Optional note on either decision | `docs/api/openapi.yaml` and the U1 app ([#118](https://github.com/codeofduty3/loansight/pull/118)) made it optional after the issue was written |
 
-On the S2 fixture (2026-12-14, laptop, 20 calls each, after 20 reviews), `/review-queue` took 14 ms at p95, `/watchlist` 13 ms and `/loans/{loan_id}` 12 ms; a review took 3 ms. The backup to S3 after each review comes with the backups.
+Each `/reviews` row has:
+
+| Field | From |
+|---|---|
+| `review` | The current decision |
+| `at_review` | The loan at the release it was reviewed for: `tier`, `rank_in_tier`, `order_source`, `pd_calibrated` from `watchlist`, `top_drivers` labelled as in `/watchlist`. Empty when the serving file no longer serves that release |
+| `live` | The live release, and the loan's `tier` and `pd_calibrated` there from `watchlist`; `on_list` false, with nulls, when it isn't on the list |
+| `outcome_so_far` | `loan_index` `final_outcome` and `outcome_month` |
+| `defaulted` (page) | Matching rows whose `final_outcome` is `defaulted`, over every page |
+
+The CSV has one line per row: `loan_id`, `release`, `decision`, `reason`, `reviewer`, `decided_at`, then `at_review_*` (`at_review_top_drivers` as the labels joined with `; `), `live_*`, `final_outcome` and `outcome_month`.
+
+On the S2 fixture (2026-12-14, laptop, 20 calls each), after 20 reviews `/review-queue` took 14 ms at p95, `/watchlist` 13 ms and `/loans/{loan_id}` 12 ms, and a review took 3 ms; after 600 reviews (every queue of the three served releases), `/reviews` took 12 ms, page 3 of `decision=all` 15 ms, and the full CSV 135 ms. The backup to S3 after each review comes with the backups.
 
 ## `/portfolio/summary` and `/fairness`
 

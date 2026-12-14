@@ -354,3 +354,41 @@ class ReviewQueue(BaseModel):
     release: str
     size: int
     tiers: list[TierQueue]
+
+
+class AtReview(BaseModel):
+    """The loan at the release it was reviewed for; empty when the serving file no longer serves it."""
+
+    tier: int | None = None
+    rank_in_tier: int | None = None
+    order_source: OrderSource | None = None
+    pd_calibrated: float | None = None
+    top_drivers: list[Driver] | None = None
+
+
+class LiveStatus(BaseModel):
+    release: str
+    on_list: bool
+    tier: int | None
+    pd_calibrated: float | None
+
+
+class OutcomeSoFar(BaseModel):
+    final_outcome: Literal["active", "defaulted", "prepaid", "other_exit"]
+    outcome_month: str | None
+
+
+class ReviewedLoan(BaseModel):
+    loan_id: str
+    review: Review
+    at_review: AtReview
+    live: LiveStatus | None = None
+    outcome_so_far: OutcomeSoFar | None = None
+
+
+class ReviewedLoansPage(BaseModel):
+    total: int
+    defaulted: int
+    page: int
+    page_size: int
+    items: list[ReviewedLoan]
