@@ -185,8 +185,13 @@ def test_gold_tables_when_a_gold_root_is_set(gold_env):
     assert tables["loan_snapshots"]["source"] == "gold"
     assert tables["loan_snapshots"]["row_count"] is None
     assert "loan_scores" not in tables  # no Parquet for it under the gold root
-    r = svc.run_sql(f"SELECT count(*) FROM loan_snapshots WHERE release_month = DATE '{LIVE}-01'")
-    assert r["rows"] == [[5]]
+    sql = f"SELECT count(*) FROM loan_snapshots WHERE release_month = DATE '{LIVE}-01'"
+    r = svc.run_sql(sql)  # the gold tables are the full tables in S3: they run once confirmed
+    assert (r["ok"], r["error_code"], r["rows"]) == (False, "needs_confirmation", [])
+    assert r["estimated_rows"] > 0
+    assert r["sql_executed"].startswith("SELECT")
+    assert svc.run_sql(sql, confirmed=True)["rows"] == [[5]]
+    assert svc.run_sql("SELECT count(*) FROM listed_loans")["ok"] is True  # serving tables need none
     assert svc.run_sql(f"SELECT * FROM read_parquet('{svc.s.gold_root}/**/*.parquet')")["ok"] is False
 
 

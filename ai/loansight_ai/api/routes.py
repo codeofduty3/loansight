@@ -66,8 +66,16 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
     release = body.release or svc.snapshot_pointer().live_release
+    confirmed = bool(body.confirm_token) and svc.confirmed(body.confirm_token, body.question, release)
+    warnings = (
+        ["confirm_token is invalid or expired, or was issued for another question"]
+        if body.confirm_token and not confirmed
+        else []
+    )
     try:
-        s = await _run_agent(svc, svc.agents.ask(body.question, tid, release=body.release))
+        s = await _run_agent(
+            svc, svc.agents.ask(body.question, tid, release=body.release, confirmed=confirmed)
+        )
     except TimeoutError:
         ms = _log("/ask", tid, t0, status="error", error="timeout")
         usage = svc.usage(tid)
@@ -78,12 +86,13 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
             answer="The request timed out. Please try again.",
             grounded=None,
             fallback_used=False,
-            warnings=[],
+            warnings=warnings,
             usage=Usage(**usage) if usage else None,
             latency_ms=ms,
         )
 
     r = s.get("sql_result") or {}
+    needs_confirmation = s.get("status") == "needs_confirmation"
     answer = s.get("answer", "")
     explanation = flag_explanation(s) if s.get("explanation") else None
     if explanation:  # routed to the Risk Explainer: render its explanation as text
@@ -101,7 +110,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
         grounded=s.get("grounded"),
         fallback_used=s.get("fallback_used", False),
         confidence=s.get("confidence"),
-        warnings=s.get("warnings", []),
+        warnings=[*warnings, *s.get("warnings", [])],
         usage=Usage(**usage) if usage else None,
         latency_ms=ms,
         route=s.get("route"),
@@ -112,6 +121,8 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
         truncated=r.get("truncated"),
         explanation=explanation,
         citations=citations(s) if explanation else [],
+        estimated_rows=s.get("estimated_rows"),
+        confirm_token=svc.confirm_token(body.question, release) if needs_confirmation else None,
     )
 
 

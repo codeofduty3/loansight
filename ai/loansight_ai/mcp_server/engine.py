@@ -8,6 +8,9 @@
   tables, when a gold root is configured, are temporary views over its Parquet files, created on each
   query's cursor (a temporary view belongs to one connection). External access is turned off (only
   the gold root stays readable) and the configuration is locked (no SET).
+* A query that reads a gold table (the full tables in S3, seconds rather than milliseconds; proposal 5.5)
+  runs only when ``confirmed``: otherwise ``run_sql`` returns ``needs_confirmation`` with DuckDB's
+  ``EXPLAIN`` estimate of the rows it reads, and the analyst decides (proposal 5.6, human approval).
 * Each query runs on its own cursor with a watchdog that calls ``interrupt()`` at the timeout.
   Results are fetched with ``fetchmany(max_rows + 1)`` to detect truncation.
 * Hot reload: ``maybe_reload()`` re-reads ``current.json`` when it changes; on a new ``sha256`` it
@@ -18,8 +21,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -254,8 +259,26 @@ class QueryEngine:
         truncated = len(rows) > max_rows
         return cols, [[_jsonable(v) for v in r] for r in rows[:max_rows]], truncated
 
-    def run_sql(self, sql: str) -> SQLResult:
-        """Validate then execute LLM-generated SQL. Never raises; errors come back in the result."""
+    def estimate_rows(self, sql: str) -> int | None:
+        """DuckDB's ``EXPLAIN`` estimate: the most rows any step of the plan reads or produces."""
+        _, rows, _ = self._execute(f"EXPLAIN (FORMAT JSON) {sql}", None, 10)
+        found: list[int] = []
+
+        def walk(node: dict) -> None:
+            value = str(node.get("extra_info", {}).get("Estimated Cardinality", ""))
+            if m := re.search(r"\d+", value):
+                found.append(int(m.group()))
+            for child in node.get("children", []):
+                walk(child)
+
+        for root in json.loads(rows[0][-1]):
+            walk(root)
+        return max(found, default=None)
+
+    def run_sql(self, sql: str, confirmed: bool = False) -> SQLResult:
+        """Validate then execute LLM-generated SQL. Never raises; errors come back in the result.
+
+        A query on a gold table needs ``confirmed``; without it the result is ``needs_confirmation``."""
         self.maybe_reload()
         snap = self.snapshot
         t0 = time.perf_counter()
@@ -263,6 +286,20 @@ class QueryEngine:
             v = validate_sql(sql, snap.allowed, self.max_rows)
         except SQLValidationError as e:
             return SQLResult(ok=False, error_code=e.code, error=e.message, data_version=snap.data_version)
+        gold = sorted(v.tables & snap.gold)
+        if gold and not confirmed:
+            try:
+                estimated = self.estimate_rows(v.sql)
+            except duckdb.Error:
+                estimated = None
+            return SQLResult(
+                ok=False,
+                sql_executed=v.sql,
+                error_code="needs_confirmation",
+                error=f"reads the full tables in S3 ({', '.join(gold)}); it runs once confirmed",
+                estimated_rows=estimated,
+                data_version=snap.data_version,
+            )
         try:
             cols, rows, truncated = self._execute(v.sql, None, self.max_rows)
         except duckdb.InterruptException:

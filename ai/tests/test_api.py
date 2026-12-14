@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
+from loansight_ai.api import service as ai_service
 from loansight_ai.api.routes import create_app
-from loansight_ai.api.service import AIService, mcp_env
+from loansight_ai.api.service import CONFIRM_TTL_S, AIService, mcp_env
 from loansight_ai.llm.gateway import LLMGateway
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.responses import AskResponse, ExplainResponse
+from loansight_ai.schemas import SQLPlan
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
 from tests.serving_fake import EXITED, LIVE, MODEL_1, MODEL_VERSION, RELEASES, UNLISTED
 from tests.test_agents import ANALYST, GOOD_SQL, citing_explanation
@@ -64,6 +68,37 @@ def test_ask_refusal(client):
     assert body["release"] == LIVE
     assert body["sql"] is None
     assert "row_count" not in body
+
+
+def test_ask_on_the_gold_tables_runs_once_confirmed(tmp_path, monkeypatch):
+    settings = build_environment(tmp_path, gold=True)
+    gold_sql = SQLPlan(
+        sql=f"SELECT count(*) AS loans FROM loan_snapshots WHERE release_month = DATE '{LIVE}-01'",
+        rationale="loans in the full monthly snapshot",
+    )
+    llm = FakeLLM({"route": [ANALYST], "plan_sql": [gold_sql], "narrate": [first_row_answer]})
+    svc = AIService(settings, llm=llm, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    question = "How many loans are in the full monthly snapshot?"
+    with TestClient(create_app(svc)) as c:
+        body = c.post("/ask", json={"question": question}).json()
+        AskResponse.model_validate(body)
+        assert (body["status"], body["route"], body["rows"]) == ("needs_confirmation", "analyst", [])
+        assert "FROM loan_snapshots" in body["sql"]
+        assert body["estimated_rows"] > 0
+        assert body["confirm_token"]
+        token = body["confirm_token"]
+
+        body = c.post("/ask", json={"question": question, "confirm_token": token}).json()
+        assert (body["status"], body["rows"], body["confirm_token"]) == ("answered", [[5]], None)
+
+        # A token confirms one question only, for CONFIRM_TTL_S seconds.
+        other = c.post("/ask", json={"question": "Count the snapshot loans", "confirm_token": token}).json()
+        assert other["status"] == "needs_confirmation"
+        assert "confirm_token is invalid" in other["warnings"][0]
+        later = time.time() + CONFIRM_TTL_S + 1
+        monkeypatch.setattr(ai_service, "time", SimpleNamespace(time=lambda: later))
+        expired = c.post("/ask", json={"question": question, "confirm_token": token}).json()
+        assert expired["status"] == "needs_confirmation"
 
 
 def test_ask_about_one_loan_returns_its_explanation(client):

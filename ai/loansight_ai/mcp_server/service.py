@@ -220,9 +220,12 @@ class DataService:
         ]
         return {"ok": True, **self._release_info(), "tables": tables}
 
-    def run_sql(self, sql: str, trace_id: str | None = None) -> dict[str, Any]:
+    def run_sql(self, sql: str, trace_id: str | None = None, confirmed: bool = False) -> dict[str, Any]:
         return self._call(
-            "run_sql", trace_id, {"sql": sql[:2000]}, lambda: self.engine.run_sql(sql).model_dump()
+            "run_sql",
+            trace_id,
+            {"sql": sql[:2000], "confirmed": confirmed},
+            lambda: self.engine.run_sql(sql, confirmed).model_dump(),
         )
 
     def get_loan(

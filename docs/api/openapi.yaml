@@ -321,7 +321,7 @@ paths:
         Always returns one `AskResponse`. `status` says what happened:
         - `answered`: an answer that passed the grounding check (for a data question, with the SQL and rows behind it);
         - `fallback`: the LLM was unavailable or the answer failed its checks twice; the rows (or the template explanation) are returned without a generated narrative;
-        - `needs_confirmation`: the query is estimated to scan too many rows; send the same question again with `confirm_token` to run it;
+        - `needs_confirmation`: the query reads the full loan tables in S3 (gold), not only the serving file; `sql` is the query waiting and `estimated_rows` the rows it reads; send the same question again with `confirm_token` to run it;
         - `refused`: off-topic, prompt injection, or a question about a borrower's race, ethnicity, sex or age;
         - `error`: the query could not be built after 3 attempts; the last SQL tried is returned for manual review.
 
@@ -909,7 +909,7 @@ components:
               type: [string, 'null']
               enum: [analyst, explainer, out_of_scope, guardrail, null]
               description: Which agent answered; `guardrail` when the input check refused the question
-            sql: {type: [string, 'null'], description: The SQL that ran (or the last one tried, when `status` is `error`)}
+            sql: {type: [string, 'null'], description: The SQL that ran (the last one tried, when `status` is `error`; the one waiting, when `status` is `needs_confirmation`)}
             columns:
               type: array
               items: {type: string}

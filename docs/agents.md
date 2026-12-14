@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5), as built on 2026-12-12. P3 adds confirmation for expensive queries and the label on low-confidence answers
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5), as built on 2026-12-13. P3 adds the label on low-confidence answers
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -79,7 +79,9 @@ answer, so the analyst can check them.
    serving file and rebuilt when `run_sql` reports a new `data_version`. A release that isn't served is
    answered with the list of served releases, and no SQL is written.
 2. `run_sql`: MCP `run_sql` ([MCP tools](#mcp-tools)). An error goes back to `plan_sql` with the failed SQL
-   and the message, up to 3 attempts in all.
+   and the message, up to 3 attempts in all. A query on a gold table ends here with
+   `status: needs_confirmation`, the SQL and `estimated_rows`, and runs when the same question comes back
+   with its `confirm_token` ([Guardrails](#guardrails)).
 3. `narrate`: `llm-large` with `NARRATE_SYSTEM`, the question, the SQL and at most the first 50 rows; it
    returns `Narrative{answer, caveats}`.
 4. `check_narrative`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
@@ -139,7 +141,7 @@ them, and `watchlist` carries a note saying the review queue is not in the data.
 | Tool | Inputs | Returns | Reads |
 |---|---|---|---|
 | `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`rank`, `tier`, `rank_in_tier`, `order_source`, `reason`, and `previous_tier`, `previous_rank`, `change_since_previous`); its stored probability and top 3 drivers, each with its value and a label such as `DTI 49%` (none when no model scored the loan); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
-| `run_sql` | `sql` | `columns`, `rows` (at most 200), `row_count`, `truncated`, `sql_executed`, `data_version`; or `error_code` and `error` for the agent to fix | Any allowed table |
+| `run_sql` | `sql`, `confirmed` (default false) | `columns`, `rows` (at most 200), `row_count`, `truncated`, `sql_executed`, `data_version`; or `error_code` and `error` for the agent to fix. A query on a gold table without `confirmed` returns `error_code: needs_confirmation` and `estimated_rows`, DuckDB's `EXPLAIN` estimate of the most rows any step reads | Any allowed table |
 | `list_tables` | none | Each table with its source (`serving` or `gold`), grain, description and row count (none for gold), plus `live_release`, `served_releases`, `model_version`, `data_version` | `common/` schemas; row counts from the serving file |
 | `describe_table` | `table` | Each column's DuckDB type, meaning, whether it can be null, and its allowed values (for a code column, each code with its text) | `common/` schemas, `code_labels` |
 | `schema_overview` | none | Every table and column in one call; the Portfolio Analyst builds its schema prompt from it once per `data_version` | `common/` schemas, `code_labels` |
@@ -167,7 +169,7 @@ whenever the fixture has been pulled.
 |---|---|---|
 | `get_loan` for a loan not on the list reads its rows from gold in S3 and its history from silver | Returns `not_listed` with the loan's `loan_index` row (its outcome and last release) | `/explain` answers 404 for a loan not on the payment-trouble list (`openapi.yaml`), and the API instance has no S3 access until I1 |
 | DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set; S3 is not wired yet | No S3 bucket access or IAM role for the API yet (I1); `httpfs` would also have to be installed in the image, since extension installs are off |
-| `run_sql` checks the estimated row count with `EXPLAIN` | Not yet | Part of P3: confirmation for expensive queries (`needs_confirmation`, `estimated_rows` in `/ask`) |
+| `run_sql` checks the estimated row count with `EXPLAIN` | Every query on a gold table needs confirmation, whatever its estimate; `EXPLAIN` gives the `estimated_rows` shown with it | Issue P3: the serving file answers in milliseconds, the full tables in S3 take seconds, so the line is where the data lives, not a row count. In production no gold root is set yet, so no query needs confirmation until gold is read from S3 (I1) |
 | `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
 | `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%` and a direction | `Driver.label` in `openapi.yaml`; the serving file stores no label. The wording matches the fixture's `watchlist.reason` |
 | `describe_table` shows example values for coded columns | Shows every code with its text from `code_labels`, and the allowed values of enumerated columns | The full code list is short and keeps the analyst from guessing codes |
@@ -319,7 +321,7 @@ they cost nothing and give the same result every time. Code:
 |---|---|---|
 | Toxicity and tone: a lightweight moderation check on outputs | A word check in code on every answer, and a rule in both agents' prompts asking for neutral words about borrowers | Costs nothing: no extra LLM call. A moderation model would add a call to every answer on the free tier |
 | Input moderation: a topic filter | The router model decides what is off-topic | A word list can't reliably tell portfolio questions from others; the router call is made anyway |
-| SQL safety: a query cost estimate; human approval for queries above a threshold, and for answers marked low-confidence | Not in the guardrails yet | Issue P3: confirmation for expensive queries and a label on low-confidence answers, in `api/` |
+| SQL safety: a query cost estimate; human approval for queries above a threshold, and for answers marked low-confidence | A query on a gold table returns `needs_confirmation` with `estimated_rows` and a `confirm_token`; it runs when the same question is sent again with the token. The token is an HMAC of the question, the release and an expiry 10 minutes ahead, signed with a key made at startup ([`service.py`](../ai/loansight_ai/api/service.py)). The low-confidence label is not built yet | Issue P3. A wrong, expired or other question's token runs nothing and returns `needs_confirmation` again, with a warning. A restart voids open tokens; the user asks again |
 
 ## Fallbacks
 

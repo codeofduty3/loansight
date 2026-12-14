@@ -31,6 +31,8 @@ class SQLResult(BaseModel):
     data_version: str | None = None
     error_code: str | None = None
     error: str | None = None
+    # Set with error_code "needs_confirmation": DuckDB's EXPLAIN estimate, the most rows any step reads.
+    estimated_rows: int | None = None
 
 
 # ======================================================================================
