@@ -2,8 +2,8 @@
 
 It keeps the review rules the spec gives: each tier's queue is its ``QUEUE_SIZE`` unreviewed
 loans with the lowest ``rank_in_tier``; a reviewed loan leaves and the next one fills in; a loan
-can be reviewed while queued or once it has a review for that release, otherwise 409; a dismissal
-needs a reason (422). Every call is recorded in ``calls`` so tests can check the parameters sent.
+can be reviewed while queued or once it has a review for that release, otherwise 409; a note over
+1,000 characters is refused (422). Every call is recorded in ``calls`` so tests can check the parameters sent.
 """
 
 from __future__ import annotations
@@ -13,7 +13,10 @@ from typing import Any
 
 from loansight_app.api_client import APIError
 
-LIVE, PAST = "2026-06", "2026-03"
+LIVE, PAST, COMPLETE = "2026-06", "2026-03", "2025-06"
+OUTCOMES = {LIVE: "unknown", PAST: "so_far", COMPLETE: "complete"}
+YEARS = (2019, 2020, 2021, 2022, 2023, 2024)
+BANDS = ("low", "middle", "high")
 TIER_ORDER = {"1": "rule", "2": "model", "3": "rule", "4": "rule"}
 LOANS_PER_TIER = 6
 QUEUE_SIZE = 3
@@ -64,7 +67,7 @@ class FakeClient:
         self.reviews_made: list[dict] = []
         self.rows = {
             rel: [_row(t, n, rel) for t in (1, 2, 3, 4) for n in range(1, LOANS_PER_TIER + 1)]
-            for rel in (LIVE, PAST)
+            for rel in (LIVE, PAST, COMPLETE)
         }
 
     def _log(self, name: str, **params: Any) -> None:
@@ -101,8 +104,18 @@ class FakeClient:
     def releases(self) -> list[dict]:
         self._log("releases")
         return [
-            {"release": LIVE, "is_live": True, "outcome_status": "unknown", "tier_order": TIER_ORDER},
-            {"release": PAST, "is_live": False, "outcome_status": "so_far", "tier_order": TIER_ORDER},
+            {
+                "release": rel,
+                "is_live": rel == LIVE,
+                "outcome_status": OUTCOMES[rel],
+                "outcome_window_end": {LIVE: "2027-06", PAST: "2027-03", COMPLETE: "2026-06"}[rel],
+                "model_version": {LIVE: "2026-06_r1", PAST: "2026-03_r1", COMPLETE: None}[rel],
+                "champion_decision": {LIVE: "kept_current", PAST: "promoted", COMPLETE: None}[rel],
+                "tier_order": TIER_ORDER if rel != COMPLETE else {str(t): "rule" for t in (1, 2, 3, 4)},
+                "active_loans": 1000,
+                "trouble_loans": {LIVE: 24, PAST: 30, COMPLETE: 40}[rel],
+            }
+            for rel in (LIVE, PAST, COMPLETE)
         ]
 
     def watchlist(self, release: str | None = None, page: int = 1, **filters: Any) -> dict:
@@ -338,6 +351,191 @@ class FakeClient:
             "answer": "Template explanation.",
             "explanation": {"narrative": f"Loan {loan_id} is 60 days late now.", "template": True},
             "citations": [],
+        }
+
+    def portfolio_summary(
+        self,
+        release: str | None = None,
+        group_by: str = "acq_year",
+        acq_year: int | None = None,
+        state: str | None = None,
+    ) -> dict:
+        self._log("portfolio_summary", release=release, group_by=group_by, acq_year=acq_year, state=state)
+        release = self._release(release)
+        known = OUTCOMES[release] != "unknown"
+        names = {"acq_year": [str(y) for y in YEARS], "state": list(STATES), "msa": ["19100", "26420"]}
+        if group_by == "acq_year" and acq_year:
+            names["acq_year"] = [str(acq_year)]
+        if group_by == "state" and state:
+            names["state"] = [state]
+
+        def row(group: str, k: int, n: int) -> dict:
+            defaults = 10 + k if known else None
+            return {
+                "group": group,
+                "active_loans": 1000 * n,
+                "total_upb": 2.5e8 * n,
+                "trouble_loans": (40 + k) * n,
+                "loans_by_tier": {"1": 5 * n, "2": 10 * n, "3": 5 * n, "4": (20 + k) * n},
+                "defaults_next_12m": defaults * n if known else None,
+                "default_rate": defaults / 1000 if known else None,
+                "outcome_status": OUTCOMES[release],
+                "pd_p50": 0.1 if release != COMPLETE else None,
+                "pd_p90": 0.4 if release != COMPLETE else None,
+                "pd_p99": 0.8 if release != COMPLETE else None,
+            }
+
+        groups = [row(g, k, 1) for k, g in enumerate(names[group_by])]
+        return {"release": release, "totals": row("All", 0, len(groups)), "groups": groups}
+
+    def fairness(self, release: str | None = None, group_type: str = "hmda_minority") -> dict:
+        self._log("fairness", release=release, group_type=group_type)
+        release = self._release(release)
+        complete = OUTCOMES[release] == "complete"
+        values = list(STATES) if group_type == "state" else list(BANDS)
+        rows = []
+        for scope, flagged in (("list", 50), ("queue", 10)):
+            for k, value in enumerate(values):
+                rows.append(
+                    {
+                        "scope": scope,
+                        "group_type": group_type,
+                        "group_value": value,
+                        "active_loans": 1000,
+                        "flagged_loans": flagged + 10 * k,
+                        "flag_rate": (flagged + 10 * k) / 1000,
+                        "precision": 0.2 + 0.05 * k if complete else None,
+                        "recall": 0.5 if complete else None,
+                        "mean_pd": 0.1,
+                        "actual_rate": (0.2 + 0.05 * k) * (flagged + 10 * k) / 1000 / 0.5
+                        if complete
+                        else None,
+                        "outcome_status": OUTCOMES[release],
+                    }
+                )
+        return {"release": release, "hmda_year": 2024, "rows": rows}
+
+    def model_registry(self) -> list[dict]:
+        self._log("model_registry")
+        return [
+            {
+                "model_version": version,
+                "trained_at": trained,
+                "train_releases": ["2024-03", "2024-06"],
+                "holdout_release": holdout,
+                "train_rows": 50000,
+                "train_loans": 20000,
+                "c_value": 0.1,
+                "calib_a": 1.0,
+                "calib_b": -2.0,
+                "holdout_top_defaults_model": 40,
+                "holdout_top_defaults_current": current,
+                "holdout_pr_auc": 0.31,
+                "calib_mean_pred_raw": 0.12,
+                "calib_mean_pred": 0.09,
+                "calib_actual": 0.09,
+                "order_defaults_model": [20, 12, 9, 7],
+                "order_defaults_rule": [22, 8, 9, 5],
+                "promoted": decision == "promoted",
+                "decision": decision,
+                "decision_reason": reason,
+            }
+            for version, trained, holdout, current, decision, reason in (
+                (
+                    "2026-06_r1",
+                    "2026-12-01T06:00:00Z",
+                    "2025-06",
+                    41,
+                    "kept_current",
+                    "Did not beat the model in use",
+                ),
+                ("2026-03_r1", "2026-09-01T06:00:00Z", "2025-03", None, "promoted", "First model"),
+            )
+        ]
+
+    def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
+        self._log("ask", question=question, release=release, confirm_token=confirm_token)
+        release = self._release(release)
+        base = {
+            "trace_id": f"t{len(self.calls)}",
+            "release": release,
+            "grounded": None,
+            "fallback_used": False,
+            "warnings": [],
+            "latency_ms": 900,
+            "sql": None,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "truncated": False,
+            "explanation": None,
+            "citations": [],
+        }
+        text = question.lower()
+        if "race" in text:
+            return {
+                **base,
+                "status": "refused",
+                "route": "guardrail",
+                "answer": "LoanSight does not infer or use borrowers' race, ethnicity, sex or age.",
+            }
+        if text.startswith("why"):
+            lid = next((w for w in question.split() if w.count("-") == 2), loan_id(1, 1))
+            return {
+                **base,
+                "status": "answered",
+                "route": "explainer",
+                "grounded": True,
+                "confidence": "high",
+                "answer": f"Loan {lid} is 60 days late now.",
+                "explanation": {
+                    "loan_id": lid,
+                    "release": release,
+                    "data_as_of": release,
+                    "tier": 1,
+                    "reason": REASONS[1],
+                    "narrative": f"Loan {lid} is 60 days late now.",
+                    "template": False,
+                },
+                "citations": [
+                    {
+                        "chunk_id": "c1",
+                        "doc": "Servicing Guide",
+                        "section_id": "D2-1-01",
+                        "title": "Delinquency management",
+                        "url": "https://servicing-guide.fanniemae.com/",
+                    }
+                ],
+            }
+        if "every loan" in text and not confirm_token:
+            return {
+                **base,
+                "status": "needs_confirmation",
+                "route": "analyst",
+                "answer": "This query would scan about 2,400,000 rows. Run it anyway?",
+                "estimated_rows": 2_400_000,
+                "confirm_token": "tok-1",
+            }
+        if "broken" in text:
+            return {
+                **base,
+                "status": "error",
+                "route": "analyst",
+                "answer": "The query could not be built after 3 attempts.",
+                "sql": "SELECT nonsense",
+            }
+        return {
+            **base,
+            "status": "answered",
+            "route": "analyst",
+            "grounded": True,
+            "confidence": "medium",
+            "needs_review": "review" in text,
+            "answer": "Texas has the most loans in tier 1.",
+            "sql": "SELECT state, count(*) AS loans FROM watchlist WHERE tier = 1 GROUP BY 1 ORDER BY 2 DESC",
+            "columns": ["state", "loans"],
+            "rows": [["TX", 2], ["FL", 2], ["CA", 2]],
+            "row_count": 3,
         }
 
 

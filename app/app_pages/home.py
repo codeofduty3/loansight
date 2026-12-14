@@ -23,6 +23,18 @@ st.markdown(
     "Flags and scores are signals for analysts to look at, never credit decisions. "
     "Pick a release and find any loan from the sidebar."
 )
-st.page_link("app_pages/payment_trouble.py", label="Payment-trouble list", icon=":material/list_alt:")
-st.page_link("app_pages/review_queues.py", label="Review queues", icon=":material/fact_check:")
-st.page_link("app_pages/confirmed_loans.py", label="Confirmed loans", icon=":material/verified:")
+work, book, model = st.columns(3)
+with work.container(border=True):
+    st.markdown("**Work the list**")
+    st.page_link("app_pages/payment_trouble.py", label="Payment-trouble list", icon=":material/list_alt:")
+    st.page_link("app_pages/review_queues.py", label="Review queues", icon=":material/fact_check:")
+    st.page_link("app_pages/confirmed_loans.py", label="Confirmed loans", icon=":material/verified:")
+    st.caption("Loan detail opens from any loan ID, or from Find a loan in the sidebar.")
+with book.container(border=True):
+    st.markdown("**The book**")
+    st.page_link("app_pages/portfolio.py", label="Portfolio", icon=":material/donut_small:")
+    st.page_link("app_pages/fairness.py", label="Fairness", icon=":material/balance:")
+    st.page_link("app_pages/ask.py", label="Ask LoanSight", icon=":material/forum:")
+with model.container(border=True):
+    st.markdown("**The model**")
+    st.page_link("app_pages/releases_model.py", label="Releases and model", icon=":material/history:")

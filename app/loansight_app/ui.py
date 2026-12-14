@@ -68,6 +68,11 @@ def _releases() -> list[dict]:
     return releases
 
 
+def releases() -> list[dict]:
+    """Every served release, newest first (cached for a few minutes, as in the sidebar)."""
+    return fetch(_releases)
+
+
 def sidebar() -> None:
     """Release selector and Find a loan, rendered once by Home.py for every page."""
     with st.sidebar:

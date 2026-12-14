@@ -43,3 +43,11 @@ def test_every_page_shows_the_banner_when_the_api_is_down():
         at = open_app(DownClient(), page=page)
         assert not at.exception, page
         assert "not responding" in at.error[0].value, page
+
+
+def test_home_groups_its_links_like_the_sidebar(fake):
+    at = open_app(fake)
+    assert not at.exception
+    headings = [m.value for m in at.markdown]
+    for section in ("**Work the list**", "**The book**", "**The model**"):
+        assert section in headings
