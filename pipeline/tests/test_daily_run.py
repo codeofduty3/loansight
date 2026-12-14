@@ -225,3 +225,23 @@ def test_fannie_release_chains_gold_after_the_manifest():
     gold = dag.get_task("build_gold")
     assert "choose_mode" in gold.upstream_task_ids
     assert "record_gold" in gold.downstream_task_ids
+
+
+# ----------------------------------------------------- compose environment --
+
+
+def test_compose_pythonpath_covers_the_image_paths():
+    """The compose environment's PYTHONPATH overrides the image's ENV, so every
+    path the Dockerfile puts there must also be listed in docker-compose.yaml.
+    A path only in the Dockerfile is invisible at runtime: that is how
+    rag_refresh lost loansight_ai on Dec 14 2026."""
+    import re
+
+    compose = (ROOT / "docker-compose.yaml").read_text()
+    dockerfile = (ROOT / "docker" / "Dockerfile").read_text()
+    image = re.search(r"PYTHONPATH=([^\s\\]+)", dockerfile)
+    override = re.search(r"PYTHONPATH: (\S+)", compose)
+    assert image, "PYTHONPATH not found in the Dockerfile"
+    assert override, "PYTHONPATH not found in docker-compose.yaml"
+    missing = set(image.group(1).split(":")) - set(override.group(1).split(":"))
+    assert not missing, f"compose PYTHONPATH hides image paths: {sorted(missing)}"

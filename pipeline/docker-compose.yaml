@@ -32,7 +32,9 @@ x-airflow-common: &airflow-common
     SHARED_DIR: /opt/shared
     # /opt/airflow/common is the repo's common/ package dir (loansight_common):
     # the gold Spark job imports labels/features from it on the driver.
-    PYTHONPATH: /opt/airflow/src:/opt/airflow/common
+    # /opt/airflow/ai holds loansight_ai for rag_refresh; this entry overrides the
+    # image's PYTHONPATH, so it must list every path the Dockerfile ENV does.
+    PYTHONPATH: /opt/airflow/src:/opt/airflow/common:/opt/airflow/ai
   volumes: &airflow-volumes
     - ./logs:/opt/airflow/logs
     - ./data/shared:/opt/shared
