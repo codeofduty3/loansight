@@ -1,7 +1,14 @@
 name: Deploy
 
-# Merging to staging or main deploys that environment (issue I3, #40).
-# So far: the API spec site and the Codelab. The API and Streamlit app jobs are added by I3.
+# Merging to staging or main deploys that environment (issue I3, #40). docs/operations.md#deploy.
+#   API:            staging -> the api-staging container, main -> api-production (after approval),
+#                   both on the API instance. Builds loansight-api, pushes it to ECR as
+#                   <environment>-<commit> and as the environment's name, then runs
+#                   /opt/loansight/start.sh through SSM. Run the workflow by hand with api_tag to
+#                   redeploy an image already in ECR (rollback): only an image built for that
+#                   environment, from a commit on its branch.
+#   Streamlit app:  not here. Streamlit Community Cloud redeploys loansight-staging from staging and
+#                   loansight from main on every push (app/README.md).
 #   API spec site:  main    -> loansight-api-docs.vercel.app (production)
 #                   staging -> loansight-api-docs-staging.vercel.app (a preview deploy, aliased to that fixed name)
 #   Codelab:        main    -> loansight-codelab.vercel.app (production)
@@ -11,6 +18,11 @@ on:
   push:
     branches: [main, staging]
   workflow_dispatch:
+    inputs:
+      api_tag:
+        description: "API image to redeploy (rollback): staging-<commit> on staging, production-<commit> on main. Empty: build this commit."
+        required: false
+        default: ""
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -24,6 +36,7 @@ jobs:
     name: Select jobs
     runs-on: ubuntu-latest
     outputs:
+      api: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.api }}
       api_docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.api_docs }}
       codelab: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.codelab }}
     steps:
@@ -32,6 +45,14 @@ jobs:
         id: filter
         with:
           filters: |
+            api:
+              - api/**
+              - common/**
+              - ai/loansight_ai/**
+              - ai/pyproject.toml
+              - ai/requirements.lock
+              - .dockerignore
+              - .github/workflows/deploy.yml
             api_docs:
               - docs/api/**
               - .github/workflows/deploy.yml
@@ -40,6 +61,102 @@ jobs:
               - docs/codelab/**
               - docs/images/**
               - .github/workflows/deploy.yml
+
+  api:
+    name: API (ECR, API instance)
+    needs: changes
+    # Skipped until the repository variables are set (docs/operations.md#deploy).
+    if: >-
+      needs.changes.outputs.api == 'true' && vars.AWS_DEPLOY_ROLE_ARN != '' && vars.API_INSTANCE_ID != '' &&
+      (github.ref_name == 'staging' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # loansight-github-deploy trusts only jobs in these two environments; production needs an approval.
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      url: ${{ steps.health.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      # <environment>-<full commit SHA>: production never runs an image built by a staging job.
+      IMAGE_TAG: ${{ inputs.api_tag != '' && inputs.api_tag || format('{0}-{1}', github.ref_name == 'main' && 'production' || 'staging', github.sha) }}
+      INSTANCE_ID: ${{ vars.API_INSTANCE_ID }}
+      API_URL: ${{ vars.API_URL }}  # an environment variable: each environment has its own
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.api_tag != '' && '0' || '1' }}  # a rollback checks the commit is on this branch
+      - name: Check the image to redeploy was built for this environment
+        if: inputs.api_tag != ''
+        run: |
+          # Only <environment>-<commit>, which only this environment's job pushes, and only a commit
+          # on this branch: production can't be rolled back onto an image a staging job built.
+          sha=${IMAGE_TAG#"$DEPLOY_ENV"-}
+          if [ "$sha" = "$IMAGE_TAG" ] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$DEPLOY_ENV can only redeploy $DEPLOY_ENV-<full commit SHA>, not $IMAGE_TAG"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" "origin/$GITHUB_REF_NAME" 2>/dev/null; then
+            echo "::error::$sha is not a commit on $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Check the image to redeploy is in ECR
+        if: inputs.api_tag != ''
+        run: |
+          aws ecr describe-images --repository-name loansight-api --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'imageDetails[0].imagePushedAt' --output text
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.api_tag == ''
+      - uses: docker/build-push-action@v6
+        if: inputs.api_tag == ''
+        with:
+          context: .
+          file: api/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/loansight-api:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr.outputs.registry }}/loansight-api:${{ env.DEPLOY_ENV }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Start the new image on the API instance
+        # start.sh writes the secrets from Parameter Store (/loansight/api/<environment>/), pulls the
+        # image and waits for its health check; if the image isn't healthy it goes back to the last one.
+        run: |
+          params=$(jq -nc --arg c "/opt/loansight/start.sh $DEPLOY_ENV $IMAGE_TAG" '{commands: [$c]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "deploy $DEPLOY_ENV $IMAGE_TAG" --timeout-seconds 600 --parameters "$params" \
+            --query Command.CommandId --output text)
+          echo "SSM command $id"
+          status=Pending
+          for _ in $(seq 150); do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          if [ "$status" != Success ]; then echo "::error::start.sh on the API instance: $status"; exit 1; fi
+      - name: Check /health over HTTPS
+        id: health
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "::warning::No API_URL variable in the $DEPLOY_ENV environment; /health not checked from outside"
+            exit 0
+          fi
+          echo "url=$API_URL" >> "$GITHUB_OUTPUT"
+          body=$(curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$API_URL/health")
+          echo "$body"
+          echo "$DEPLOY_ENV API: $API_URL on loansight-api:$IMAGE_TAG, /health: \`$body\`" >> "$GITHUB_STEP_SUMMARY"
 
   api-docs:
     name: API spec site (Vercel)

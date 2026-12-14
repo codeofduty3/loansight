@@ -161,7 +161,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
   terraform:
-    name: Terraform fmt and validate
+    name: Terraform fmt, validate and test
     needs: changes
     if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
@@ -176,6 +176,7 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - run: terraform test  # infra/tests: mocked provider, no AWS access
 
   # The one check branch protection requires. It passes when every job above passed or was skipped
   # because nothing it covers changed, so path-filtered jobs never block a PR by not running.

@@ -4,7 +4,7 @@
 
 Every AWS resource LoanSight uses is defined here. The file plan is in [`main.tf`](main.tf); the table of resources, with what each is for, is in [Architecture: AWS resources](../docs/architecture.md#aws-resources-terraform).
 
-CI runs `terraform fmt -check` and `terraform validate` (without the backend) on every PR that touches `infra/`. It never runs `apply`: an admin applies from a laptop, after the PR is merged, with their own credentials (`aws login`).
+CI runs `terraform fmt -check`, `terraform validate` (without the backend) and `terraform test` ([`tests/`](tests/), with a mocked AWS provider) on every PR that touches `infra/`. It never runs `apply`: an admin applies from a laptop, after the PR is merged, with their own credentials (`aws login`).
 
 ## Apply a change
 
@@ -63,5 +63,5 @@ Check: `terraform plan` says `No changes`, and `terraform output api_urls` lists
 
 - The bucket `damg7245-codeofduty3` itself. It belongs to the course team and also holds another project's public `lantern/` folder, so its public access settings, encryption and policy stay as they are. Terraform gives roles access to `loansight/` only, and owns the bucket's lifecycle configuration, whose rules are all under `loansight/`: add a rule for another folder in [`s3.tf`](s3.tf), never in the console, or the next apply removes it.
 - The IAM users themselves. Terraform manages only their group memberships (`developer_users` in [`variables.tf`](variables.tf)).
-- Secrets. Never put them in `.tf` or `.tfvars` files. The API key and the LLM keys reach the API instance through `deploy.yml` (I3); the pipeline's keys go in Parameter Store under `/loansight/pipeline/`, set with `aws ssm put-parameter` ([Pipeline settings](../docs/operations.md#pipeline-settings)). Terraform grants access to them but never holds the values, which would otherwise sit in plain text in its state.
+- Secrets. Never put them in `.tf` or `.tfvars` files. They go in Parameter Store, set with `aws ssm put-parameter`: the pipeline's under `/loansight/pipeline/` ([Pipeline settings](../docs/operations.md#pipeline-settings)), the API key and the LLM keys under `/loansight/api/<environment>/` ([Secrets](../docs/operations.md#secrets)). Terraform doesn't import or create them, but [`parameters.tf`](parameters.tf) lists every one, and on each `plan` and `apply` its `parameters` check warns about a required parameter that is missing, one that isn't on the list, or one with the wrong type. A PR that reads a new variable adds it to that list. Terraform grants access to them but never holds the values, which would otherwise sit in plain text in its state.
 - The Streamlit apps, set up in Streamlit Community Cloud.
