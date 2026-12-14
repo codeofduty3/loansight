@@ -63,3 +63,17 @@ def test_fixture_registry(fixture_client, api_key):
     assert POINTER.model_version in {r["model_version"] for r in body}
     for r in body:
         assert len(r["order_defaults_model"]) == len(r["order_defaults_rule"]) == 4
+
+
+def test_fixture_lists(fixture_client, api_key):
+    """The list endpoints on real loans: every loan on one list page set, the summaries add up to it."""
+    h = {"X-API-Key": api_key}
+    live = fixture_client.get("/releases", headers=h).json()[0]
+    page = fixture_client.get("/watchlist", headers=h).json()
+    assert page["total"] == live["trouble_loans"]
+    assert [r["rank"] for r in page["items"]] == list(range(1, 101))
+    for group_by in ("state", "acq_year", "channel", "purpose", "msa"):
+        groups = fixture_client.get(f"/watchlist/summary?group_by={group_by}", headers=h).json()["groups"]
+        assert sum(g["on_list"] for g in groups) == page["total"]
+    cells = fixture_client.get("/watchlist/movement", headers=h).json()["cells"]
+    assert sum(c["loans"] for c in cells if c["to_status"].startswith("tier_")) == page["total"]
