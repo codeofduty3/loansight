@@ -1,7 +1,7 @@
 """LoanSight Streamlit app. Run locally with ``make app``.
 
-The API URL and key come from Streamlit secrets (``app/.streamlit/secrets.toml`` locally,
-the app's Secrets settings on Streamlit Community Cloud). This file is the router: it draws
+The API URL and key come from Streamlit secrets (``app/.streamlit/secrets.toml`` locally;
+on the hosted app ``start.sh`` writes it from Parameter Store). This file is the router: it draws
 the shared sidebar (release selector and Find a loan) and then runs the page picked.
 """
 

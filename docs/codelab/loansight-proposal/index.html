@@ -71,7 +71,7 @@
 <li><strong>Data engineering:</strong> Airflow and Spark on AWS EC2 load every loan from 2019 Q1 onward from the Fannie Mae API, plus HMDA, into S3 bronze, silver and gold Parquet layers, with data-quality checks that stop the run on failure.</li>
 <li><strong>Data science:</strong> a rules engine with severity tiers and an order for each tier, and a model retrained each release on payment-trouble loans.</li>
 <li><strong>Agents:</strong> a LangGraph router, a Risk Explainer and a Portfolio Analyst that reads the data through an MCP server.</li>
-<li><strong>Application:</strong> a FastAPI backend on an AWS EC2 instance (<a href="https://loansight-api-docs-staging.vercel.app" target="_blank">API spec</a>) and a Streamlit front end on Streamlit Community Cloud.</li>
+<li><strong>Application:</strong> a FastAPI backend on an AWS EC2 instance (<a href="https://loansight-api-docs-staging.vercel.app" target="_blank">API spec</a>) and a Streamlit front end on the same instance, behind a password.</li>
 </ul>
 <p><strong>Status:</strong> the rules, tiers and rule order are built; the model, the order check and the review queues are being built. The current design is in the repository&#39;s <a href="https://github.com/codeofduty3/loansight/tree/staging/docs" target="_blank"><code>docs/</code></a> folder, starting with <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/model.md" target="_blank"><code>model.md</code></a>.</p>
 
@@ -120,16 +120,16 @@
       <google-codelab-step label="Architecture" duration="3">
         <p>Everything runs on AWS (us-east-1) and is created with Terraform.</p>
 <ol type="1">
-<li><strong>Airflow</strong> (Docker on a processing EC2 instance, r6i.2xlarge, started weekly by EventBridge Scheduler and stopped when the run ends) checks for a new release, requests each quarter&#39;s signed link and lands the zip in <strong>S3 bronze</strong>.</li>
+<li><strong>Airflow</strong> (Docker on a processing EC2 instance, r6i.2xlarge, started daily by EventBridge Scheduler and stopped when the run ends) checks for a new release, requests each quarter&#39;s signed link and lands the zip in <strong>S3 bronze</strong>.</li>
 <li><strong>Spark</strong> on the same instance detects the file layout (<code>layouts.yaml</code>), types the fields and writes <strong>silver</strong>. Checks for corrections, row counts and value ranges stop the run on failure.</li>
 <li>Spark builds, for each quarterly release, one row per active loan described with only data available at that release (<code>loan_snapshots</code>), and the 12-month outcome in its own table (<code>loan_outcomes</code>). This is <strong>gold</strong>.</li>
 <li>The <strong>rules engine</strong> flags loans with payment trouble, assigns tiers and orders each tier by its rule. The <strong>model</strong> is retrained on payment-trouble loans, calibrated, checked against the current model, and scores the payment-trouble loans. The <strong>order check</strong> picks the rule or the model for each tier. The list and each tier&#39;s order go to <strong>watchlist</strong>.</li>
 <li><code>export_serving</code> writes a DuckDB file (the list, listed loans, summaries, <code>loan_index</code>) to S3. The API instance downloads it each release.</li>
 <li><strong>FastAPI</strong> on an always-on API EC2 instance (t3.medium, Caddy for HTTPS) serves the app and runs the <strong>LangGraph agents</strong>, which read data only through an <strong>MCP server</strong>. LLM calls go through <strong>LiteLLM</strong> (Groq by default, OpenRouter as fallback).</li>
-<li><strong>Streamlit</strong> on Streamlit Community Cloud is the user interface, private to invited analysts.</li>
+<li><strong>Streamlit</strong> is the user interface: one container per environment on the API instance, next to the API, behind Caddy and a password.</li>
 </ol>
 <p>Review decisions, LLM call logs and the response cache live in SQLite on the API instance, which is copied to S3 after every review and nightly.</p>
-<p class="image-container"><img alt="LoanSight cloud architecture" src="img/eda08470320d24a0.png"></p>
+<p class="image-container"><img alt="LoanSight cloud architecture" src="img/ba53b8aa218e59c.png"></p>
 <p>The data flow, the Airflow DAGs and the Terraform resources are in <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md" target="_blank"><code>docs/architecture.md</code></a>.</p>
 
 
@@ -157,7 +157,7 @@
 <p>Every column of every table is listed in <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/data.md" target="_blank"><code>docs/data.md</code></a>.</p>
 <p><strong>Data engineering challenges</strong> the pipeline handles:</p>
 <ul>
-<li><strong>Layout changes:</strong> no header row. Each file&#39;s field count picks a known layout from <code>layouts.yaml</code>; an unknown count stops the load, and a weekly task warns when Fannie Mae&#39;s glossary changes.</li>
+<li><strong>Layout changes:</strong> no header row. Each file&#39;s field count picks a known layout from <code>layouts.yaml</code>; an unknown count stops the load, and a daily task warns when Fannie Mae&#39;s glossary changes.</li>
 <li><strong>Corrections:</strong> each release re-sends past months. Row counts and a fingerprint per month catch changes; small corrections rewrite that quarter, large ones stop the run.</li>
 <li><strong>Monthly rows to release snapshots:</strong> hundreds of millions of loan-month rows become one row per active loan per release (about 11 million rows a release).</li>
 <li><strong>Point in time:</strong> no feature may use a month after the release. The check (blank later months, features must not change) runs on a sample of loans every release.</li>
@@ -486,7 +486,7 @@
 </td><td colspan="1" rowspan="1"><p>Dany</p>
 </td></tr>
 <tr><td colspan="1" rowspan="1"><p>M7</p>
-</td><td colspan="1" rowspan="1"><p>Cloud deployment: Terraform for EC2, S3, IAM, ECR and EventBridge; Streamlit Community Cloud</p>
+</td><td colspan="1" rowspan="1"><p>Cloud deployment: Terraform for EC2, S3, IAM, ECR and EventBridge; the Streamlit app on the API instance</p>
 </td><td colspan="1" rowspan="1"><p>Dany / Julio</p>
 </td></tr>
 <tr><td colspan="1" rowspan="1"><p>M8</p>

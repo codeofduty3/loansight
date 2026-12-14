@@ -1,6 +1,7 @@
-# The API instance: always on, Caddy (HTTPS) in front of two API containers, production and staging,
-# one hostname each. The loansight-api service starts them on every boot and deploy.yml runs its
-# start.sh through SSM to deploy an image; secrets come from Parameter Store (parameters.tf).
+# The API instance: always on, Caddy (HTTPS) in front of four containers, the API and the Streamlit
+# app for production and for staging, one hostname each. The loansight-api service starts them on
+# every boot and deploy.yml runs its start.sh through SSM to deploy an image; secrets come from
+# Parameter Store (parameters.tf).
 
 resource "aws_eip" "api" {
   domain = "vpc"
@@ -13,6 +14,10 @@ locals {
   api_hosts = {
     production = "api.${local.api_base_domain}"
     staging    = "staging-api.${local.api_base_domain}"
+  }
+  app_hosts = {
+    production = "app.${local.api_base_domain}"
+    staging    = "staging-app.${local.api_base_domain}"
   }
   ecr_registry = split("/", aws_ecr_repository.api.repository_url)[0]
 }
@@ -85,9 +90,9 @@ data "aws_iam_policy_document" "api" {
     resources = ["*"]
   }
   statement {
-    sid       = "EcrPullApi"
+    sid       = "EcrPullApiAndApp"
     actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
-    resources = [aws_ecr_repository.api.arn]
+    resources = [aws_ecr_repository.api.arn, aws_ecr_repository.app.arn]
   }
 }
 
@@ -114,17 +119,24 @@ resource "aws_instance" "api" {
   vpc_security_group_ids = [aws_security_group.api.id]
   iam_instance_profile   = aws_iam_instance_profile.api.name
 
-  user_data = templatefile("${path.module}/templates/api-cloud-init.sh.tftpl", {
-    region          = var.region
-    ecr_registry    = local.ecr_registry
-    ecr_repository  = aws_ecr_repository.api.repository_url
-    bucket          = data.aws_s3_bucket.data.bucket
-    data_prefix     = var.data_prefix
-    production_host = local.api_hosts.production
-    staging_host    = local.api_hosts.staging
-    acme_email      = var.acme_email != "" ? var.acme_email : var.alert_email
-    log_group       = aws_cloudwatch_log_group.this["api"].name
-  })
+  # Gzipped: EC2 takes at most 16 KB of user data, and the script is over that with the app's
+  # parts (tests/test_api_instance.py checks the compressed size). cloud-init unpacks it.
+  user_data_base64 = base64gzip(templatefile("${path.module}/templates/api-cloud-init.sh.tftpl", {
+    region              = var.region
+    ecr_registry        = local.ecr_registry
+    ecr_repository      = aws_ecr_repository.api.repository_url
+    ecr_app_repository  = aws_ecr_repository.app.repository_url
+    bucket              = data.aws_s3_bucket.data.bucket
+    data_prefix         = var.data_prefix
+    production_host     = local.api_hosts.production
+    staging_host        = local.api_hosts.staging
+    app_production_host = local.app_hosts.production
+    app_staging_host    = local.app_hosts.staging
+    api_mem_limit       = var.api_container_memory
+    app_mem_limit       = var.app_container_memory
+    acme_email          = var.acme_email != "" ? var.acme_email : var.alert_email
+    log_group           = aws_cloudwatch_log_group.this["api"].name
+  }))
 
   root_block_device {
     volume_type = "gp3"

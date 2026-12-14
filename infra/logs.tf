@@ -6,7 +6,7 @@
 
 locals {
   log_groups = {
-    api           = "/loansight/api"           # Caddy and the production and staging API containers
+    api           = "/loansight/api"           # Caddy, and the production and staging API and app containers
     processing    = "/loansight/processing"    # Airflow, Spark and Postgres containers
     airflow_tasks = "/loansight/airflow-tasks" # one stream per Airflow task try
   }

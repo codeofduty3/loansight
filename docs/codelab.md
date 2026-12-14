@@ -40,7 +40,7 @@ The platform has four parts:
 - **Data engineering:** Airflow and Spark on AWS EC2 load every loan from 2019 Q1 onward from the Fannie Mae API, plus HMDA, into S3 bronze, silver and gold Parquet layers, with data-quality checks that stop the run on failure.
 - **Data science:** a rules engine with severity tiers and an order for each tier, and a model retrained each release on payment-trouble loans.
 - **Agents:** a LangGraph router, a Risk Explainer and a Portfolio Analyst that reads the data through an MCP server.
-- **Application:** a FastAPI backend on an AWS EC2 instance ([API spec](https://loansight-api-docs-staging.vercel.app)) and a Streamlit front end on Streamlit Community Cloud.
+- **Application:** a FastAPI backend on an AWS EC2 instance ([API spec](https://loansight-api-docs-staging.vercel.app)) and a Streamlit front end on the same instance, behind a password.
 
 **Status:** the rules, tiers and rule order are built; the model, the order check and the review queues are being built. The current design is in the repository's [`docs/`](https://github.com/codeofduty3/loansight/tree/staging/docs) folder, starting with [`model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md).
 
@@ -84,7 +84,7 @@ Everything runs on AWS (us-east-1) and is created with Terraform.
 4. The **rules engine** flags loans with payment trouble, assigns tiers and orders each tier by its rule. The **model** is retrained on payment-trouble loans, calibrated, checked against the current model, and scores the payment-trouble loans. The **order check** picks the rule or the model for each tier. The list and each tier's order go to **watchlist**.
 5. `export_serving` writes a DuckDB file (the list, listed loans, summaries, `loan_index`) to S3. The API instance downloads it each release.
 6. **FastAPI** on an always-on API EC2 instance (t3.medium, Caddy for HTTPS) serves the app and runs the **LangGraph agents**, which read data only through an **MCP server**. LLM calls go through **LiteLLM** (Groq by default, OpenRouter as fallback).
-7. **Streamlit** on Streamlit Community Cloud is the user interface, private to invited analysts.
+7. **Streamlit** is the user interface: one container per environment on the API instance, next to the API, behind Caddy and a password.
 
 Review decisions, LLM call logs and the response cache live in SQLite on the API instance, which is copied to S3 after every review and nightly.
 
@@ -321,7 +321,7 @@ Duration: 2:00
 | M4 | Agents starting from Kahan's prototype (LiteLLM, the shared response shape, Servicing Guide passages, no what-if scorer), RAG, MCP server, prompts, guardrails and LLM evaluation | Kahan |
 | M5 | FastAPI read endpoints and `/ask` and `/explain`, as in the API spec | Dany / Kahan |
 | M6 | Streamlit app, following the wireframes | Dany |
-| M7 | Cloud deployment: Terraform for EC2, S3, IAM, ECR and EventBridge; Streamlit Community Cloud | Dany / Julio |
+| M7 | Cloud deployment: Terraform for EC2, S3, IAM, ECR and EventBridge; the Streamlit app on the API instance | Dany / Julio |
 | M8 | Tests, CI and evaluation | All |
 | M9 | Update and redeploy the Codelab, video, README and cost report | All |
 

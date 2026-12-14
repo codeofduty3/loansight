@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I3 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); environments, deploy, rollback and secrets as built (I3, Dec 13 2026); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -18,8 +18,9 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 | See what the pipeline is doing, or why it failed | [Read the logs](#read-the-logs) |
 | Make room when the instance's disk is nearly full | [Grow the disk](#grow-the-disk) |
 | Know how long the backfill takes, or rerun quarters that failed | [Backfill](#backfill) |
-| Deploy, roll back or manage secrets for the API | [Deploy](#deploy), [Rollback](#rollback), [Secrets](#secrets) |
-| Set or change the API key or an LLM key | [Secrets](#secrets) |
+| Deploy, roll back or manage secrets for the API or the Streamlit app | [Deploy](#deploy), [Rollback](#rollback), [Secrets](#secrets) |
+| Set or change the API key, an LLM key or the app's password | [Secrets](#secrets) |
+| Check the API instance has the memory for its four containers | [API instance memory](#api-instance-memory) |
 
 ## Processing instance
 
@@ -396,7 +397,7 @@ Every container on both instances sends its output to CloudWatch, one stream per
 |---|---|
 | `/loansight/processing` | Airflow, Spark and Postgres containers on the processing instance |
 | `/loansight/airflow-tasks` | Airflow task logs, one stream per task try, named after the DAG, run, task and try (`dag_id=…/run_id=…/task_id=…/attempt=1.log`) |
-| `/loansight/api` | Caddy and the `api-production` and `api-staging` containers |
+| `/loansight/api` | Caddy and the `api-production`, `api-staging`, `app-production` and `app-staging` containers |
 
 1. **Laptop.** Follow a group live, for example during a run. Set `AWS_REGION` first, as in [Start, connect and stop](#start-connect-and-stop) step 1.
 
@@ -592,21 +593,51 @@ _TODO (D7, #19): Which tasks are safe to rerun, and how. Replace the example row
 
 ## Environments
 
-Two environments, staging and production, each with its own API container, secrets, SQLite file and Streamlit app. Both API containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
+Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and asks for a password (Caddy basic auth, user `loansight`) until Streamlit's own sign-in replaces it. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
-| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), the `loansight-staging` Streamlit app, [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` on the API instance; Streamlit Community Cloud; Vercel |
-| Production | API `https://api.98-91-144-139.sslip.io`, the `loansight` Streamlit app, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` on the API instance; Streamlit Community Cloud; Vercel |
+| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), app `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` and `app-staging` on the API instance; Vercel |
+| Production | API `https://api.98-91-144-139.sslip.io`, app `https://app.98-91-144-139.sslip.io`, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` and `app-production` on the API instance; Vercel |
+
+The app URLs are what Terraform computes from the Elastic IP; they answer once the instance has been rebuilt with the app ([Set up deploys](#set-up-deploys-once), step 1). Until the new staging app is confirmed working, the Streamlit Community Cloud apps `loansight-staging` and `loansight` keep running; turning them off is Dany's call.
+
+### API instance memory
+
+The API instance is a t3.medium with 4 GiB. Each container has a Compose memory limit, set in Terraform (`api_container_memory`, `app_container_memory` in [`infra/variables.tf`](../infra/variables.tf)): a container that passes it is killed and restarted, and the others keep running. The limits add up to 4 GiB (2 × 1536 MiB + 2 × 512 MiB), more than the instance has left after the OS, Docker and Caddy, so what matters is what the containers really use.
+
+| Container | Limit | Measured use | Measured on | Date |
+|---|---|---|---|---|
+| One app container, idle | 512 MiB | 53 MiB | Local Docker Desktop: the app image built from the U2 working copy of `app/`, calling an API on the serving fixture | Dec 14 2026 |
+| One app container, after one session on each of the 8 pages in turn | 512 MiB | 145 MiB | The same | Dec 14 2026 |
+| One app container, 10 sessions at once (headless Chrome on 8 pages), peak | 512 MiB | 166 MiB, not killed | The same | Dec 14 2026 |
+| On the instance, staging only and idle: `app-staging`, `api-staging`, `caddy`; the instance | 512 MiB / 1536 MiB / none; 3,832 MiB total | 52 MiB / 404 MiB / 18 MiB; 1,130 MiB used, 2,701 MiB available; nothing killed | `loansight-api` (`i-0586651d0bee8982f`), `docker stats` and `free -m` through SSM. No production containers yet (no production images), and the API had no serving file loaded (`/health` `down`) | Dec 14 2026 |
+| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed and the pipeline has written `serving/current.json`_ | `loansight-api` | _[pending]_ |
+
+The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.1 GiB of 3.7 GiB with the API idle and no serving file, leaving 2.7 GiB; whether all four fit once the API holds a serving file and production runs too is still to be measured. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
+
+1. **Laptop.** After the rebuild and the first app deploy, open a few app pages and ask one question on Ask LoanSight, then read the use of each container and the instance's free memory.
+
+   ```bash
+   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["docker stats --no-stream --format \"{{.Name}} {{.MemUsage}}\"; free -m; for c in $(docker ps -q); do docker inspect -f \"{{.Name}} OOMKilled={{.State.OOMKilled}} restarts={{.RestartCount}}\" $c; done"]' --query Command.CommandId --output text
+   ```
+
+2. **Laptop.** Print its output, with the ID the last command printed.
+
+   ```bash
+   aws ssm get-command-invocation --instance-id "$(terraform -chdir=infra output -raw api_instance_id)" --command-id <command ID> --query StandardOutputContent --output text
+   ```
+
+3. **Docs.** Put the numbers and the date in the last row of the table above.
 
 ## Deploy
 
-A merge deploys its environment with no manual steps: the [`Deploy`](../.github/workflows/deploy.yml) workflow builds what changed, and Streamlit Community Cloud redeploys the app from its branch. A merge to `main` waits for an approval in the `production` GitHub environment before its API job runs.
+A merge deploys its environment with no manual steps: the [`Deploy`](../.github/workflows/deploy.yml) workflow builds what changed. A merge to `main` waits for an approval in the `production` GitHub environment before its API and app jobs run; when both are waiting, one approval covers both. The two jobs run side by side, and `start.sh` takes a lock on the instance, so their containers start one after the other.
 
 | Part | When it deploys | How |
 |---|---|---|
 | API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:<environment>-<commit>` (for example `staging-<full commit SHA>`) and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check ([`api/scripts/healthcheck.py`](../api/scripts/healthcheck.py)): the container is healthy when `/health` answers 200 or 503. If it doesn't become healthy, `start.sh` starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS and puts the answer in its summary; `down` (503, no serving file yet) passes with a warning, any other answer or none fails the job |
-| Streamlit app | Every push to the app's branch | Streamlit Community Cloud: `loansight-staging` tracks `staging`, `loansight` tracks `main` ([`app/README.md`](../app/README.md)) |
+| Streamlit app | `app/`, `.dockerignore` or `deploy.yml` changed | The `app` job builds [`app/Dockerfile`](../app/Dockerfile), pushes `loansight-app:<environment>-<commit>` and `loansight-app:<environment>` to ECR, then runs `/opt/loansight/start.sh app-<environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the app's `secrets.toml` from Parameter Store ([Secrets](#secrets)), pulls the image, starts a new container and waits up to 3 minutes for its health check (`/_stcore/health`); if it doesn't become healthy, the previous image starts again and the job fails. Last, the job calls `/_stcore/health` over HTTPS, which must answer 200, and `/` with no password, which must answer 401: an app open to anyone fails the job |
 | API spec site | `docs/api/**` changed | The `api-docs` job deploys to Vercel |
 | Codelab | `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changed | The `codelab` job builds with claat and deploys to Vercel |
 
@@ -618,16 +649,30 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
    curl -s https://staging-api.98-91-144-139.sslip.io/health
    ```
 
-**If the API job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which means `/health` didn't answer 200 or 503 within 3 minutes: the API crashed on startup or hangs. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging` or `api-production`; [Read the logs](#read-the-logs)).
+For the app, the summary shows the image tag, the health answer and the 401. From a laptop, `curl -s https://staging-app.98-91-144-139.sslip.io/_stcore/health` prints `ok`; the app itself asks for the password in the browser.
+
+**If the API or app job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which means `/health` didn't answer 200 or 503 within 3 minutes: the API crashed on startup or hangs. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging`, `api-production`, `app-staging` or `app-production`; [Read the logs](#read-the-logs)). An app job that fails with `usage: start.sh` ran on an instance that hasn't been rebuilt since the app moved there ([Set up deploys](#set-up-deploys-once), step 1).
 
 ### Set up deploys (once)
 
-An admin does this once, after the PR that adds the `api` job is merged. You need admin credentials (`aws login`) and admin rights on the GitHub repository.
+An admin does this once, and step 1 again for any change to the instance's files (`infra/templates/api-cloud-init.sh.tftpl`): the instance writes them on its first boot only. You need admin credentials (`aws login`) and admin rights on the GitHub repository. An instance set up before the Streamlit app moved there needs steps 1, 3 (`APP_URL`), 5, 6 and the checks; the rest is already done.
 
-1. **Laptop.** Apply Terraform and rebuild the API instance, so its first boot installs `start.sh` and the `loansight-api` service. The Elastic IP and the URLs stay the same. The rebuild deletes the SQLite files on the old instance, so do it before reviews are recorded there (the S3 backup and restore come with P2).
+1. **Laptop.** Apply Terraform and rebuild the API instance, so its first boot installs `start.sh`, the Compose file with the app containers, the Caddyfile and the `loansight-api` service. The Elastic IP and the URLs stay the same.
 
    ```bash
    cd infra && terraform apply -replace=aws_instance.api
+   ```
+
+   The rebuild deletes the SQLite files (reviews, LLM call log) on the old instance. When the app moved there (Dec 14 2026) the instance held none yet, so nothing was copied. Once reviews are recorded there, copy them to S3 before a rebuild, until the API's restore on startup from `backups/` (P2) does it:
+
+   ```bash
+   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["tar -C /opt/loansight -czf /tmp/api-data.tgz data && /snap/bin/aws s3 cp /tmp/api-data.tgz s3://damg7245-codeofduty3/loansight/backups/manual/api-data-before-rebuild.tgz"]' --query Command.CommandId --output text
+   ```
+
+   And after the rebuild, put them back:
+
+   ```bash
+   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["cd /opt/loansight && /snap/bin/aws s3 cp s3://damg7245-codeofduty3/loansight/backups/manual/api-data-before-rebuild.tgz /tmp/api-data.tgz && docker compose stop api-production api-staging && tar -xzf /tmp/api-data.tgz && chown -R 10001:10001 data && ./start.sh"]' --query Command.CommandId --output text
    ```
 
 2. **Laptop.** Set the repository variables the `api` job reads.
@@ -658,14 +703,26 @@ An admin does this once, after the PR that adds the `api` job is merged. You nee
    gh variable set API_URL --env production --body "$(terraform -chdir=infra output -json api_urls | jq -r .production)"
    ```
 
+   And each one's `APP_URL`, which the app job uses to check `/_stcore/health` and the password:
+
+   ```bash
+   gh variable set APP_URL --env staging --body "$(terraform -chdir=infra output -json app_urls | jq -r .staging)"
+   ```
+
+   ```bash
+   gh variable set APP_URL --env production --body "$(terraform -chdir=infra output -json app_urls | jq -r .production)"
+   ```
+
 4. **Laptop.** Set each environment's API secrets in Parameter Store ([Secrets](#secrets)).
-5. **Streamlit Community Cloud.** Create the `loansight-staging` app from branch `staging` and the `loansight` app from `main`, both with main file `app/Home.py`. Give each the secrets `api_url` (its environment's API URL) and `api_key` (its environment's `LOANSIGHT_API_KEY`).
+5. **Laptop.** Set each app's password ([Secrets](#secrets), "The app's password"). Until it is set, the app asks for a password nobody has. The app needs no other secret: `start.sh` gives it its API's URL and key.
 6. **GitHub.** Run the `Deploy` workflow on `staging` (**Actions**, **Deploy**, **Run workflow**).
-7. **Check.** The `api` job is green and `/health` on the staging URL answers. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` ends with `staging: running` and the image.
+7. **Check.** The `api` and `app` jobs are green, `/health` on the staging API URL answers, and the staging app URL asks for the password and then shows the app. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` shows `api-staging: running` and `app-staging: running` with their images.
+8. **Check.** Measure the memory ([API instance memory](#api-instance-memory)).
+9. **Streamlit Community Cloud.** Once the staging app on the instance works, Dany decides when to delete the `loansight-staging` and `loansight` apps there.
 
 ## Rollback
 
-Go back to an earlier API image when a deploy works but the new version misbehaves. ECR keeps the last 10 `loansight-api` images, from both environments ([`infra/ecr.tf`](../infra/ecr.tf)), each tagged `<environment>-<commit>`. An environment only goes back to an image built for it: the job refuses an `api_tag` that isn't `<environment>-<full commit SHA>`, or whose commit isn't on the environment's branch. So production can't be rolled back onto an image a staging job built. A deploy whose container fails its health check already goes back by itself ([Deploy](#deploy)). To roll back the Streamlit app, revert the PR on its branch.
+Go back to an earlier API or app image when a deploy works but the new version misbehaves. ECR keeps the last 10 `loansight-api` images and the last 10 `loansight-app` images, from both environments ([`infra/ecr.tf`](../infra/ecr.tf)), each tagged `<environment>-<commit>`. An environment only goes back to an image built for it: the job refuses an `api_tag` or `app_tag` that isn't `<environment>-<full commit SHA>`, or whose commit isn't on the environment's branch. So production can't be rolled back onto an image a staging job built. A deploy whose container fails its health check already goes back by itself ([Deploy](#deploy)).
 
 1. **Laptop.** Find the commit of the image to go back to: the last green `Deploy` run before the bad one. Its summary names the tag.
 
@@ -673,26 +730,29 @@ Go back to an earlier API image when a deploy works but the new version misbehav
    gh run list --workflow deploy.yml --branch staging --status success --limit 5
    ```
 
-2. **GitHub.** Run the `Deploy` workflow on the environment's branch (`staging` or `main`) with `api_tag` set to that tag. It redeploys the image without building. For `main`, approve the deployment.
+2. **GitHub.** Run the `Deploy` workflow on the environment's branch (`staging` or `main`) with `api_tag` set to that tag for the API, `app_tag` for the app, or both. It redeploys the image without building; with only one tag set, only that part is deployed. For `main`, approve the deployment.
 
    ```bash
    gh workflow run deploy.yml --ref staging -f api_tag=staging-<full commit SHA>
    ```
 
+   For the app: `-f app_tag=staging-<full commit SHA>`.
+
    For production: `--ref main -f api_tag=production-<full commit SHA>`.
 
-3. **Check.** The run is green and its summary shows `loansight-api:<environment>-<commit>`. The next merge deploys the new commit as usual, so revert the bad change before then.
+3. **Check.** The run is green and its summary shows `loansight-api:<environment>-<commit>` or `loansight-app:<environment>-<commit>`. The next merge deploys the new commit as usual, so revert the bad change before then.
 
 ## Secrets
 
-Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
+Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there, which is how Streamlit's sign-in settings (`[auth]`) will be set; `analyst_email` is refused, so nobody behind the shared password can review under someone else's name. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
 
 | Secret | Used by | Where it's set | How to rotate |
 |---|---|---|---|
-| `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`), and the app's `api_key` secret in Streamlit Community Cloud | New value in Parameter Store, restart the environment (step 3 below), then the same value in the app's secrets |
+| `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`); `start.sh` also writes it into the app's `secrets.toml` as `api_key` | New value in Parameter Store, then restart the environment (step 3 below): the API and the app get it together |
 | `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (default provider) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
 | `OPENROUTER_API_KEY` | The agents (fallback provider) | Parameter Store `/loansight/api/<environment>/OPENROUTER_API_KEY` (`SecureString`) | New key in OpenRouter, then Parameter Store and restart |
-| `api_url`, `api_key` | The Streamlit app | Each app's secrets in Streamlit Community Cloud | Edit the app's secrets; the app restarts |
+| `GATE_PASSWORD_HASH` | Caddy: the password in front of the Streamlit app (user `loansight`) | Parameter Store `/loansight/app/<environment>/GATE_PASSWORD_HASH` (`SecureString`), a bcrypt hash, never the password | "The app's password" below |
+| `api_url`, `api_key` | The Streamlit app | Written by `start.sh` into `/opt/loansight/app/<environment>/secrets.toml`; `api_key` is `LOANSIGHT_API_KEY` | Change `LOANSIGHT_API_KEY` |
 | `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET` | The pipeline | Parameter Store `/loansight/pipeline/` | [Pipeline settings](#pipeline-settings) |
 | `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
 | `VERCEL_CODELAB_TOKEN`, `VERCEL_CODELAB_PROJECT_ID` | `deploy.yml`, Codelab job | GitHub repository secrets | New Vercel token scoped to the Codelab project, then `gh secret set VERCEL_CODELAB_TOKEN` |
@@ -733,6 +793,24 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
+
+**The app's password.** The browser asks for a username and a password: the username is `loansight`, the same for both environments and set in the Caddyfile; only the password is a secret. Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
+
+1. **Laptop.** Make the hash: Caddy asks for the password twice and prints the hash. Docker pulls the `caddy:2` image the first time.
+
+   ```bash
+   docker run --rm -it caddy:2 caddy hash-password
+   ```
+
+2. **Laptop.** Paste the hash at the prompt. Use `production` in the name for production.
+
+   ```bash
+   printf 'hash: '; read -r H; aws ssm put-parameter --name /loansight/app/staging/GATE_PASSWORD_HASH --type SecureString --overwrite --value "$H" --query Version --output text; unset H
+   ```
+
+3. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`. `start.sh` writes the hashes for Caddy (`/opt/loansight/caddy.secrets.env`) and Caddy restarts with them, which interrupts both environments for a second or two.
+
+4. **Check.** The app URL asks for a username and password, takes `loansight` with the new one and refuses the old one.
 
 ### Which secrets are set
 
