@@ -15,4 +15,8 @@ make app                                  # http://localhost:8501
 make test-app
 ```
 
-On Streamlit Community Cloud: the main file is `app/Home.py`, it installs from `app/requirements.txt`, and the secrets are `api_url` and `api_key`. The `loansight` app tracks `main`; `loansight-staging` tracks `staging`, and each redeploys on every push to its branch. Each app's `api_url` is its environment's API and its `api_key` is that environment's `LOANSIGHT_API_KEY` ([Environments](../docs/operations.md#environments), [Secrets](../docs/operations.md#secrets)).
+Hosted, the app runs as a container on the API instance, one per environment, behind Caddy and a password: `https://staging-app.98-91-144-139.sslip.io` from `staging`, `https://app.98-91-144-139.sslip.io` from `main`. [`Dockerfile`](Dockerfile) installs from `requirements.txt`; the `app` job in [`deploy.yml`](../.github/workflows/deploy.yml) builds it when `app/` changes and starts it with a health check (`/_stcore/health`) and rollback. The image holds no secrets: on every start `start.sh` writes `secrets.toml` from Parameter Store and mounts it read-only, with `api_url` set to the environment's API inside the instance (`http://api-<environment>:8000`) and `api_key` to that environment's `LOANSIGHT_API_KEY`. `analyst_email` is never set there, so reviews stay off on the hosted app until Streamlit's own sign-in (`[auth]`, `st.login`) is added ([Environments](../docs/operations.md#environments), [Secrets](../docs/operations.md#secrets)).
+
+```bash
+docker build -f app/Dockerfile -t loansight-app .   # from the repo root
+```

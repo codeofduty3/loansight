@@ -67,7 +67,7 @@ resource "aws_iam_role_policy" "ci_dvc_read" {
   policy = data.aws_iam_policy_document.dvc_read.json
 }
 
-# --- Deploy: push the API image and restart the containers (deploy.yml, I3) -----------------------
+# --- Deploy: push the API and app images and restart the containers (deploy.yml) -------------------
 
 data "aws_iam_policy_document" "github_trust_deploy" {
   statement {
@@ -95,7 +95,7 @@ data "aws_iam_policy_document" "github_trust_deploy" {
 
 resource "aws_iam_role" "github_deploy" {
   name                 = "loansight-github-deploy"
-  description          = "GitHub Actions in ${var.github_repository} (staging and production environments): push the API image, restart the API"
+  description          = "GitHub Actions in ${var.github_repository} (staging and production environments): push the API and app images, restart them"
   max_session_duration = 3600
   assume_role_policy   = data.aws_iam_policy_document.github_trust_deploy.json
 }
@@ -107,7 +107,7 @@ data "aws_iam_policy_document" "github_deploy" {
     resources = ["*"]
   }
   statement {
-    sid = "EcrPushApi"
+    sid = "EcrPushApiAndApp"
     actions = [
       "ecr:BatchCheckLayerAvailability",
       "ecr:BatchGetImage",
@@ -118,7 +118,7 @@ data "aws_iam_policy_document" "github_deploy" {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    resources = [aws_ecr_repository.api.arn]
+    resources = [aws_ecr_repository.api.arn, aws_ecr_repository.app.arn]
   }
   statement {
     sid     = "RunDeployOnApiInstance"

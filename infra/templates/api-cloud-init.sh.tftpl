@@ -1,8 +1,9 @@
 #!/bin/bash
 # API instance first boot (infra/api.tf). Installs Docker, writes the Compose stack and start.sh to
 # /opt/loansight and installs the loansight-api service, which runs start.sh on every boot: it
-# starts Caddy, writes each environment's secrets from Parameter Store (/loansight/api/<environment>/)
-# and starts the API containers. deploy.yml runs start.sh through SSM to deploy a new image.
+# starts Caddy, writes each environment's secrets from Parameter Store (/loansight/api/<environment>/
+# for the API, /loansight/app/<environment>/ for the Streamlit app) and starts the API and app
+# containers. deploy.yml runs start.sh through SSM to deploy a new image.
 set -euxo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -36,6 +37,10 @@ JSON
 
 mkdir -p /opt/loansight/data/production /opt/loansight/data/staging
 chown -R 10001:10001 /opt/loansight/data   # the API image runs as uid 10001
+# Each app's secrets.toml, written by start.sh. The app image runs as uid 10001 too.
+mkdir -p /opt/loansight/app/production /opt/loansight/app/staging
+chown -R 10001:10001 /opt/loansight/app
+chmod 700 /opt/loansight/app/production /opt/loansight/app/staging
 cd /opt/loansight
 
 cat > Caddyfile <<'CADDY'
@@ -50,16 +55,43 @@ ${production_host} {
 ${staging_host} {
 	reverse_proxy api-staging:8000
 }
+
+# The Streamlit apps, behind a password (basic auth) until Streamlit's own sign-in replaces it.
+# Each environment's bcrypt hash comes from /loansight/app/<environment>/GATE_PASSWORD_HASH through
+# caddy.secrets.env (start.sh). With no hash set, the default is the hash of a random password
+# nobody kept, so the app stays closed. /_stcore/health is open for deploy.yml's check.
+# reverse_proxy carries Streamlit's WebSocket (/_stcore/stream) as it is.
+${app_production_host} {
+	@gated not path /_stcore/health
+	basic_auth @gated {
+		loansight {$PRODUCTION_APP_GATE_HASH:$2a$12$4HKw4TTHF3EW2z/1U46GkOYYy.YI9MaOfmeR7KLXYBuoxEYvFmYLW}
+	}
+	reverse_proxy app-production:8501
+}
+
+${app_staging_host} {
+	@gated not path /_stcore/health
+	basic_auth @gated {
+		loansight {$STAGING_APP_GATE_HASH:$2a$12$4HKw4TTHF3EW2z/1U46GkOYYy.YI9MaOfmeR7KLXYBuoxEYvFmYLW}
+	}
+	reverse_proxy app-staging:8501
+}
 CADDY
 
-# The image tags come from /opt/loansight/.env (PRODUCTION_TAG, STAGING_TAG), which start.sh writes
-# when deploy.yml names a tag. The secrets files are written by start.sh from Parameter Store.
+# The image tags come from /opt/loansight/.env (PRODUCTION_TAG, STAGING_TAG for the API,
+# PRODUCTION_APP_TAG, STAGING_APP_TAG for the app), which start.sh writes when deploy.yml names a
+# tag. The secrets files are written by start.sh from Parameter Store. All containers share the
+# project's network, so each app calls its API at http://api-<environment>:8000 and the API key
+# never leaves the instance.
 cat > compose.yaml <<'COMPOSE'
 services:
   caddy:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
+    env_file:
+      - path: caddy.secrets.env
+        required: false   # start.sh writes it before it starts caddy
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -68,7 +100,7 @@ services:
   api-production:
     image: ${ecr_repository}:$${PRODUCTION_TAG:-production}
     restart: unless-stopped
-    mem_limit: 1536m
+    mem_limit: ${api_mem_limit}
     env_file:
       - path: production.env
       - path: production.secrets.env
@@ -78,12 +110,24 @@ services:
   api-staging:
     image: ${ecr_repository}:$${STAGING_TAG:-staging}
     restart: unless-stopped
-    mem_limit: 1536m
+    mem_limit: ${api_mem_limit}
     env_file:
       - path: staging.env
       - path: staging.secrets.env
         required: false   # start.sh writes it before it starts api-staging
     volumes: ["./data/staging:/srv/data"]
+
+  app-production:
+    image: ${ecr_app_repository}:$${PRODUCTION_APP_TAG:-production}
+    restart: unless-stopped
+    mem_limit: ${app_mem_limit}
+    volumes: ["./app/production/secrets.toml:/srv/app/.streamlit/secrets.toml:ro"]
+
+  app-staging:
+    image: ${ecr_app_repository}:$${STAGING_APP_TAG:-staging}
+    restart: unless-stopped
+    mem_limit: ${app_mem_limit}
+    volumes: ["./app/staging/secrets.toml:/srv/app/.streamlit/secrets.toml:ro"]
 
 volumes:
   caddy-data:
@@ -141,66 +185,215 @@ os.replace(out + ".tmp", out)
 print("wrote " + out + ": " + ", ".join(sorted(params)))
 WRITE
 
+cat > write_app_secrets.py <<'WRITE'
+"""Write a Streamlit app's secrets.toml, or Caddy's gate hashes, from Parameter Store.
+
+  write_app_secrets.py toml <out> <api_url> <api_params.json>   stdin: /loansight/app/<environment>/
+  write_app_secrets.py caddy <out>                             stdin: /loansight/app/
+
+toml: api_url is the environment's API on the instance's Docker network, api_key its
+LOANSIGHT_API_KEY (from api_params.json, what start.sh read from /loansight/api/<environment>/).
+Every other parameter under /loansight/app/<environment>/ goes in too, the path below the
+environment giving its TOML table: /loansight/app/staging/auth/client_id sets client_id in [auth]
+(Streamlit's sign-in). GATE_* parameters are Caddy's and are left out; analyst_email is for local
+runs only and is refused. Exits 3, writing nothing, if LOANSIGHT_API_KEY isn't set.
+
+caddy: <ENVIRONMENT>_APP_GATE_HASH from each /loansight/app/<environment>/GATE_PASSWORD_HASH, a
+bcrypt hash. An environment with none gets the default in the Caddyfile, which opens to no password.
+"""
+
+import json
+import os
+import re
+import sys
+
+KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+BCRYPT = re.compile(r"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}")
+RESERVED = {"api_url", "api_key", "analyst_email"}
+
+
+def parameters(stream):
+    return json.load(stream).get("Parameters", [])
+
+
+def write(out, lines, uid=None):
+    os.umask(0o077)
+    with open(out + ".tmp", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if uid is not None:  # the app container runs as uid 10001 and only reads it
+        os.chown(out + ".tmp", uid, uid)
+        os.chmod(out + ".tmp", 0o400)
+    os.replace(out + ".tmp", out)
+
+
+def toml_string(value):
+    # A JSON string is a TOML basic string, once DEL is escaped too.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def emit(node, path, lines):
+    scalars = sorted(k for k, v in node.items() if not isinstance(v, dict))
+    tables = sorted(k for k, v in node.items() if isinstance(v, dict))
+    if path and scalars:
+        lines += ["", "[" + ".".join(path) + "]"]
+    lines += [k + " = " + toml_string(node[k]) for k in scalars]
+    for k in tables:
+        emit(node[k], path + [k], lines)
+
+
+def toml(out, api_url, api_params_path):
+    with open(api_params_path) as f:
+        api = {p["Name"].rsplit("/", 1)[-1]: p["Value"] for p in parameters(f)}
+    if "LOANSIGHT_API_KEY" not in api:
+        sys.exit(3)
+    tree = {"api_url": api_url, "api_key": api["LOANSIGHT_API_KEY"]}
+    names = []
+    for p in parameters(sys.stdin):
+        parts = p["Name"].split("/")[4:]  # below /loansight/app/<environment>/
+        if not parts or not all(KEY.fullmatch(part) for part in parts):
+            sys.exit(p["Name"] + ": each part of the name below the environment must be a TOML bare key")
+        if parts[0].startswith("GATE_"):
+            continue
+        if parts[0] in RESERVED:
+            sys.exit(p["Name"] + ": " + parts[0] + " is set by start.sh or is for local runs only")
+        node = tree
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                sys.exit(p["Name"] + ": " + part + " is both a value and a table")
+        if isinstance(node.get(parts[-1]), dict):
+            sys.exit(p["Name"] + ": " + parts[-1] + " is both a value and a table")
+        node[parts[-1]] = p["Value"]
+        names.append(".".join(parts))
+    lines = ["# Written by start.sh from Parameter Store. Change the parameters, not this file."]
+    emit(tree, [], lines)
+    write(out, lines, uid=10001 if os.geteuid() == 0 else None)
+    print("wrote " + out + ": " + ", ".join(["api_url", "api_key"] + sorted(names)))
+
+
+def caddy(out):
+    hashes = {}
+    for p in parameters(sys.stdin):
+        parts = p["Name"].split("/")
+        if len(parts) != 5 or parts[4] != "GATE_PASSWORD_HASH":
+            continue
+        if parts[3] not in ("production", "staging"):
+            sys.exit(p["Name"] + ": the environment must be production or staging")
+        value = p["Value"].strip()
+        if not BCRYPT.fullmatch(value):
+            sys.exit(p["Name"] + ": not a bcrypt hash (docs/operations.md#secrets)")
+        hashes[parts[3].upper() + "_APP_GATE_HASH"] = value
+    lines = ["# Written by start.sh from Parameter Store. Change the parameters, not this file."]
+    # Single quotes: Compose takes the value as written, with no $ interpolation.
+    lines += [name + "='" + hashes[name] + "'" for name in sorted(hashes)]
+    write(out, lines)
+    print("wrote " + out + ": " + (", ".join(sorted(hashes)) or "no gate hashes, both apps closed"))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["toml"] and len(sys.argv) == 5:
+        toml(*sys.argv[2:])
+    elif sys.argv[1:2] == ["caddy"] and len(sys.argv) == 3:
+        caddy(sys.argv[2])
+    else:
+        sys.exit("usage: write_app_secrets.py toml <out> <api_url> <api_params.json> | caddy <out>")
+WRITE
+
 cat > start.sh <<'START'
 #!/bin/bash
-# Start Caddy and the API containers, with each environment's secrets read again from Parameter
-# Store (/loansight/api/<environment>/).
-#   start.sh                     both environments, on the tags in .env (the loansight-api service, on boot)
-#   start.sh staging             one environment, on its tag in .env (after changing a parameter)
-#   start.sh staging staging-<commit>   one environment, on that image: deploy.yml, or a rollback
-# With no environment named, one that can't start doesn't stop the other, and the script exits 0.
+# Start Caddy and the API and app containers, with each environment's secrets read again from
+# Parameter Store (/loansight/api/<environment>/, /loansight/app/<environment>/).
+#   start.sh                               everything, on the tags in .env (the loansight-api service, on boot)
+#   start.sh staging                       one environment's API and app, on their tags in .env (after changing a parameter)
+#   start.sh api-staging staging-<commit>  one container, on that image: deploy.yml, or a rollback
+#   start.sh app-staging staging-<commit>
+#   start.sh staging staging-<commit>      the same as api-staging (deploy.yml before the app moved here)
+# With nothing named, a container that can't start doesn't stop the others, and the script exits 0.
 set -euo pipefail
 cd /opt/loansight
 export AWS_DEFAULT_REGION=${region}
 export PATH="$PATH:/snap/bin"
 
-if [ $# -gt 0 ]; then
-  case "$1" in
-    production|staging) envs=$1 ;;
-    *) echo "usage: start.sh [production|staging [tag]]" >&2; exit 2 ;;
-  esac
+# One run at a time: deploy.yml's API and app jobs can call it together, and the service on boot.
+exec 9> .start.lock
+flock 9
+
+usage() {
+  echo "usage: start.sh [production|staging [tag]] | start.sh api-<environment>|app-<environment> [tag]" >&2
+  exit 2
+}
+tag=""
+if [ $# -eq 0 ]; then
+  services="api-production app-production api-staging app-staging"
 else
-  envs="production staging"
+  case "$1" in
+    production|staging) if [ $# -gt 1 ]; then services="api-$1"; else services="api-$1 app-$1"; fi ;;
+    api-production|api-staging|app-production|app-staging) services=$1 ;;
+    *) usage ;;
+  esac
+  if [ $# -gt 1 ]; then tag=$2; fi
 fi
 
-# A tag given here wins over .env for this run; it is saved to .env only once its container is healthy.
-var=""
-if [ $# -gt 1 ]; then
-  var=$(echo "$1" | tr '[:lower:]' '[:upper:]')_TAG
-  export "$var=$2"
-fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 
+# The apps' gate hashes, for Caddy. If they can't be read, Caddy keeps the last ones.
+if ! { aws ssm get-parameters-by-path --path /loansight/app/ --recursive --with-decryption --output json \
+    | python3 write_app_secrets.py caddy caddy.secrets.env; }; then
+  echo "caddy: the app gate hashes in Parameter Store couldn't be read; keeping the last ones" >&2
+fi
 docker compose up -d caddy
 
 failed=0
-for env in $envs; do
+for svc in $services; do
+  kind=$(echo "$svc" | cut -d- -f1)
+  env=$(echo "$svc" | cut -d- -f2)
+  # The tag's variable in .env: STAGING_TAG for api-staging, STAGING_APP_TAG for app-staging.
+  var=$(echo "$env" | tr '[:lower:]' '[:upper:]')
+  if [ "$kind" = app ]; then var="$var"_APP_TAG; else var="$var"_TAG; fi
+  # A tag given here wins over .env for this run; it is saved to .env only once its container is healthy.
+  if [ -n "$tag" ]; then export "$var=$tag"; fi
+
+  # Both need the API's settings: the API its secrets file, the app its api_key.
   status=0
   aws ssm get-parameters-by-path --path "/loansight/api/$env/" --recursive --with-decryption --output json \
-    | python3 write_secrets.py "$env.secrets.env" || status=$?
+    > "$tmp/api-$env.json" || status=$?
+  if [ "$status" = 0 ] && [ "$kind" = api ]; then
+    python3 write_secrets.py "$env.secrets.env" < "$tmp/api-$env.json" || status=$?
+  elif [ "$status" = 0 ]; then
+    aws ssm get-parameters-by-path --path "/loansight/app/$env/" --recursive --with-decryption --output json \
+      | python3 write_app_secrets.py toml "app/$env/secrets.toml" "http://api-$env:8000" "$tmp/api-$env.json" \
+      || status=$?
+  fi
   if [ "$status" = 3 ]; then
-    echo "$env: not started, /loansight/api/$env/LOANSIGHT_API_KEY isn't set in Parameter Store (docs/operations.md#secrets)" >&2
+    echo "$svc: not started, /loansight/api/$env/LOANSIGHT_API_KEY isn't set in Parameter Store (docs/operations.md#secrets)" >&2
     failed=1
     continue
   elif [ "$status" != 0 ]; then
-    echo "$env: not started, its settings in Parameter Store couldn't be read" >&2
+    echo "$svc: not started, its settings in Parameter Store couldn't be read" >&2
     failed=1
     continue
   fi
-  # Wait for the image's health check: /health answers 200 (ok or degraded) within 3 minutes.
-  if docker compose pull "api-$env" && docker compose up -d --no-deps --wait --wait-timeout 180 "api-$env"; then
-    if [ -n "$var" ]; then
+
+  # The app reads secrets.toml, a mounted file, only when it starts: recreate it every time.
+  recreate=""
+  if [ "$kind" = app ]; then recreate="--force-recreate"; fi
+  # Wait for the image's health check within 3 minutes: the API's /health answers 200 or 503,
+  # the app's /_stcore/health answers 200.
+  if docker compose pull "$svc" && docker compose up -d --no-deps $recreate --wait --wait-timeout 180 "$svc"; then
+    if [ -n "$tag" ]; then
       touch .env
-      { grep -v "^$var=" .env || true; echo "$var=$2"; } > .env.tmp
+      { grep -v "^$var=" .env || true; echo "$var=$tag"; } > .env.tmp
       mv .env.tmp .env
     fi
-    echo "$env: running $(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q "api-$env")")"
+    echo "$svc: running $(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q "$svc")")"
   else
-    echo "$env: the container didn't become healthy; see its log: docker compose logs --tail 50 api-$env" >&2
+    echo "$svc: the container didn't become healthy; see its log: docker compose logs --tail 50 $svc" >&2
     failed=1
-    if [ -n "$var" ]; then
-      echo "$env: going back to the image in .env" >&2
+    if [ -n "$tag" ]; then
+      echo "$svc: going back to the image in .env" >&2
       unset "$var"
-      docker compose up -d --no-deps "api-$env" || true
+      docker compose up -d --no-deps $recreate "$svc" || true
     fi
   fi
 done
@@ -212,7 +405,7 @@ chmod +x start.sh
 
 cat > /etc/systemd/system/loansight-api.service <<'UNIT'
 [Unit]
-Description=LoanSight API (Caddy and the production and staging API containers)
+Description=LoanSight API and app (Caddy, and the production and staging API and app containers)
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service

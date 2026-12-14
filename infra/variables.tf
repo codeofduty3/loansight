@@ -57,9 +57,23 @@ variable "github_oidc_subject_prefix" {
 }
 
 variable "api_instance_type" {
-  description = "API instance: Caddy and two API containers (production and staging)."
+  description = "API instance: Caddy, and the API and Streamlit app containers for production and staging."
   type        = string
   default     = "t3.medium"
+}
+
+# Compose mem_limit for each container on the API instance: four containers share its memory
+# (t3.medium: 4 GiB). Measured use and how these were chosen: docs/operations.md#api-instance-memory.
+variable "api_container_memory" {
+  description = "Memory limit of each API container (Compose mem_limit, such as 1536m)."
+  type        = string
+  default     = "1536m"
+}
+
+variable "app_container_memory" {
+  description = "Memory limit of each Streamlit app container (Compose mem_limit, such as 512m)."
+  type        = string
+  default     = "512m"
 }
 
 variable "processing_instance_type" {
@@ -93,7 +107,7 @@ variable "log_retention_days" {
 }
 
 variable "api_domain" {
-  description = "Domain for the API hostnames (api.<domain>, staging-api.<domain>). Empty: <ip>.sslip.io, which resolves to the Elastic IP with no DNS setup."
+  description = "Domain for the API and app hostnames (api.<domain>, staging-api.<domain>, app.<domain>, staging-app.<domain>). Empty: <ip>.sslip.io, which resolves to the Elastic IP with no DNS setup."
   type        = string
   default     = ""
 }
