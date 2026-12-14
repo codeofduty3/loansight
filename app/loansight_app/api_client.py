@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+AGENT_TIMEOUT = 45.0  # seconds: an agent makes one or two LLM calls, usually 5–10 seconds each
+
 
 class APIError(Exception):
     def __init__(self, status: int, detail: str) -> None:
@@ -51,8 +53,12 @@ class LoanSightClient:
         _raise_for(response)
         return response.text
 
-    def post(self, path: str, body: dict, headers: dict[str, str] | None = None) -> Any:
-        response = self._http.post(path, json=_clean(body), headers=headers)
+    def post(
+        self, path: str, body: dict, headers: dict[str, str] | None = None, timeout: float | None = None
+    ) -> Any:
+        response = self._http.post(
+            path, json=_clean(body), headers=headers, timeout=timeout or httpx.USE_CLIENT_DEFAULT
+        )
         _raise_for(response)
         return response.json()
 
@@ -106,7 +112,30 @@ class LoanSightClient:
     def reviews_csv(self, **filters: Any) -> str:
         return self.get_csv("/reviews", **filters)
 
+    # Portfolio, fairness and the model
+
+    def portfolio_summary(
+        self,
+        release: str | None = None,
+        group_by: str = "acq_year",
+        acq_year: int | None = None,
+        state: str | None = None,
+    ) -> dict:
+        return self.get(
+            "/portfolio/summary", release=release, group_by=group_by, acq_year=acq_year, state=state
+        )
+
+    def fairness(self, release: str | None = None, group_type: str = "hmda_minority") -> dict:
+        return self.get("/fairness", release=release, group_type=group_type)
+
+    def model_registry(self) -> list[dict]:
+        return self.get("/model/registry")
+
     # Agents
 
     def explain(self, loan_id: str, release: str | None = None) -> dict:
-        return self.post("/explain", {"loan_id": loan_id, "release": release})
+        return self.post("/explain", {"loan_id": loan_id, "release": release}, timeout=AGENT_TIMEOUT)
+
+    def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
+        body = {"question": question, "release": release, "confirm_token": confirm_token}
+        return self.post("/ask", body, timeout=AGENT_TIMEOUT)

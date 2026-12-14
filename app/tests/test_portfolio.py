@@ -1,0 +1,49 @@
+from conftest import open_app
+
+PAGE = "app_pages/portfolio.py"
+
+
+def metric(at, label):
+    return next(m for m in at.metric if m.label == label)
+
+
+def test_cards_use_the_latest_complete_release_for_the_default_rate(fake):
+    at = open_app(fake, page=PAGE)
+    assert not at.exception
+    assert metric(at, "Active loans").value == "6,000"
+    assert metric(at, "On the payment-trouble list").value == "240"
+    assert metric(at, "Defaulted in 12 months").value == "1.00%"  # the latest complete release
+    assert any(
+        "Share of loans active in June 2025 that defaulted by June 2026" in c.value for c in at.caption
+    )
+    assert metric(at, "Median probability").value == "10.0%"
+    assert any("newest release whose 12 months are over" in c.value for c in at.caption)
+    asked = {(p["release"], p["group_by"]) for name, p in fake.calls if name == "portfolio_summary"}
+    assert ("2025-06", "acq_year") in asked
+    assert ("2025-06", "state") in asked
+
+
+def test_filters_reach_the_api(fake):
+    at = open_app(fake, page=PAGE)
+    at.main.selectbox[0].select("2022").run()  # acquisition year
+    assert not at.exception
+    sent = [p for name, p in fake.calls if name == "portfolio_summary" and p["release"] == "2026-06"]
+    assert any(p["acq_year"] == 2022 for p in sent)
+    assert metric(at, "Active loans").value == "1,000"
+
+
+def test_group_table_has_header_help(fake):
+    at = open_app(fake, page=PAGE)
+    at.selectbox(key="pf_group_by").select("state").run()
+    assert not at.exception
+    table = at.dataframe[0].value
+    assert list(table["State"]) == ["TX", "FL", "CA"]
+
+
+def test_default_rate_charts_say_which_loans_they_count(fake):
+    at = open_app(fake, page=PAGE)
+    titles = [h.value for h in at.subheader]
+    assert "Share of loans active in June 2025 that defaulted by June 2026, by acquisition year" in titles
+    assert "Share of loans active in June 2025 that defaulted by June 2026, 15 biggest states" in titles
+    captions = [c.value for c in at.caption]
+    assert any("Loans acquired after June 2025 aren't counted" in c for c in captions)
