@@ -1,0 +1,41 @@
+group,freq_half,years_kept,columns,columns_freq_ge_0.8,max_abs_coef,verdict,missing_share,top_value_share
+since_late,1,5,6,3,0.515128,keep,,
+worst_dq_12m,1,5,1,1,0.450196,keep,0,0.691845
+tier,1,5,4,1,0.30916,keep,,
+forb_now,1,5,1,1,0.273711,keep,0,0.921038
+forb_months_12m,1,5,1,1,0.27224,keep,0,0.808342
+late12,1,5,5,3,0.210947,keep,,
+t1_forb,1,5,1,1,0.194466,keep,0,0.938132
+orig_rate,1,5,1,1,0.184117,keep,0,0.0751525
+late6,1,5,4,3,0.121216,keep,,
+min_score,1,5,1,1,0.108344,keep,0,0.00806131
+has_cob,1,5,1,1,0.102316,keep,0,0.645965
+dti,1,5,1,1,0.09227,keep,0.000127711,0.0556193
+occ,1,5,3,1,0.0852659,keep,,
+cures_36m,1,5,1,1,0.0782913,keep,2.50993e-05,0.575008
+cltv,1,3,1,1,0.0718022,keep,0,0.149648
+age,1,5,1,1,0.0689653,keep,0,0.0252706
+svc,1,5,26,9,0.0679373,keep,,
+purpose,1,5,3,2,0.0625907,keep,,
+mi_pct,1,5,1,1,0.0451925,keep,0,0.679782
+rate_change,1,2,1,1,0.0402051,keep,0,0.98853
+dq2,1,3,1,1,0.0389063,keep,0,0.959415
+term,1,5,1,1,0.0331808,keep,0,0.840894
+fthb,1,5,2,2,0.0273034,keep,,
+state,1,5,37,1,0.00587184,keep,,
+t1_score,0.92,5,1,1,0.0165277,keep,0,0.907675
+log_upb,0.84,2,1,1,0.0056088,keep,0,0.00946761
+ptype,0.82,5,5,0,0.00216166,keep,,
+n_borrowers,0.8,3,1,1,0.0131583,keep,0,0.644564
+channel,0.6,3,3,0,0.00136159,unstable,,
+high_balance,0.44,4,1,0,0.00128582,unstable,0,0.96845
+ever_forb,0.24,3,1,0,0.000459489,unstable,0,0.762626
+special,0.24,5,4,0,5.70217e-05,unstable,,
+ever_late,0.16,2,1,0,3.66236e-06,drop candidate,0,0.992672
+consec_late,0.12,5,1,0,1.04378e-06,drop candidate,0,0.735981
+forb_6m,0.12,1,1,0,8.91942e-08,drop candidate,0,0.871582
+dq1,0.06,0,1,0,2.13508e-08,drop candidate,0,0.829289
+ltv,0.06,1,1,0,1.77123e-08,drop candidate,0,0.15031
+months_since_forb,0.04,2,1,0,1.03127e-08,drop candidate,0,0.76348
+ltv_now,0.04,2,1,0,9.84791e-09,drop candidate,0,0.000247302
+modified,0,5,1,0,0,drop candidate,0,0.95725

@@ -1,0 +1,17 @@
+[  273s] snapshots for 26 releases 2019-03 to 2025-06; 100 servicers
+[  277s] training rows: 1,541,732 R9 loan-releases
+[  285s] 2022-03 L43 (43 inputs): top 10% tier 1 373 vs 360 | tier 2 268 vs 215 | tier 4 327 vs 336 | promoted=True
+[  293s] 2022-06 L43 (43 inputs): top 10% tier 1 343 vs 302 | tier 2 334 vs 296 | tier 4 386 vs 350 | promoted=True
+[  304s] 2022-09 L43 (43 inputs): top 10% tier 1 349 vs 305 | tier 2 379 vs 324 | tier 4 486 vs 459 | promoted=True
+[  316s] 2022-12 L43 (43 inputs): top 10% tier 1 442 vs 363 | tier 2 447 vs 464 | tier 4 502 vs 497 | promoted=True
+[  330s] 2023-03 L43 (43 inputs): top 10% tier 1 414 vs 368 | tier 2 393 vs 389 | tier 4 755 vs 774 | promoted=True
+[  346s] 2023-06 L43 (43 inputs): top 10% tier 1 420 vs 372 | tier 2 486 vs 468 | tier 4 740 vs 750 | promoted=True
+[  362s] 2023-09 L43 (43 inputs): top 10% tier 1 397 vs 382 | tier 2 569 vs 544 | tier 4 835 vs 825 | promoted=True
+[  378s] 2023-12 L43 (43 inputs): top 10% tier 1 430 vs 441 | tier 2 647 vs 533 | tier 4 915 vs 875 | promoted=True
+[  394s] 2024-03 L43 (43 inputs): top 10% tier 1 401 vs 422 | tier 2 664 vs 531 | tier 4 1239 vs 1113 | promoted=True
+[  412s] 2024-06 L43 (43 inputs): top 10% tier 1 437 vs 480 | tier 2 814 vs 599 | tier 4 1190 vs 1050 | promoted=True
+[  430s] 2024-09 L43 (43 inputs): top 10% tier 1 511 vs 579 | tier 2 866 vs 597 | tier 4 1158 vs 1019 | promoted=True
+[  446s] 2024-12 L43 (43 inputs): top 10% tier 1 589 vs 692 | tier 2 884 vs 593 | tier 4 1181 vs 1001 | promoted=True
+[  460s] 2025-03 L43 (43 inputs): top 10% tier 1 528 vs 584 | tier 2 826 vs 515 | tier 4 1408 vs 1238 | promoted=True
+[  476s] 2025-06 L43 (43 inputs): top 10% tier 1 521 vs 560 | tier 2 951 vs 569 | tier 4 1375 vs 1201 | promoted=True
+[  476s] done
