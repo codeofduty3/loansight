@@ -6,9 +6,11 @@
 - **Scope:** ``list``, the loans on the payment-trouble list; ``queue``, the first
   ``queue_size`` (50) of each tier by ``rank_in_tier``: the review queues before any review.
 - **Groups:** ``state`` (``property_state``); ``hmda_minority`` and ``hmda_age62``, the band
-  (``low``, ``middle``, ``high``: thirds of metros) of the loan's metro in ``gold.hmda_context``
-  for the HMDA year before the release's year, the latest published by then. A loan whose metro has
-  no band (``00000``, or a code HMDA doesn't use) is left out of the band groups, not of ``state``.
+  (``low``, ``middle``, ``high``: thirds of metros) of the loan's metro in ``gold.hmda_context``.
+  The HMDA year is the latest the bands table holds up to the year before the release's year
+  (:func:`hmda_year_for`), so a year HMDA hasn't published or ``hmda_bronze`` hasn't loaded yet
+  falls back to the one before, and each row records the year it used. A loan whose metro has no
+  band (``00000``, or a code HMDA doesn't use) is left out of the band groups, not of ``state``.
 - **Measures:** ``flag_rate`` = flagged / active; ``precision`` = flagged loans that defaulted
   within 12 months / flagged; ``recall`` = flagged defaults / the group's defaults; ``mean_pd`` and
   ``actual_rate`` of the flagged loans. ``actual_rate`` equals ``precision``; it is kept to sit
@@ -37,11 +39,16 @@ if TYPE_CHECKING:
     import pandas as pd
 
 QUEUE_SIZE = 50  # review_queue_size: the queue scope is each tier's first 50
-HMDA_LAG_YEARS = 1  # HMDA year N is published in the spring of N + 1
+HMDA_LAG_YEARS = 1  # HMDA year N is published in the spring or summer of N + 1
 
 
 def hmda_year_for(release: str) -> int:
-    """The HMDA year whose bands a release uses: the year before the release's year."""
+    """The newest HMDA year a release may use: the year before the release's year.
+
+    The report uses the latest year the bands table holds up to this one. A release runs when
+    Fannie Mae publishes it, about six months after its data month, so year R − 1 is normally
+    published and loaded by then; an older year is the fallback when it isn't.
+    """
     return parse_release(release).year - HMDA_LAG_YEARS
 
 
@@ -62,9 +69,14 @@ def fairness_report_sql(
     """
     rel = ", ".join(f"DATE '{parse_release(r).isoformat()}'" for r in releases)
     return f"""
-        WITH base AS (
-            SELECT s.release_month, s.property_state,
-                   year(s.release_month) - {HMDA_LAG_YEARS} AS hmda_year,
+        WITH yr AS (
+            SELECT r.release_month,
+                   (SELECT max(hmda_year) FROM {bands}
+                     WHERE hmda_year <= year(r.release_month) - {HMDA_LAG_YEARS}) AS hmda_year
+            FROM (SELECT unnest([{rel}]) AS release_month) r
+        ),
+        base AS (
+            SELECT s.release_month, s.property_state, yr.hmda_year,
                    b.minority_band, b.age62_band,
                    w.loan_id IS NOT NULL AS in_list,
                    coalesce(w.rank_in_tier <= {int(queue_size)}, false) AS in_queue,
@@ -74,8 +86,8 @@ def fairness_report_sql(
             FROM {snapshots} s
             LEFT JOIN {outcomes} o USING (loan_id, release_month)
             LEFT JOIN {watchlist} w USING (loan_id, release_month)
-            LEFT JOIN {bands} b
-                ON b.msa = s.msa AND b.hmda_year = year(s.release_month) - {HMDA_LAG_YEARS}
+            JOIN yr USING (release_month)
+            LEFT JOIN {bands} b ON b.msa = s.msa AND b.hmda_year = yr.hmda_year
             WHERE s.release_month IN ({rel})
         ),
         grouped AS (
@@ -130,7 +142,8 @@ def build_fairness_report(
     """``gold.fairness_report`` for release R, in the gold column order.
 
     ``snapshots``, ``outcomes`` and ``watchlist`` are the gold tables (other releases are ignored);
-    ``bands`` as in :func:`fairness_report_sql`.
+    ``bands`` as in :func:`fairness_report_sql`. Raises if ``bands`` holds no HMDA year up to
+    :func:`hmda_year_for`, rather than writing a report with no band rows.
     """
     con = con if con is not None else duckdb.connect()
     names = {}
@@ -145,6 +158,12 @@ def build_fairness_report(
         else:
             names[name] = f"_fr_{name}"
             con.register(names[name], obj)
+    newest = hmda_year_for(release)
+    (found,) = con.execute(
+        f"SELECT max(hmda_year) FROM {names['bands']} WHERE hmda_year <= {newest}"  # noqa: S608
+    ).fetchone()
+    if found is None:
+        raise ValueError(f"no HMDA bands for {newest} or earlier: is gold/hmda_context loaded?")
     df = con.execute(
         fairness_report_sql(**names, releases=[release], queue_size=queue_size) + " ORDER BY ALL"
     ).df()
