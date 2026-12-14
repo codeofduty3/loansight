@@ -13,10 +13,10 @@ from __future__ import annotations
 from typing import Any
 
 from loansight_api.models import QueueResults, ReleaseQueueResults, TierQueueResult
+from loansight_api.reviews import QUEUE_SIZE  # review_queue_size: loans in each tier's review queue
 from loansight_common.releases import format_release
 from loansight_common.schemas import SERVING_TABLES
 
-QUEUE_SIZE = 50  # review_queue_size: loans in each tier's review queue
 WATCHLIST = SERVING_TABLES["watchlist"].name
 LISTED = SERVING_TABLES["listed_loans"].name
 
