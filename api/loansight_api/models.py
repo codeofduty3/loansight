@@ -82,6 +82,7 @@ class Outcome(BaseModel):
 
     default_next_12m: bool | None = None
     outcome: Literal["defaulted", "prepaid", "other_exit", "active"]
+    outcome_month: str | None = None  # only from gold: listed_loans has no outcome_month
     outcome_status: OutcomeStatus
 
 

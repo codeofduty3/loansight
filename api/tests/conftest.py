@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from loansight_api.config import get_settings
 from loansight_api.main import create_app
 from loansight_common.releases import parse_release
-from loansight_common.schemas import SCHEMA_VERSION, SERVING_TABLES, ColType, Column
+from loansight_common.schemas import GOLD_TABLES, SCHEMA_VERSION, SERVING_TABLES, ColType, Column
 
 TEST_KEY = "test-key"
 
@@ -83,8 +83,8 @@ def _default(col: Column):
 
 
 def insert(con: duckdb.DuckDBPyConnection, table: str, **values) -> None:
-    """One row of a serving table: the given values, a valid default in every other column."""
-    cols = SERVING_TABLES[table].columns
+    """One row of a serving or gold table: the given values, a valid default in every other column."""
+    cols = (SERVING_TABLES.get(table) or GOLD_TABLES[table]).columns
     row = [values.pop(c.name) if c.name in values else _default(c) for c in cols]
     assert not values, f"{table} has no columns {sorted(values)}"
     con.execute(f'INSERT INTO "{table}" VALUES ({", ".join("?" * len(row))})', row)

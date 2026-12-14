@@ -7,7 +7,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | Issue | What | State |
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement` and `/loans/{loan_id}` for loans on the list built; loans not on the list from gold in S3, `/portfolio/summary`, `/fairness`, reviews and backups to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement` and `/loans/{loan_id}` built (loans not on the list read from gold in S3); `/portfolio/summary`, `/fairness`, reviews and backups to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -30,6 +30,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
 | `lists.py` | What `/watchlist`, `/watchlist/summary` and `/watchlist/movement` return, read from the serving file |
 | `loans.py` | What `/loans/{loan_id}` returns, read from the serving file |
+| `gold.py` | `GoldTables`: one loan's `loan_snapshots` and `loan_outcomes` rows from the gold tables, for a loan not on the list |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
 | `agents.py` | Builds the agents (`AIService` from `ai/`) from the API's settings: the serving pointer and guidance index they read, the LLM keys, `llm_calls` in the API's SQLite file |
@@ -136,7 +137,16 @@ A loan on the list at `as_of_release` is read from the serving file:
 | `payment_history` | `loan_history`, the 36 months up to `as_of_release`; a field with no value that month (the month the loan leaves the book) is left out |
 | `release_history` | Every served release, with the loan's tier and probability from `watchlist` where it is on the list |
 
-A loan not on the list at `as_of_release` returns only `status`, `as_of_release`, `acquisition_quarter` and `release_history` for now. Its snapshot and outcome come from the gold tables in S3 in the next P2 change. `in_review_queue` and `latest_review` come with the reviews.
+A loan not on the list at `as_of_release` is read from the full gold tables, `LOANSIGHT_GOLD_ROOT` (on AWS `s3://…/loansight/gold`, read with DuckDB's `httpfs`, which the image installs, and the instance role's credentials):
+
+| Field | From |
+|---|---|
+| `snapshot` | Its `loan_snapshots` row at `as_of_release` (`release=YYYY-MM/*.parquet`; partitions are sorted by `loan_id`, so only one row group is read), with `{column}_label` as above |
+| `outcome` | Its `loan_outcomes` row, with `outcome_month`; left out for the live release |
+| `flag`, `score` | Left out: only payment-trouble loans have a tier and a score, and the list holds every payment-trouble loan |
+| `payment_history` | Left out (see below) |
+
+On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the API on a laptop against S3 (snapshot, and outcome at a past release). If the read fails (no gold root set, S3 or credentials error, no partition), the loan is returned without `snapshot` and `outcome`, and the API logs the reason. The agents don't use this setting: the API gives them no gold root. `in_review_queue` and `latest_review` come with the reviews.
 
 | Proposal | As built | Why |
 |---|---|---|
@@ -150,6 +160,7 @@ A loan not on the list at `as_of_release` returns only `status`, `as_of_release`
 | `LOANSIGHT_SERVING_REFRESH_SECONDS` | `900` | 15 minutes, as in the design; a new release is live within one refresh |
 | `LOANSIGHT_SERVING_CACHE_DIR` | `data/serving` | Downloaded serving files, named by SHA-256 so a download is never repeated |
 | `LOANSIGHT_RAG_POINTER` | `../ai/var/rag/current.json` | The guidance index `ai/` builds locally. On AWS, `s3://…/loansight/rag/current.json`, set in `infra/templates/api-cloud-init.sh.tftpl` |
+| `LOANSIGHT_GOLD_ROOT` | unset | The gold tables, for `/loans/{loan_id}` on a loan not on the list. On AWS `s3://…/loansight/gold`, set in `infra/templates/api-cloud-init.sh.tftpl`; locally a folder of `{table}/release=YYYY-MM/*.parquet`. Unset, such a loan has no snapshot or outcome |
 | `LOANSIGHT_S3_BUCKET` | unset | Bucket `/health` checks when the pointer is local |
 | `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews (P2), and the agents' `llm_calls` and response cache. Its folder also holds `ai/`: the agents' tool-call log (`ai/logs/tool_calls.jsonl`) and, with an `s3://` `LOANSIGHT_RAG_POINTER`, the downloaded guidance index (`ai/rag/`). If the file can't be opened, the agents log their calls in memory until a restart and `/health` reports `sqlite: error` |
 | `LOANSIGHT_API_KEY` | none: required | The key every endpoint but `/health` checks in `X-API-Key` |
