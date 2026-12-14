@@ -138,7 +138,7 @@ A loan not on the list at `as_of_release` returns only `status`, `as_of_release`
 
 | Proposal | As built | Why |
 |---|---|---|
-| An unlisted loan's 36-month history is read from silver in S3 | Not built: no `payment_history` for a loan not on the list | The API instance's role may read `serving/`, `rag/`, `gold/` and `backups/`, not `silver/` (`infra/api.tf`) |
+| An unlisted loan's 36-month history is read from silver in S3 | Not built yet: no `payment_history` for a loan not on the list | The API instance's role may now read `silver/fannie_performance/` (`infra/api.tf`); the read itself comes in a later P2 change |
 
 ## Settings
 
