@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -99,6 +100,7 @@ def build_serving(
     order: dict[int, str] | None = None,
     unscored: tuple[str, ...] = (),
     write_pointer: bool = True,
+    extra: Callable[[duckdb.DuckDBPyConnection], None] | None = None,
 ) -> dict:
     """Write a small serving file under ``root/serving/{live}/`` and, by default, its ``current.json``.
 
@@ -107,7 +109,8 @@ def build_serving(
     active loans and 6 payment-trouble loans, and 3 loans in each of tiers 1-4 (in ``watchlist`` and
     ``listed_loans``), ordered as ``order`` says (tier 1 by the rule, tiers 2-4 by the model, by
     default). ``complete`` lists the releases whose outcome window is closed; ``unscored`` those no
-    model scored (``pd_calibrated`` null). Returns the pointer.
+    model scored (``pd_calibrated`` null). ``extra`` can change the rows before the file is closed.
+    Returns the pointer.
     """
     order = RULE_THEN_MODEL if order is None else order
     live = served[-1]
@@ -150,6 +153,8 @@ def build_serving(
                     order_source=order[tier],
                 )
                 insert(con, "listed_loans", **loan, payment_trouble=True, outcome_status=status)
+    if extra:
+        extra(con)
     con.close()
     data = db.read_bytes()
     pointer = {

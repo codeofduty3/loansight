@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from loansight_ai.api.routes import router as agent_router
@@ -17,12 +17,30 @@ from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
 from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
-from loansight_api.models import Error, Health, ModelVersion, Release
+from loansight_api.lists import ListFilters, read_movement, read_summary, read_watchlist, watchlist_csv
+from loansight_api.models import (
+    Change,
+    Error,
+    FromStatus,
+    Health,
+    ModelVersion,
+    Movement,
+    Release,
+    WatchlistPage,
+    WatchlistSummary,
+)
 from loansight_api.releases import read_registry
 from loansight_api.security import require_api_key
 from loansight_api.serving import ServingRelease, ServingState
+from loansight_common.releases import RELEASE_PATTERN
 
 SERVING_UNAVAILABLE = {503: {"model": Error, "description": "No serving file is loaded"}}
+RELEASE_NOT_FOUND = {
+    404: {
+        "model": Error,
+        "description": "The release is not served (before 2022-03, or later than the live release)",
+    }
+}
 
 
 def get_state(request: Request) -> ServingState:
@@ -35,6 +53,24 @@ def get_live(state: Annotated[ServingState, Depends(get_state)]) -> ServingRelea
     if live is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no serving file is loaded")
     return live
+
+
+def get_release(
+    live: Annotated[ServingRelease, Depends(get_live)],
+    release: Annotated[
+        str | None,
+        Query(
+            pattern=RELEASE_PATTERN.pattern,
+            description="Quarter-end release, `YYYY-MM`. Defaults to the live release.",
+        ),
+    ] = None,
+) -> str:
+    """The ``release`` query parameter: the live release when left out, 404 when it isn't served."""
+    if release is None:
+        return live.pointer.live_release
+    if release not in live.pointer.served_releases:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"release {release} is not served")
+    return release
 
 
 async def _refresh_forever(state: ServingState, guidance: GuidanceState, every: float) -> None:
@@ -113,6 +149,74 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     )
     def model_registry(live: Annotated[ServingRelease, Depends(get_live)]) -> list[ModelVersion]:
         return read_registry(live.cursor())
+
+    @protected.get(
+        "/watchlist",
+        tags=["Lists"],
+        operation_id="listWatchlist",
+        response_model=WatchlistPage,
+        response_model_exclude_unset=True,
+        responses={
+            200: {"content": {"text/csv": {"schema": {"type": "string"}}}},
+            **RELEASE_NOT_FOUND,
+            **SERVING_UNAVAILABLE,
+        },
+    )
+    def list_watchlist(
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+        tier: Annotated[int | None, Query(ge=1, le=4)] = None,
+        state: Annotated[str | None, Query(pattern="^[A-Z]{2}$")] = None,
+        acq_year: Annotated[int | None, Query(ge=2019)] = None,
+        channel: str | None = None,
+        purpose: str | None = None,
+        msa: str | None = None,
+        change: Change | None = None,
+        from_status: FromStatus | None = None,
+        loan_id: str | None = None,
+        page: Annotated[int, Query(ge=1)] = 1,
+        format: Literal["json", "csv"] = "json",
+    ):
+        filters = ListFilters(tier, state, acq_year, channel, purpose, msa, change, from_status, loan_id)
+        is_live = release == live.pointer.live_release
+        out, rows = read_watchlist(
+            live.cursor(), release, is_live, filters, None if format == "csv" else page
+        )
+        if format == "csv":
+            return Response(
+                watchlist_csv(rows),
+                media_type="text/csv",
+                headers={"Content-Disposition": f'attachment; filename="watchlist-{release}.csv"'},
+            )
+        return out
+
+    @protected.get(
+        "/watchlist/summary",
+        tags=["Lists"],
+        operation_id="watchlistSummary",
+        response_model=WatchlistSummary,
+        responses={**RELEASE_NOT_FOUND, **SERVING_UNAVAILABLE},
+    )
+    def watchlist_summary(
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+        group_by: Literal["state", "acq_year", "channel", "purpose", "msa"],
+    ) -> WatchlistSummary:
+        p = live.pointer
+        return read_summary(live.cursor(), release, p.live_release, p.served_releases, group_by)
+
+    @protected.get(
+        "/watchlist/movement",
+        tags=["Lists"],
+        operation_id="watchlistMovement",
+        response_model=Movement,
+        responses={**RELEASE_NOT_FOUND, **SERVING_UNAVAILABLE},
+    )
+    def watchlist_movement(
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+    ) -> Movement:
+        return read_movement(live.cursor(), release)
 
     # POST /ask and POST /explain (issue P3), with the operationIds in docs/api/openapi.yaml.
     protected.include_router(agent_router)

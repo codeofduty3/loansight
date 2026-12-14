@@ -64,7 +64,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 |---|---|---|---|
 | Mon Dec 7 (tonight) | Move `data-engineering` in as `pipeline/` (S4) | Move `kahan/ai-service` in as `ai/` (S4) | ~~Repo, CI, protection (S1, S3, S5)~~ done · board (S1) |
 | Tue Dec 8 | Ingestion to the final design (D1) · measure one release (D2) | LiteLLM, drop `/score` (A1) · response shape and fallback (A3) | Serving contract and fixture (S2) · rules engine (R1) |
-| Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · 14-release dry run (R3) · API skeleton (P1) · Terraform (I1) |
+| Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · ~~14-release dry run (R3)~~ merged into R4 · API skeleton (P1) · Terraform (I1) |
 | Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–4 (U1) · `deploy.yml` (I3) |
 | Fri Dec 11 morning | Pipeline on AWS, daily schedule (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
 | Fri Dec 11 noon | **Feature freeze** | | |
@@ -385,22 +385,10 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Done when:** a walk-forward retrain on the sample reproduces the defaults in each tier's first 50 in [`risk/analysis/queue_v2_r2/`](https://github.com/codeofduty3/loansight/blob/staging/risk/analysis/queue_v2_r2/README.md) within noise.
 
 ### R3 14-release check: code and a dry run on the 20% sample ([#22](https://github.com/codeofduty3/loansight/issues/22))
-**Owner:** Dany · **Due:** Dec 9 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R2
-
-**Goal:** the check that decides whether the per-tier order (rule or model) holds, fully coded before the real data arrives.
-
-**Read first**
-- [Proposal 5.7 Evaluation and testing](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md): the wider out-of-time check and decision rule 0
-- [Proposal 5.8 Findings 3–4](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-8-proof-of-concept.md)
-
-**Checklist**
-- [ ] Each tier's first 50 under the order check's choice against the r2 rule order, with the bootstrap interval; one table per release (model.md decision rule 0)
-- [ ] Decision rule 0 evaluated automatically; output to `gold/design_check` and a markdown report
-
-**Done when:** the dry run on the sample produces the per-release table and a rule-0 verdict.
+**Closed Dec 13, 2026; merged into R4.** The comparison it asked for was already run on the 20% sample ([`risk/analysis/queue_v2_r2/`](https://github.com/codeofduty3/loansight/blob/staging/risk/analysis/queue_v2_r2/README.md), [`docs/model.md` 6.2 and 7.3](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-order-inside-a-tier-the-rule-or-the-model)). What was left, the rule-0 code with its verdict and output and the dry run on the sample, is now the first two checklist items of R4.
 
 ### R4 14-release check on all loans ([#23](https://github.com/codeofduty3/loansight/issues/23))
-**Owner:** Dany · **Due:** Dec 10 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R3, D5
+**Owner:** Dany · **Due:** Dec 10 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R2, D5
 
 **Goal:** the reported result, on every loan, for March 2022 – June 2025.
 
@@ -409,6 +397,8 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 6.2 Timeline](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/06-plan-and-timeline.md#62-timeline) and [`docs/model.md` 11. Minimum version](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#11-minimum-version-if-time-is-short)
 
 **Checklist**
+- [ ] Code decision rule 0 ([`docs/model.md` 8](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)) on top of the walk-forward order check in `retrain.py`: for each tier, defaults in the first 50 under the order check's choice against the first 50 by the r2 rule order; 95% bootstrap interval resampling the loans in one queue but not the other, within each release; one table per release and by training period (with and without 2020); the verdict computed automatically; output to `gold/design_check` and a markdown report. Add tests
+- [ ] Dry run on the 20% sample (first 10 per tier) before the real run: it must produce the per-release table and a verdict, and match the totals in `docs/model.md` 7.3. No change to the pass rule after this
 - [ ] Run on all 14 releases on the loans **outside** the 20% development sample (decision rule 0 in [`docs/model.md` 8](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)); report each release and tier separately; record the design decision. If it fails, every tier uses the rule
 - [ ] The same run writes the scores for the replay releases
 - [ ] Docs: the design-check section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md), with the per-release table and the decision

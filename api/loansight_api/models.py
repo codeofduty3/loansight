@@ -62,3 +62,82 @@ class ModelVersion(BaseModel):
     promoted: bool
     decision: Decision
     decision_reason: str
+
+
+# ---------------------------------------------------------------- the payment-trouble list (P2)
+Change = Literal["new", "moved_up", "moved_down", "same"]
+FromStatus = Literal["not_listed", "tier_1", "tier_2", "tier_3", "tier_4"]
+ToStatus = Literal["tier_1", "tier_2", "tier_3", "tier_4", "off_list", "defaulted", "exited"]
+TierKey = Literal["1", "2", "3", "4"]
+
+
+class Driver(BaseModel):
+    feature: str
+    label: str | None = None
+    contribution: float
+
+
+class Outcome(BaseModel):
+    """Left out for the live release, whose 12-month window hasn't started."""
+
+    default_next_12m: bool | None = None
+    outcome: Literal["defaulted", "prepaid", "other_exit", "active"]
+    outcome_status: OutcomeStatus
+
+
+class WatchlistRow(BaseModel):
+    loan_id: str
+    rank: int
+    tier: int
+    rank_in_tier: int
+    order_source: OrderSource
+    reason: str
+    pd_calibrated: float | None
+    top_drivers: list[Driver]
+    months_delinquent_now: int
+    last_late_month: str | None
+    credit_score: int | None
+    state: str
+    loan_age: int
+    change_since_previous: Change
+    outcome: Outcome | None = None
+
+
+class WatchlistPage(BaseModel):
+    release: str
+    tier_order: dict[TierKey, OrderSource]
+    total: int
+    page: int
+    page_size: int
+    items: list[WatchlistRow]
+
+
+class SummaryGroup(BaseModel):
+    group: str
+    label: str | None
+    active_loans: int | None
+    on_list: int
+    share_on_list: float | None
+    share_change_points: float | None
+    by_tier: dict[TierKey, int]
+    new_this_release: int
+    default_rate: float | None
+
+
+class WatchlistSummary(BaseModel):
+    release: str
+    group_by: str
+    groups: list[SummaryGroup]
+
+
+class MovementCell(BaseModel):
+    from_status: FromStatus
+    to_status: ToStatus
+    loans: int
+    upb: float
+
+
+class Movement(BaseModel):
+    release: str
+    previous_release: str
+    cells: list[MovementCell]
