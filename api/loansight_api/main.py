@@ -18,11 +18,13 @@ from loansight_api.config import Settings, get_settings
 from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
 from loansight_api.lists import ListFilters, read_movement, read_summary, read_watchlist, watchlist_csv
+from loansight_api.loans import read_loan
 from loansight_api.models import (
     Change,
     Error,
     FromStatus,
     Health,
+    LoanDetail,
     ModelVersion,
     Movement,
     Release,
@@ -149,6 +151,31 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     )
     def model_registry(live: Annotated[ServingRelease, Depends(get_live)]) -> list[ModelVersion]:
         return read_registry(live.cursor())
+
+    @protected.get(
+        "/loans/{loan_id}",
+        tags=["Loans"],
+        operation_id="getLoan",
+        response_model=LoanDetail,
+        response_model_exclude_unset=True,
+        responses={
+            404: {"model": Error, "description": "No loan with this ID was acquired from 2019 Q1 onward"},
+            **SERVING_UNAVAILABLE,
+        },
+    )
+    def get_loan(
+        loan_id: str,
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+    ) -> LoanDetail:
+        p = live.pointer
+        models = {r.release: r.model_version for r in live.releases}
+        detail = read_loan(live.cursor(), loan_id, release, p.live_release, p.served_releases, models)
+        if detail is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"no loan {loan_id} was acquired from 2019 Q1 onward"
+            )
+        return detail
 
     @protected.get(
         "/watchlist",

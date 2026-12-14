@@ -104,20 +104,25 @@ def code_labels(cur: Any) -> dict[str, dict[str, str]]:
     return out
 
 
-def _records(cur: Any, sql: str, params: list[Any]) -> list[dict[str, Any]]:
+def records(cur: Any, sql: str, params: list[Any]) -> list[dict[str, Any]]:
     result = cur.execute(sql, params)
     names = [d[0] for d in result.description]
     return [dict(zip(names, row, strict=True)) for row in result.fetchall()]
 
 
-def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) -> WatchlistRow:
-    drivers = []
+def drivers(r: dict[str, Any], labels: dict[str, dict[str, str]]) -> list[Driver]:
+    """A ``listed_loans`` row's ``top_drivers``, each labelled from the loan's own value."""
+    out = []
     for d in r["top_drivers"] or []:
         feature, value = d["feature"], r.get(d["feature"])
         text = labels.get(feature, {}).get(value) if feature in CODE_COLUMNS else None
-        drivers.append(
+        out.append(
             Driver(feature=feature, label=driver_label(feature, value, text), contribution=d["contribution"])
         )
+    return out
+
+
+def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) -> WatchlistRow:
     late = r["months_since_last_late"]
     last_late = add_months(r["release_month"], -late).isoformat() if r["ever_late_3y"] else None
     row = WatchlistRow(
@@ -128,7 +133,7 @@ def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) ->
         order_source=r["list_order_source"],
         reason=r["list_reason"],
         pd_calibrated=r["list_pd_calibrated"],
-        top_drivers=drivers,
+        top_drivers=drivers(r, labels),
         months_delinquent_now=r["months_delinquent_now"],
         last_late_month=last_late,
         credit_score=r["credit_score"],
@@ -155,7 +160,7 @@ def read_watchlist(
         [month, *params],
     ).fetchone()[0]
     limit = "" if page is None else f" LIMIT {PAGE_SIZE} OFFSET {(page - 1) * PAGE_SIZE}"
-    records = _records(
+    found = records(
         cur,
         f"""SELECT l.*, w.rank AS list_rank, w.tier AS list_tier, w.rank_in_tier AS list_rank_in_tier,
                    w.order_source AS list_order_source, w.reason AS list_reason,
@@ -164,7 +169,7 @@ def read_watchlist(
         [month, *params],
     )
     labels = code_labels(cur)
-    rows = [_row(r, labels, is_live) for r in records]
+    rows = [_row(r, labels, is_live) for r in found]
     tier_order = {
         str(tier): source
         for tier, source in cur.execute(

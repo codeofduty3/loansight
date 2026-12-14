@@ -7,7 +7,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | Issue | What | State |
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary` and `/watchlist/movement` built; `/loans/{loan_id}`, `/portfolio/summary`, `/fairness`, reviews and backups to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement` and `/loans/{loan_id}` for loans on the list built; loans not on the list from gold in S3, `/portfolio/summary`, `/fairness`, reviews and backups to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -29,6 +29,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `serving.py` | `ServingState`: reads `serving/current.json`, fetches and checks the file it names, swaps it in |
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
 | `lists.py` | What `/watchlist`, `/watchlist/summary` and `/watchlist/movement` return, read from the serving file |
+| `loans.py` | What `/loans/{loan_id}` returns, read from the serving file |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
 | `agents.py` | Builds the agents (`AIService` from `ai/`) from the API's settings: the serving pointer and guidance index they read, the LLM keys, `llm_calls` in the API's SQLite file |
@@ -111,6 +112,33 @@ One row per served release, newest first, built from the serving file when it lo
 Groups are sorted by `share_on_list`, highest first, then by `on_list`; `channel` and `purpose` groups, which have no share, by `on_list`.
 
 **`/watchlist/movement`** returns the release's `list_movement` rows in status order. `previous_release` is the quarter before, which the serving file may not serve: gold computes the movement from every quarter.
+
+## `/loans/{loan_id}`
+
+`loan_index` says whether the loan exists (404 if not) and when it was in `loan_snapshots`. That gives `status` and the release the data describes, `as_of_release` (also `data_as_of`):
+
+| Requested release | `status` | `as_of_release` |
+|---|---|---|
+| Before `first_release` | `not_yet_acquired` | Left out, with no loan data |
+| After `last_release` | `final_outcome`: `defaulted`, `prepaid` or `other_exit` | `last_release` |
+| Otherwise | `active` | The requested release |
+
+A loan on the list at `as_of_release` is read from the serving file:
+
+| Field | From |
+|---|---|
+| `snapshot` | Every `loan_snapshots` column of its `listed_loans` row; each code column also gets `{column}_label` from `code_labels` |
+| `flag` | `listed_loans` `r1_30dpd` … `r4_forbearance_6m`, `payment_trouble`, `tier`, `tier_reason` |
+| `score` | Only when a model scored the release (`pd_calibrated` not null): `rank_in_tier` from `watchlist`, `tier_loans` the loans in its tier, `top_drivers` labelled as in `/watchlist`, `model_version` as `/releases` gives it for that release |
+| `outcome` | `listed_loans` `default_next_12m`, `outcome`, `outcome_status`; left out for the live release |
+| `payment_history` | `loan_history`, the 36 months up to `as_of_release`; a field with no value that month (the month the loan leaves the book) is left out |
+| `release_history` | Every served release, with the loan's tier and probability from `watchlist` where it is on the list |
+
+A loan not on the list at `as_of_release` returns only `status`, `as_of_release`, `acquisition_quarter` and `release_history` for now. Its snapshot and outcome come from the gold tables in S3 in the next P2 change. `in_review_queue` and `latest_review` come with the reviews.
+
+| Proposal | As built | Why |
+|---|---|---|
+| An unlisted loan's 36-month history is read from silver in S3 | Not built: no `payment_history` for a loan not on the list | The API instance's role may read `serving/`, `rag/`, `gold/` and `backups/`, not `silver/` (`infra/api.tf`) |
 
 ## Settings
 
