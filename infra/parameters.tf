@@ -147,16 +147,17 @@ check "parameters" {
     ])}"
   }
 
+  # A name not on the list compares with its own type: the assertion above reports it. try(), not
+  # `contains(...) && ...`: the Terraform CI runs (1.9) evaluates both sides of &&.
   assert {
     condition = alltrue([
       for i, name in data.aws_ssm_parameters_by_path.loansight.names :
-      data.aws_ssm_parameters_by_path.loansight.types[i] == local.expected_parameters[name].type
-      if contains(keys(local.expected_parameters), name)
+      data.aws_ssm_parameters_by_path.loansight.types[i] == try(local.expected_parameters[name].type, data.aws_ssm_parameters_by_path.loansight.types[i])
     ])
     error_message = "Parameters with the wrong type (put them again with the type in infra/parameters.tf): ${join(", ", [
       for i, name in data.aws_ssm_parameters_by_path.loansight.names :
-      "${name} is ${data.aws_ssm_parameters_by_path.loansight.types[i]}, not ${local.expected_parameters[name].type}"
-      if contains(keys(local.expected_parameters), name) && data.aws_ssm_parameters_by_path.loansight.types[i] != local.expected_parameters[name].type
+      "${name} is ${data.aws_ssm_parameters_by_path.loansight.types[i]}, not ${try(local.expected_parameters[name].type, "")}"
+      if data.aws_ssm_parameters_by_path.loansight.types[i] != try(local.expected_parameters[name].type, data.aws_ssm_parameters_by_path.loansight.types[i])
     ])}"
   }
 }
