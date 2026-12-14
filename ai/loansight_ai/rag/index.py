@@ -2,7 +2,8 @@
 
 Layout (built by ``loansight_ai.rag.ingest``):
     rag/current.json                         {"corpus_version", "dir", "embedding_model", "chunks"}
-    rag/{corpus_version}/chunks.parquet      chunk_id, doc, section_id, title, url, topics, text, content_hash
+    rag/{corpus_version}/chunks.parquet      chunk_id, doc, section_id, title, url, page, topics, text,
+                                             content_hash
     rag/{corpus_version}/embeddings.npy      float32 [n_chunks, dim], L2-normalized
 
 Why not a vector database: the corpus is a few hundred to a few thousand chunks. Exact search on a
@@ -87,6 +88,7 @@ class GuidanceIndex:
             if not np.isfinite(scores[i]) or scores[i] < min_score:
                 continue
             r = self.chunks.iloc[i]
+            page = r.get("page")  # an index built before pages were stored has no page column
             out.append(
                 GuidanceChunk(
                     chunk_id=r.chunk_id,
@@ -94,6 +96,7 @@ class GuidanceIndex:
                     section_id=r.section_id,
                     title=r.title,
                     url=r.url,
+                    page=None if page is None or pd.isna(page) else int(page),
                     text=r.text,
                     score=round(float(scores[i]), 4),
                 )

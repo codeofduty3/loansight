@@ -201,6 +201,7 @@ def glossary_rows(src: dict, raw_dir: Path) -> list[dict]:
                     "section_id": f"Field {pos}",
                     "title": name,
                     "url": f"{src['url']}#page={page_no}",
+                    "page": page_no,
                     "effective_date": date,
                     "topics": list(src.get("topics", {}).get(pos, [])),
                     "text": body,
@@ -233,6 +234,7 @@ def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
                         "section_id": sec["id"],
                         "title": f"{title} - {sub}" if sub != "Overview" else title,
                         "url": url,
+                        "page": None,  # a web page: no page number
                         "effective_date": date,
                         "topics": list(sec["topics"]),
                         "text": body,
@@ -245,7 +247,9 @@ def build_chunks(corpus: dict, raw_dir: Path, refresh: bool) -> pd.DataFrame:
         rows.extend(glossary_rows(src, raw_dir))
     if not rows:
         raise RuntimeError("corpus produced no chunks")
-    return pd.DataFrame(rows)
+    out = pd.DataFrame(rows)
+    out["page"] = out["page"].astype("Int64")  # whole numbers, null for the guides
+    return out
 
 
 def embed_with_cache(
@@ -284,7 +288,9 @@ def ingest(
     """Build the index; return the pointer plus this run's ``changed``, ``embedded`` and ``reused``."""
     corpus = yaml.safe_load(corpus_file.read_text())
     chunks = build_chunks(corpus, rag_dir / "raw", refresh)
-    version = hashlib.sha256((model_name + "".join(chunks.content_hash)).encode()).hexdigest()[:12]
+    # The page is part of a citation but not of the embedded text, so it counts in the version too.
+    pages = "".join("" if pd.isna(p) else str(p) for p in chunks.page)
+    version = hashlib.sha256((model_name + "".join(chunks.content_hash) + pages).encode()).hexdigest()[:12]
     ptr = rag_dir / "current.json"
     if ptr.exists() and json.loads(ptr.read_text()).get("corpus_version") == version:
         log.info("corpus unchanged (%s)", version)

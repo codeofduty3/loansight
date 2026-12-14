@@ -319,6 +319,8 @@ def test_glossary_is_indexed_by_field_and_cited_by_page(tmp_path, corpus, monkey
     assert list(g.section_id) == ["Field 1", "Field 2", "Field 3"]
     assert g.title["GLOSSARY-2#0"] == "Current Loan Delinquency Status"
     assert g.url["GLOSSARY-3#0"] == "https://glossary.example/display#page=2"
+    assert list(g.page) == [1, 1, 2]
+    assert chunks[chunks.doc != "Loan Performance Glossary"].page.isna().all()
     assert [list(t) for t in g.topics] == [[], ["delinquency"], []]
     assert set(g.effective_date) == {"11/09/2026"}
     assert g.text["GLOSSARY-1#0"].startswith("Loan Performance Glossary field 1: Loan Identifier")
@@ -326,9 +328,17 @@ def test_glossary_is_indexed_by_field_and_cited_by_page(tmp_path, corpus, monkey
     hits = GuidanceIndex.load(tmp_path / "rag", HashEmbedder()).search(
         "months delinquent", topics=["delinquency"]
     )
-    assert [h.section_id for h in hits] == ["Field 2"]
+    assert [(h.section_id, h.page) for h in hits] == [("Field 2", 1)]
     second = run(tmp_path, corpus, emb)
     assert (second["changed"], second["embedded"]) == (False, 0)
+
+    # A new edition moves every field one page on without changing its text: a new version with the new
+    # pages, and no passage embedded again.
+    monkeypatch.setattr(ingest_module, "read_pdf_pages", lambda path: [("", ""), *GLOSSARY_PAGES])
+    third = run(tmp_path, corpus, emb)
+    assert (third["changed"], third["embedded"]) == (True, 0)
+    moved = pd.read_parquet(tmp_path / "rag" / third["corpus_version"] / "chunks.parquet")
+    assert list(moved[moved.doc == "Loan Performance Glossary"].page) == [2, 2, 3]
 
 
 def test_missing_glossary_file_stops_the_build(tmp_path, corpus):

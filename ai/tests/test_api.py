@@ -146,7 +146,8 @@ def test_explain_contract(client):
     assert ex["narrative"] == body["answer"]
     assert body["citations"]
     for c in body["citations"]:
-        assert set(c) == {"chunk_id", "doc", "section_id", "title", "url"}
+        assert set(c) == {"chunk_id", "doc", "section_id", "title", "url", "page"}
+        assert c["page"] is None  # the guides are web pages
         assert c["url"].startswith(
             ("https://selling-guide.fanniemae.com", "https://servicing-guide.fanniemae.com")
         )

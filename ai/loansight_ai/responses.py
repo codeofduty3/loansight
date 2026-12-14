@@ -96,6 +96,11 @@ class Citation(SpecModel):
     section_id: str = Field(examples=["B3-6-02"])
     title: str
     url: str
+    page: int | None = Field(
+        default=None,
+        description="Page of the glossary PDF the passage is on; null for the Selling and Servicing Guides, "
+        "which are web pages",
+    )
 
 
 # ======================================================================================
