@@ -794,7 +794,7 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 
-**The app's password.** Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
+**The app's password.** The browser asks for a username and a password: the username is `loansight`, the same for both environments and set in the Caddyfile; only the password is a secret. Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
 
 1. **Laptop.** Make the hash: Caddy asks for the password twice and prints the hash. Docker pulls the `caddy:2` image the first time.
 
@@ -810,7 +810,7 @@ To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment
 
 3. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`. `start.sh` writes the hashes for Caddy (`/opt/loansight/caddy.secrets.env`) and Caddy restarts with them, which interrupts both environments for a second or two.
 
-4. **Check.** The app URL asks for a password, takes the new one and refuses the old one.
+4. **Check.** The app URL asks for a username and password, takes `loansight` with the new one and refuses the old one.
 
 ### Which secrets are set
 
