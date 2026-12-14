@@ -2,6 +2,7 @@
 with placeholder values: the shell parses, the Compose file and Caddyfile route the API and the
 app, and write_app_secrets.py writes the app's secrets.toml and Caddy's gate hashes."""
 
+import gzip
 import json
 import re
 import shutil
@@ -172,3 +173,9 @@ def test_caddy_refuses_a_password_in_place_of_its_hash(writer, tmp_path):
     assert result.returncode == 1
     assert "not a bcrypt hash" in result.stderr
     assert not out.exists()
+
+
+def test_user_data_fits_in_ec2(rendered):
+    """EC2 takes at most 16 KB of user data; infra/api.tf sends the script gzipped."""
+    size = len(gzip.compress(rendered.encode(), 9))
+    assert size < 16384 * 0.8, f"the gzipped script is {size} bytes, near EC2's 16 KB limit"
