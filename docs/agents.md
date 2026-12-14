@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5), as built on 2026-12-13. P3 adds the label on low-confidence answers
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-13
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -83,10 +83,11 @@ answer, so the analyst can check them.
    `status: needs_confirmation`, the SQL and `estimated_rows`, and runs when the same question comes back
    with its `confirm_token` ([Guardrails](#guardrails)).
 3. `narrate`: `llm-large` with `NARRATE_SYSTEM`, the question, the SQL and at most the first 50 rows; it
-   returns `Narrative{answer, caveats}`.
+   returns `Narrative{answer, caveats, confidence}`. `confidence` is `low` when the rows answer the question
+   only in part, are empty, or the SQL may not match it.
 4. `check_narrative`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
    `grounded: true`. Fail: one rewrite, then the rows alone with a message (`status: fallback`,
-   `grounded: false`).
+   `grounded: false`, no `confidence`).
 
 | Setting | Value | Why |
 |---|---|---|
@@ -321,7 +322,8 @@ they cost nothing and give the same result every time. Code:
 |---|---|---|
 | Toxicity and tone: a lightweight moderation check on outputs | A word check in code on every answer, and a rule in both agents' prompts asking for neutral words about borrowers | Costs nothing: no extra LLM call. A moderation model would add a call to every answer on the free tier |
 | Input moderation: a topic filter | The router model decides what is off-topic | A word list can't reliably tell portfolio questions from others; the router call is made anyway |
-| SQL safety: a query cost estimate; human approval for queries above a threshold, and for answers marked low-confidence | A query on a gold table returns `needs_confirmation` with `estimated_rows` and a `confirm_token`; it runs when the same question is sent again with the token. The token is an HMAC of the question, the release and an expiry 10 minutes ahead, signed with a key made at startup ([`service.py`](../ai/loansight_ai/api/service.py)). The low-confidence label is not built yet | Issue P3. A wrong, expired or other question's token runs nothing and returns `needs_confirmation` again, with a warning. A restart voids open tokens; the user asks again |
+| SQL safety: a query cost estimate; human approval for queries above a threshold, and for answers marked low-confidence | A query on a gold table returns `needs_confirmation` with `estimated_rows` and a `confirm_token`; it runs when the same question is sent again with the token. The token is an HMAC of the question, the release and an expiry 10 minutes ahead, signed with a key made at startup ([`service.py`](../ai/loansight_ai/api/service.py)) | Issue P3. A wrong, expired or other question's token runs nothing and returns `needs_confirmation` again, with a warning. A restart voids open tokens; the user asks again |
+| Answers the grader model marks low-confidence go to human review | No grader model: the LLM that writes the answer grades it in the same call (`Narrative.confidence`, `RiskExplanation.confidence`). `confidence: low` sets `needs_review: true` on `/ask` and `/explain`, and the app labels the answer for review ([`routes.py`](../ai/loansight_ai/api/routes.py)) | Issue P3: no extra LLM call, so no extra tokens on the free tier. A template explanation or the rows alone carry no `confidence` and no `needs_review` |
 
 ## Fallbacks
 

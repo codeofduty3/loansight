@@ -8,7 +8,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | Planned |
-| P3 | `/ask` and `/explain`, from `ai/` | In progress: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; the low-confidence label to come |
+| P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On the staging instance once `GROQ_API_KEY` and `LOANSIGHT_RAG_POINTER` are set there |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
 
@@ -92,6 +92,24 @@ One row per served release, newest first, built from the serving file when it lo
 | `LOANSIGHT_S3_BUCKET` | unset | Bucket `/health` checks when the pointer is local |
 | `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews (P2), and the agents' `llm_calls` and response cache. Its folder also holds `ai/`: the agents' tool-call log (`ai/logs/tool_calls.jsonl`) and, with an `s3://` `LOANSIGHT_RAG_POINTER`, the downloaded guidance index (`ai/rag/`). If the file can't be opened, the agents log their calls in memory until a restart and `/health` reports `sqlite: error` |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`. The agents use them, and `/health` reports which are set |
+
+## Latency
+
+Issue P3's target is a p95 under 10 seconds for `/ask` and `/explain`. [`scripts/latency.py`](scripts/latency.py) sends requests to a running API one at a time and paces them under Groq's free-tier tokens a minute, from the `usage` each response reports:
+
+```bash
+LOANSIGHT_API_KEY=… api/.venv/bin/python api/scripts/latency.py --url http://localhost:8000 --ask 3 --loan-id <id> --loan-id <id>
+```
+
+| Run | Endpoint | Requests | p50 | p95 | Max |
+|---|---|---|---|---|---|
+| 2026-12-14 00:54 UTC: the API on a laptop, S2 fixture (live release 2026-06), Groq free tier only (no OpenRouter key); 4 min 23 s in all | `/ask` | 3 | 2.68 s | 3.90 s | 3.90 s |
+| Same run, 5 listed loans from tiers 1 to 3 | `/explain` | 5 | 1.74 s | 6.77 s | 6.77 s |
+
+- With this few requests, p95 is the slowest request.
+- The slowest `/explain` was the first. It loaded the guidance search model, then Groq refused the model's JSON (`json_validate_fail`), so it returned the template explanation (`status: fallback`). The other 7 requests were answered by Groq.
+- One `/ask` used about 6,200 tokens (the SQL prompt was 4,902 to 4,907 input tokens on the fixture), so the free tier takes about one a minute.
+- Not measured on the staging instance yet.
 
 ## Tests
 
