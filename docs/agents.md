@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-13
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -51,7 +51,9 @@ to it. It reads the stored facts and never scores or flags a loan.
    `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
 
 The API returns it as `FlagExplanation` with its `citations` ([`responses.py`](../ai/loansight_ai/responses.py),
-`openapi.yaml`). The loan's facts in it (`tier`, `reason`, `order_source`, `pd_calibrated`, `top_drivers`) come
+`openapi.yaml`): each cited passage's `doc`, `section_id` (a guide section such as `B3-5.1-01`, or a glossary
+field such as `Field 23`), `title`, `url`, and `page`, the glossary page it is on (null for the guides, which are
+web pages). The loan's facts in it (`tier`, `reason`, `order_source`, `pd_calibrated`, `top_drivers`) come
 from the serving file, never from the LLM.
 
 | Setting | Value | Why |
@@ -146,7 +148,7 @@ them, and `watchlist` carries a note saying the review queue is not in the data.
 | `list_tables` | none | Each table with its source (`serving` or `gold`), grain, description and row count (none for gold), plus `live_release`, `served_releases`, `model_version`, `data_version` | `common/` schemas; row counts from the serving file |
 | `describe_table` | `table` | Each column's DuckDB type, meaning, whether it can be null, and its allowed values (for a code column, each code with its text) | `common/` schemas, `code_labels` |
 | `schema_overview` | none | Every table and column in one call; the Portfolio Analyst builds its schema prompt from it once per `data_version` | `common/` schemas, `code_labels` |
-| `search_guidance` | `query`, `k` (default 4, at most 8), `topics` (optional) | The closest guide passages: `chunk_id`, `doc`, `section_id`, `title`, `url`, `text`, `score` | The guidance index ([Guidance index](#guidance-index-rag)) |
+| `search_guidance` | `query`, `k` (default 4, at most 8), `topics` (optional) | The closest guide passages: `chunk_id`, `doc`, `section_id`, `title`, `url`, `page` (glossary only), `text`, `score` | The guidance index ([Guidance index](#guidance-index-rag)) |
 
 | Setting | Value | Why |
 |---|---|---|
@@ -199,9 +201,10 @@ glossary field has topics, which `search_guidance` can filter on. Counts are fro
 2. Take the page's `#topic_content`, split it at its subheadings and drop the in-page navigation. The page's
    title line gives the section's effective date.
 3. Cut each subsection into chunks of 220 words with 40 words of overlap. A chunk starts with its section ID,
-   title and subheading, and carries `doc`, `section_id`, `title`, `url`, `effective_date`, `topics` and the
-   SHA-256 of its text (`content_hash`).
-4. `corpus_version` is a hash of the embedding model's name and every chunk's `content_hash`. If it matches
+   title and subheading, and carries `doc`, `section_id`, `title`, `url`, `page` (null: a guide is a web page),
+   `effective_date`, `topics` and the SHA-256 of its text (`content_hash`).
+4. `corpus_version` is a hash of the embedding model's name, every chunk's `content_hash` and every glossary
+   chunk's `page` (a page can move in a new edition while the text stays the same). If it matches
    `rag/current.json`, the build stops there: nothing is embedded or written.
 5. Otherwise, embed only the chunks whose `content_hash` isn't in the current index, and reuse the stored
    vectors of the rest. Vectors are reused only from an index built with the same embedding model.
@@ -216,7 +219,8 @@ and saved as `rag/raw/glossary.pdf`. It isn't in Git. The build reads it with `p
   wraps into the description, from the words before the description starts.
 - One chunk per field, cut at 220 words like the guides (a long field gets more than one), in the form
   `Loan Performance Glossary field 40: Current Loan Delinquency Status The number of months…`. `section_id`
-  is `Field 40`, `title` the field name, and `url` the PDF's link with `#page=` the page the field is on. The
+  is `Field 40`, `title` the field name, `page` the page the field is on, and `url` the PDF's link with
+  `#page=` that page. The
   page footer gives the effective date.
 - If the file is missing, the build stops with an error that names the link to download it from.
 
@@ -275,7 +279,7 @@ glossary passage (field 26) in its top 2; the others return Selling Guide passag
 
 | Proposal 5.5 | As built | Why |
 |---|---|---|
-| `search_guidance` returns `{doc, section, page, text, score}` | Returns `chunk_id`, `doc`, `section_id`, `title`, `url`, `text` and `score`; a glossary passage's page is in its `url` (`#page=4`) | The guides are web pages, so their passages have a URL instead of a page number. `Citation` in `openapi.yaml` has `chunk_id`, `doc`, `section_id`, `title` and `url`, with no page |
+| `search_guidance` returns `{doc, section, page, text, score}` | Returns `chunk_id`, `doc`, `section_id`, `title`, `url`, `page`, `text` and `score`. `page` is the glossary page, also in its `url` (`#page=4`), and null for the guides | The guides are web pages, so their passages have a URL instead of a page number. `Citation` in `openapi.yaml` carries the same `page`, so the app can show the glossary page and field a passage comes from |
 | The payment-trouble list searches the Servicing Guide for the tier; the hidden-risk list searches the Selling Guide for the top driver | Every loan gets the tier search; a loan in a model-ordered tier also gets a search per driver | The one-list design (Dec 11) has no hidden-risk list; drivers exist only for loans a model scored |
 | Proposal 5.3: `rag_refresh` hashes the Selling Guide, Servicing Guide and glossary | It downloads the two guides each run; the glossary is read from a copy saved by hand | Fannie Mae's site answers scripts with HTTP 403 (tried on 2026-12-12). A new edition is saved over the file by hand |
 

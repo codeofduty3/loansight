@@ -675,7 +675,12 @@ def citations(state: AgentState) -> list[Citation]:
     cited = {c for d in state["explanation"]["driver_explanations"] for c in d.get("citation_ids", [])}
     return [
         Citation(
-            chunk_id=p["chunk_id"], doc=p["doc"], section_id=p["section_id"], title=p["title"], url=p["url"]
+            chunk_id=p["chunk_id"],
+            doc=p["doc"],
+            section_id=p["section_id"],
+            title=p["title"],
+            url=p["url"],
+            page=p.get("page"),
         )
         for p in state.get("passages", [])
         if p["chunk_id"] in cited

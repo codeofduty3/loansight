@@ -845,6 +845,7 @@ components:
         section_id: {type: string, examples: [B3-6-02]}
         title: {type: string}
         url: {type: string, format: uri}
+        page: {type: [integer, 'null'], description: Page of the glossary PDF the passage is on; null for the Selling and Servicing Guides, which are web pages}
 
     DriverExplanation:
       type: object

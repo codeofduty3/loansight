@@ -16,6 +16,7 @@ class GuidanceChunk(BaseModel):
     section_id: str
     title: str
     url: str
+    page: int | None = None  # the glossary page; None for the guides' web pages
     text: str
     score: float
 
