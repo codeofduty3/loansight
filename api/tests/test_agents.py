@@ -7,6 +7,7 @@ from recorded_llm import RecordedLLM, wait_for_the_token_limit
 from test_serving import FakeS3
 
 from loansight_ai.responses import AskResponse, ExplainResponse
+from loansight_api.agents import ai_settings
 from loansight_api.config import get_settings
 from loansight_api.main import create_app
 
@@ -65,3 +66,10 @@ def test_agents_read_the_file_the_api_downloaded(env, tmp_path, api_key):
         pointer["sha256"],
     )
     assert len(s3.downloads) == 2  # the agents never downloaded the file themselves
+
+
+def test_the_agents_do_not_take_the_api_gold_root(env, tmp_path):
+    """LOANSIGHT_GOLD_ROOT is for /loans; the agents' MCP server can't read gold in S3."""
+    env.setenv("LOANSIGHT_GOLD_ROOT", "s3://bucket/loansight/gold")
+    get_settings.cache_clear()
+    assert ai_settings(get_settings(), tmp_path / "current.json", tmp_path).gold_root is None

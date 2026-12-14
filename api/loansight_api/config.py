@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # or an s3:// URI. The default is the index `ai/` builds locally. An s3:// index is downloaded
     # beside the SQLite file, in ai/rag/, and read again with the serving pointer.
     rag_pointer: str = "../ai/var/rag/current.json"
+    # The full gold tables, read for a loan that isn't on the list (issue P2): s3://…/loansight/gold on
+    # AWS, or a local folder of {table}/release=YYYY-MM/*.parquet. Unset, such a loan has no snapshot.
+    gold_root: str | None = None
     # Bucket /health checks. Left unset, an s3:// pointer's bucket is used; with a local pointer
     # and no bucket, /health leaves out `s3`.
     s3_bucket: str | None = None

@@ -1,0 +1,80 @@
+"""One loan's rows from the full gold tables, for a loan that isn't on the list (issue P2, proposal 5.5).
+
+``LOANSIGHT_GOLD_ROOT`` is the folder holding ``{table}/release=YYYY-MM/*.parquet``: ``s3://…/loansight/gold``
+on AWS, read with DuckDB's ``httpfs`` and the instance role's credentials, or a local folder. Each
+partition is sorted by ``loan_id``, so DuckDB reads only the row group that can hold the loan (about half
+a second from S3). Each lookup opens its own in-memory DuckDB connection.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import duckdb
+
+from loansight_common.schemas import GOLD_TABLES
+
+log = logging.getLogger(__name__)
+
+SNAPSHOTS = GOLD_TABLES["loan_snapshots"].name
+OUTCOMES = GOLD_TABLES["loan_outcomes"].name
+
+
+def _quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _s3_secret() -> str:
+    """A DuckDB secret with the current AWS credentials; the instance role's rotate, so they are read
+    for each lookup."""
+    import boto3
+
+    session = boto3.Session()
+    creds = session.get_credentials().get_frozen_credentials()
+    return (
+        f"CREATE OR REPLACE SECRET gold (TYPE s3, KEY_ID {_quote(creds.access_key)}, "
+        f"SECRET {_quote(creds.secret_key)}, SESSION_TOKEN {_quote(creds.token or '')}, "
+        f"REGION {_quote(session.region_name or 'us-east-1')})"
+    )
+
+
+class GoldTables:
+    def __init__(self, root: str | None) -> None:
+        self.root = root.rstrip("/") if root else None
+
+    def _connect(self) -> duckdb.DuckDBPyConnection:
+        con = duckdb.connect()
+        if self.root and self.root.startswith("s3://"):
+            con.execute("LOAD httpfs")  # installed in the image (api/Dockerfile)
+            con.execute(_s3_secret())
+        return con
+
+    def _row(
+        self, con: duckdb.DuckDBPyConnection, table: str, loan_id: str, release: str
+    ) -> dict[str, Any] | None:
+        files = _quote(f"{self.root}/{table}/release={release}/*.parquet")
+        result = con.execute(
+            f"SELECT * FROM read_parquet({files}, hive_partitioning = false) WHERE loan_id = ?",  # noqa: S608
+            [loan_id],
+        )
+        names = [d[0] for d in result.description]
+        row = result.fetchone()
+        return dict(zip(names, row, strict=True)) if row else None
+
+    def loan(self, loan_id: str, release: str, with_outcome: bool) -> tuple[dict | None, dict | None]:
+        """The loan's ``loan_snapshots`` row and, when ``with_outcome``, its ``loan_outcomes`` row at
+        ``release``. (None, None) when no gold root is set or the read fails; the failure is logged."""
+        if not self.root:
+            return None, None
+        try:
+            con = self._connect()
+            try:
+                snapshot = self._row(con, SNAPSHOTS, loan_id, release)
+                outcome = self._row(con, OUTCOMES, loan_id, release) if with_outcome else None
+            finally:
+                con.close()
+        except Exception as exc:  # S3, credentials or a missing partition: the detail goes out without it
+            log.warning("gold read for %s at %s failed: %s", loan_id, release, exc)
+            return None, None
+        return snapshot, outcome

@@ -15,6 +15,7 @@ from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
 from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
+from loansight_api.gold import GoldTables
 from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
 from loansight_api.lists import ListFilters, read_movement, read_summary, read_watchlist, watchlist_csv
@@ -87,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     state = ServingState(settings, **app.state.serving_options)
     app.state.serving = state
+    app.state.gold = GoldTables(settings.gold_root)
     guidance = GuidanceState(settings, state.s3)
     app.state.guidance = guidance
     # The agents behind /ask and /explain; loansight_ai's routes find them in app.state.ai.
@@ -165,12 +167,14 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     )
     def get_loan(
         loan_id: str,
+        request: Request,
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
     ) -> LoanDetail:
         p = live.pointer
         models = {r.release: r.model_version for r in live.releases}
-        detail = read_loan(live.cursor(), loan_id, release, p.live_release, p.served_releases, models)
+        gold = request.app.state.gold
+        detail = read_loan(live.cursor(), gold, loan_id, release, p.live_release, p.served_releases, models)
         if detail is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"no loan {loan_id} was acquired from 2019 Q1 onward"

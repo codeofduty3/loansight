@@ -6,8 +6,9 @@ The file serves 2025-09 (outcomes complete) and 2025-12 (live); L10-L42 are on t
 
 from datetime import date
 
+import duckdb
 import pytest
-from conftest import build_serving
+from conftest import build_serving, insert
 from fastapi.testclient import TestClient
 
 from loansight_api.config import get_settings
@@ -39,11 +40,41 @@ def _details(con) -> None:
         )
 
 
+def write_gold(root) -> None:
+    """U1's rows in a local gold folder, laid out as in S3: {table}/release=YYYY-MM/*.parquet."""
+    con = duckdb.connect()
+    for table in ("loan_snapshots", "loan_outcomes"):
+        con.execute(GOLD_TABLES[table].duckdb_ddl())
+    for month in (date(2025, 9, 1), date(2025, 12, 1)):
+        insert(con, "loan_snapshots", loan_id="U1", release_month=month, channel="R", property_state="NY")
+        insert(
+            con,
+            "loan_outcomes",
+            loan_id="U1",
+            release_month=month,
+            default_next_12m=True,
+            outcome="defaulted",
+            outcome_month=date(2026, 2, 1),
+            outcome_status="complete",
+        )
+    for table in ("loan_snapshots", "loan_outcomes"):
+        for release in ("2025-09", "2025-12"):
+            folder = root / table / f"release={release}"
+            folder.mkdir(parents=True)
+            con.execute(
+                f"COPY (SELECT * FROM {table} WHERE release_month = DATE '{release}-01') "
+                f"TO '{folder / 'part-00000.parquet'}' (FORMAT parquet)"
+            )
+    con.close()
+
+
 @pytest.fixture
 def loans(env, tmp_path, api_key):
     root = tmp_path / "loans"
     build_serving(root, ["2025-09", "2025-12"], complete=("2025-09",), extra=_details)
     env.setenv("LOANSIGHT_SERVING_POINTER", str(root / "serving" / "current.json"))
+    write_gold(tmp_path / "gold")
+    env.setenv("LOANSIGHT_GOLD_ROOT", str(tmp_path / "gold"))
     get_settings.cache_clear()
     with TestClient(create_app(), headers={"X-API-Key": api_key}) as c:
         yield c
@@ -98,11 +129,31 @@ def test_loan_that_left_the_book_shows_its_last_release(loans):
     assert body["flag"]["tier"] == 1
 
 
-def test_loan_not_on_the_list(loans):
+def test_loan_not_on_the_list_is_read_from_gold(loans):
     body = loans.get("/loans/U1").json()
     assert (body["status"], body["as_of_release"], body["on_list"]) == ("active", "2025-12", False)
-    assert not {"snapshot", "flag", "score", "outcome", "payment_history"} & set(body)
+    assert set(GOLD_TABLES["loan_snapshots"].names) < set(body["snapshot"])
+    assert (body["snapshot"]["property_state"], body["snapshot"]["channel_label"]) == ("NY", "Retail")
+    # Only payment-trouble loans have flags and scores; the payment history is in silver.
+    assert not {"flag", "score", "outcome", "payment_history"} & set(body)
     assert [p["on_list"] for p in body["release_history"]] == [False, False]
+    past = loans.get("/loans/U1?release=2025-09").json()
+    assert past["outcome"] == {
+        "default_next_12m": True,
+        "outcome": "defaulted",
+        "outcome_month": "2026-02-01",
+        "outcome_status": "complete",
+    }
+
+
+def test_loan_not_in_gold_returns_its_status(loans, env):
+    """A failed gold read (here: no partition for the release) leaves out the snapshot, not the loan."""
+    env.setenv("LOANSIGHT_GOLD_ROOT", "/nonexistent/gold")
+    get_settings.cache_clear()
+    with TestClient(create_app(), headers=loans.headers) as c:
+        body = c.get("/loans/U1").json()
+    assert (body["status"], body["on_list"]) == ("active", False)
+    assert "snapshot" not in body
 
 
 def test_loan_not_yet_acquired(loans):

@@ -36,6 +36,9 @@ def ai_settings(settings: Settings, serving_pointer: Path, rag_dir: Path) -> AIS
         serving_pointer=serving_pointer.resolve(),
         groq_api_key=_secret(settings.groq_api_key),
         openrouter_api_key=_secret(settings.openrouter_api_key),
+        # LOANSIGHT_GOLD_ROOT is the API's (/loans reads gold in S3); the agents' MCP server can't read
+        # S3, so it must not pick the variable up from the environment.
+        gold_root=None,
     )
 
 
