@@ -46,7 +46,7 @@ ENV SPARK_HOME=/opt/spark \
     PYSPARK_PYTHON=python \
     SPARK_WORKER_DIR=/tmp/spark-work \
     SPARK_LOCAL_DIRS=/tmp/spark-local \
-    PYTHONPATH=/opt/airflow/src:/opt/airflow/common:/opt/airflow/ai
+    PYTHONPATH=/opt/airflow/src:/opt/airflow/common:/opt/airflow/ai:/opt/airflow/risk
 USER airflow
 
 # The code, last so a code change doesn't rebuild the layers above.
@@ -54,6 +54,9 @@ COPY --chown=airflow:0 common/loansight_common /opt/airflow/common/loansight_com
 # Only the ai package source: daily_run's rag_refresh imports loansight_ai.rag
 # (its LLM modules are never imported here, so their dependencies aren't installed).
 COPY --chown=airflow:0 ai/loansight_ai /opt/airflow/ai/loansight_ai
+# Only the risk package source: the D7 risk tasks import loansight_risk
+# (its analysis/ scripts are never imported here).
+COPY --chown=airflow:0 risk/loansight_risk /opt/airflow/risk/loansight_risk
 COPY --chown=airflow:0 pipeline/src /opt/airflow/src
 COPY --chown=airflow:0 pipeline/spark_jobs /opt/airflow/spark_jobs
 COPY --chown=airflow:0 pipeline/dags /opt/airflow/dags

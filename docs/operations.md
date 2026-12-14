@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow when the rest of #19 wires the R2 and R5 functions in); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -466,7 +466,7 @@ the live API, MinIO standing in for S3 on a local machine):**
 
 ## Backfill
 
-One-time load of the full history (proposal 5.3, "Backfill"). This section explains the two steps and records how long they take. To run them on AWS, follow [First run on AWS](#first-run-on-aws), which has every command in order. The Fannie Mae
+One-time load of the full history (proposal 5.3, "Backfill"). This section explains the four steps — silver, gold, the risk tables, the serving file — and records how long they take. To run them on AWS, follow [First run on AWS](#first-run-on-aws), which has every command in order. The Fannie Mae
 API only offers the latest release, so step 1 is a normal
 [`fannie_release`](../pipeline/dags/fannie_release.py) run: it downloads all
 30 quarterly zips of the live release and loads silver. Step 2 triggers the
@@ -488,6 +488,43 @@ task times; on AWS, from the scheduler's lines in CloudWatch Logs
 
 The AWS run is written up in full, with resource use and cost, in the
 [backfill run report](backfill-aws-report.md).
+
+### Steps 3 and 4: the risk tables and the serving file
+
+Once every release's gold exists, steps 3 and 4 run as one DAG,
+[`risk_backfill`](../pipeline/dags/risk_backfill.py) (D7). It must walk the
+releases oldest first — each retrain reads the model versions the releases
+before it wrote — so the releases run inside one task, not as separate
+triggers. For each release from `start_release` (default `2022-03`, the first
+served release) to `end_release` (default: the newest gold release) it runs
+the five risk tasks of [A new Fannie Mae release](#a-new-fannie-mae-release)
+step 6, skipping any release whose `gold/fairness_report/release=<t>/` already
+exists — so after a failure, trigger it again and it resumes. Step 4 is its
+last task: one `export_serving` for the newest release, which serves every
+release at once. It has not run yet; its durations land here after the first
+run.
+
+1. **Instance.** With `af` set up ([First run on AWS](#first-run-on-aws), step 9):
+
+   ```bash
+   af dags trigger risk_backfill -r risk-backfill-1
+   ```
+
+   For a different range: `af dags trigger risk_backfill -r risk-2022 -c '{"start_release": "2022-03", "end_release": "2023-12"}'` (then no export runs against a partial range's last release unless it is the newest).
+
+2. **Laptop.** Check the result: one folder per served release and the pointer.
+
+   ```bash
+   aws s3 ls s3://damg7245-codeofduty3/loansight/gold/fairness_report/ && aws s3 cp s3://damg7245-codeofduty3/loansight/serving/current.json -
+   ```
+
+   It worked if `fairness_report` lists `release=2022-03/` through the newest release and `current.json` names `serving/<newest>/loansight.duckdb` with its SHA-256 and `served_releases`.
+
+3. **Laptop.** One-off, not part of any DAG (R4, #23): put the design check's 112-row result in gold, from the repository root (done Dec 14 2026). `export_serving` copies it into the serving file (`design_check`, in the contract since U2, `SCHEMA_VERSION` 5), so this upload must exist before the first export.
+
+   ```bash
+   python -c "import duckdb; duckdb.sql(\"COPY (SELECT * FROM read_csv('risk/analysis/design_check_full/design_check.csv')) TO 'design_check.parquet' (FORMAT parquet)\")" && aws s3 cp design_check.parquet s3://damg7245-codeofduty3/loansight/gold/design_check/design_check.parquet && rm design_check.parquet
+   ```
 
 Lessons from the backfills, for whoever runs the next one:
 
@@ -532,7 +569,7 @@ Where it differs from the proposal:
 
 | Proposal | As built | Why |
 |---|---|---|
-| Backfill steps 2–4 build gold, risk scores and the serving export per release | The `release` param runs only `build_gold`; risk and export wire in behind it in the rest of #19 | The risk functions (R2 #21, R5 #24) did not exist when the backfill ran; they are built now, but no task calls them and `export_serving` doesn't exist yet |
+| Backfill steps 2–4 build gold, risk scores and the serving export per release | Step 2's `release` param runs only `build_gold`; steps 3 and 4 are the separate `risk_backfill` DAG, which walks the releases oldest first in one task and exports once at the end | Model versions build walk-forward — each retrain reads the registry rows earlier releases wrote — and one serving file covers every release, so per-release param runs can't order or end it |
 | A scheduled run ends at silver | Since D7, a detect run continues into gold for the new release (`build_gold_auto`); only the historical replay is per-release by hand | One DAG run goes from a new release to its gold tables with nobody triggering anything (#19) |
 
 ## A new Fannie Mae release
@@ -547,13 +584,15 @@ anything by hand; the per-release `release` param stays only for the
 
 | Step | What happens | Trigger or command | Check |
 |---|---|---|---|
-| 1 | The instance starts; the stack boots with it | By hand ([Start, connect and stop](#start-connect-and-stop)) until I2 (#39) adds the daily 06:00 UTC EventBridge schedule | `docker compose ps`: Airflow healthy |
+| 1 | The instance starts; the stack boots with it | By hand ([Start, connect and stop](#start-connect-and-stop)), or the daily 06:00 UTC EventBridge start once the schedule is turned on ([Daily schedule](#daily-schedule)) | `docker compose ps`: Airflow healthy |
 | 2 | `daily_run` triggers `fannie_release` and waits for it | Airflow, `@daily` | Both runs in the UI |
 | 3 | `detect_release` asks the API what release is live and compares it with `manifests/latest.json`. Same release (about 12 weeks in 13): the run ends here | — | Run `success` in about a minute; its log says "already ingested" |
 | 4 | New release: every quarter's zip downloads again (two at a time, ~20 min), silver reloads only the quarters whose data changed, `write_manifest` writes `manifests/r-<q>.json` and points `latest.json` at it | — | The manifest: every quarter `status: ok` |
 | 5 | `build_gold_auto` builds `gold/loan_snapshots/release=<t>` for the release's quarter-end month and refreshes `gold/loan_outcomes` for the four releases before it (~15 min) | Runs after the manifest — this is the step that was manual before D7 | `record_gold_auto` logs the snapshot rows; `gold/loan_snapshots/release=<t>/` exists |
-| 6 | `rag_refresh` downloads the Fannie Mae guides again, re-embeds only changed passages and syncs the index to `s3://…/loansight/rag/` | `daily_run`, beside step 2 | Task log: `changed`, `embedded`, `reused` |
-| 7 | `stop_instance` waits for other work to go quiet (a rescheduled sensor counts as idle), then stops the instance | `daily_run`, trigger rule `all_done` | The instance is `stopped` |
+| 6 | The risk tasks run the release through [model.md Section 9](model.md#9-pipeline-and-notebooks): `rules_and_tiers` (flags and tiers), `retrain_model` (refit, champion check, order checks; skips itself when the registry already has the release's row), `score_trouble_loans`, `build_watchlist` (also `list_movement`), `fairness_report`. Durations not measured yet: the first run records them here | Each after the one before it ([`risk_tasks.py`](../pipeline/src/loansight/risk_tasks.py)) | `gold/fairness_report/release=<t>/` exists; the registry has the release's row |
+| 7 | `export_serving` rebuilds the serving file for every served release, checks it against `SERVING_TABLES`, uploads `serving/<t>/loansight.duckdb`, then writes `serving/current.json` last and a record under `bronze/_manifests/serving/` | After `fairness_report` | `serving/current.json` names the release and the file's SHA-256 |
+| 8 | `rag_refresh` downloads the Fannie Mae guides again, re-embeds only changed passages and syncs the index to `s3://…/loansight/rag/` | `daily_run`, beside step 2 | Task log: `changed`, `embedded`, `reused` |
+| 9 | `stop_instance` waits for other work to go quiet (a rescheduled sensor counts as idle), then stops the instance | `daily_run`, trigger rule `all_done` | The instance is `stopped` |
 
 Where it differs from the proposal:
 
@@ -561,7 +600,6 @@ Where it differs from the proposal:
 |---|---|---|
 | A `weekly_run` controller | `daily_run`, every day | The team moved to a daily check for a new release (PR #99) |
 | `watch_glossary` watches the glossary for a new edition | Not built. A new edition is uploaded by hand to `s3://…/loansight/rag/raw/glossary.pdf`; the next `rag_refresh` re-embeds the fields that changed | The glossary's site answers scripts with HTTP 403 ([docs/agents.md](agents.md#guidance-index-rag)) |
-| The release run continues into risk scoring and `export_serving` | Gold is the last step so far; the risk tasks and the export wire in behind it in the rest of #19 | The risk functions (R2 #21, R5 #24) are built but not yet wired; `export_serving` doesn't exist yet |
 
 ## Rerunning a failed task
 
@@ -579,17 +617,13 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 | `build_gold_auto`, `build_gold` | Yes: gold writes to `gold/_tmp/<t>/` and swaps only after `dq_gold` passes | Clear it, or trigger a fresh param run: `af dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'` | `gold/loan_snapshots/release=<t>/` |
 | `record_gold_auto`, `record_gold` | Yes: reads the gold metrics file | Clear it | Task log: snapshot rows |
 | `cleanup_local` | Yes: removing what is already gone does nothing | Clear it | `landing/` and `staging/` empty on the shared volume |
+| `rules_and_tiers`, `score_trouble_loans`, `build_watchlist`, `fairness_report` | Yes: each deletes and rewrites its release's partition whole (`build_watchlist` writes `watchlist` and `list_movement`) | Clear it | The table's `release=<t>/` folder in S3 |
+| `retrain_model` | Yes: it skips itself when the registry already has the release's row, so a rerun after a success does nothing. To really retrain, delete that version's `gold/model_registry/<version>.parquet` and `models/<version>/` first | Clear it | The task log: `skipping`, or the new registry row |
+| `export_serving` | Yes: it rebuilds the file, checks it against `SERVING_TABLES`, uploads it, and writes `serving/current.json` last — a failed run leaves the old pointer standing | Clear it | `serving/current.json` carries the new SHA-256 |
 | `rag_refresh` | Yes: an unchanged build uploads nothing; a changed one uploads the pointer last | Clear it | `rag/current.json` in S3 |
 | `stop_instance` | Yes: stopping a stopped instance does nothing | Clear it | The instance is `stopped` |
 | `run_fannie_release` | **No**: clearing it triggers a second `fannie_release` run | Rerun the failed task inside `fannie_release` instead | — |
-
-## Rerunning a failed task
-
-_TODO (D7, #19): Which tasks are safe to rerun, and how. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
-
-| Task | Safe to rerun? | How | Check |
-|---|---|---|---|
-| _[`export_serving`]_ | _[Yes, it rewrites the file]_ | _[Clear the task in Airflow]_ | _[New `serving/current.json`]_ |
+| `run_risk_steps` (in `risk_backfill`) | Yes: it skips every release whose `gold/fairness_report/release=<t>/` already exists, so a new trigger resumes where the failed run stopped | Trigger `risk_backfill` again | The task log lists each release as `skipping` or run |
 
 ## Environments
 
