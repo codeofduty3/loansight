@@ -15,7 +15,6 @@ Analysts work the list in a Streamlit app. They can see why each loan was flagge
 | | |
 |---|---|
 | **App** | Production and staging links are added when they're deployed (issue I3) |
-| **API** | Staging: [staging-api.98-91-144-139.sslip.io/docs](https://staging-api.98-91-144-139.sslip.io/docs) (interactive docs; **Authorize** with the staging `X-API-Key` from [Secrets](docs/operations.md#secrets)) · [`/health`](https://staging-api.98-91-144-139.sslip.io/health) reports `down` until the pipeline writes the first serving file · Production: `api.98-91-144-139.sslip.io`, live after the first release to `main` |
 | **API spec** | [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · **This is the staging spec, the contract we are building against. It switches to the production link after release.** |
 | **Codelab** | [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) · [`docs/codelab.md`](docs/codelab.md) · **This is the staging Codelab, rebuilt from `docs/codelab.md` on every merge to `staging`. It switches to the production link after release.** |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
