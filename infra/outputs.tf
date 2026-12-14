@@ -13,6 +13,11 @@ output "ecr_repository_url" {
   value       = aws_ecr_repository.api.repository_url
 }
 
+output "app_repository_url" {
+  description = "Where deploy.yml pushes the Streamlit app image."
+  value       = aws_ecr_repository.app.repository_url
+}
+
 output "pipeline_repository_url" {
   description = "Where the pipeline image is pushed; the processing instance pulls it."
   value       = aws_ecr_repository.pipeline.repository_url
@@ -31,6 +36,11 @@ output "api_public_ip" {
 output "api_urls" {
   description = "The production and staging API, served by Caddy with HTTPS."
   value       = { for env, host in local.api_hosts : env => "https://${host}" }
+}
+
+output "app_urls" {
+  description = "The production and staging Streamlit apps, served by Caddy with HTTPS behind a password."
+  value       = { for env, host in local.app_hosts : env => "https://${host}" }
 }
 
 output "api_instance_id" {

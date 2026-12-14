@@ -1,5 +1,5 @@
-# Both images build from the repo root (api/Dockerfile, pipeline/docker/Dockerfile) and COPY only
-# what they need; this keeps the build context small.
+# The images build from the repo root (api/Dockerfile, app/Dockerfile, pipeline/docker/Dockerfile)
+# and COPY only what they need; this keeps the build context small.
 .git
 **/.venv
 **/.venv-*
@@ -15,3 +15,6 @@ pipeline/logs
 research
 docs
 tests/fixtures
+# The app's local secrets and its tests never go in the app image.
+**/.streamlit/secrets.toml
+app/tests

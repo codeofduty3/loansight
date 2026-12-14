@@ -392,7 +392,7 @@ Every response carries a `trace_id` (also in the `X-Trace-Id` header) that links
 
 ## 10. Deployment
 
-> **As built (I3, #40):** the API runs as two containers, staging and production, on the API instance (EC2) behind Caddy, not on Render, and its keys are in Parameter Store, not Render environment variables. See [Architecture: Environments](../docs/architecture.md#environments-staging-and-production) and [Operations: Secrets](../docs/operations.md#secrets). The plan below is kept as written.
+> **As built (I3, #40):** the API runs as two containers, staging and production, on the API instance (EC2) behind Caddy, not on Render, and its keys are in Parameter Store, not Render environment variables. The Streamlit app runs there too, one container per environment, not on Streamlit Community Cloud. See [Architecture: Environments](../docs/architecture.md#environments-staging-and-production) and [Operations: Secrets](../docs/operations.md#secrets). The plan below is kept as written.
 
 ```mermaid
 flowchart LR

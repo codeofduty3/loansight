@@ -17,12 +17,14 @@ mock_provider "aws" {
         "/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING", "/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER",
         "/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID", "/loansight/pipeline/AIRFLOW_CONN_AWS_DEFAULT",
         "/loansight/api/staging/LOANSIGHT_API_KEY", "/loansight/api/staging/GROQ_API_KEY", "/loansight/api/production/LOANSIGHT_API_KEY",
+        "/loansight/app/staging/GATE_PASSWORD_HASH", "/loansight/app/production/GATE_PASSWORD_HASH",
       ]
       types = [
         "SecureString", "SecureString", "SecureString", "String",
         "String", "String", "String", "String", "String",
         "String", "String", "String", "String",
         "SecureString", "SecureString", "SecureString",
+        "SecureString", "SecureString",
       ]
     }
   }

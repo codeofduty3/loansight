@@ -12,8 +12,8 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
 
 | Branch | What it is | Merges in by | Deploys to (issue I3) |
 |---|---|---|---|
-| `main` | Released work | PR from `staging` (or `hotfix/*`), merge commit | production API and Streamlit app `loansight` |
-| `staging` | Integration; every feature PR targets it | PR from a feature branch, squash merge | staging API and Streamlit app `loansight-staging` |
+| `main` | Released work | PR from `staging` (or `hotfix/*`), merge commit | production API and Streamlit app (`api-production`, `app-production` on the API instance) |
+| `staging` | Integration; every feature PR targets it | PR from a feature branch, squash merge | staging API and Streamlit app (`api-staging`, `app-staging` on the API instance) |
 | `<name>/<issue#>-<slug>` | One branch per issue, e.g. `julio/14-backfill` | none | none |
 
 - **Both branches are protected.** Every change arrives by a PR that passes **CI passed**. Into `staging`, its author merges it with no review. Into `main`, the PR must come from `staging` (or `hotfix/*`), review conversations must be resolved, and it needs Dany's approval; Dany, the only admin, can merge it without a review. On both: no direct pushes, no force-pushes or deletion, and the rules apply to admins too. Branches are deleted after merge.
@@ -707,6 +707,30 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [ ] Docs: the deploy, rollback (redeploy the previous image SHA) and secrets sections of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md)
 
 **Done when:** a merge to `staging` shows up on the staging app without manual steps.
+
+### I4 Streamlit app on the API instance ([#119](https://github.com/codeofduty3/loansight/issues/119))
+**Owner:** Dany · **Due:** Dec 16 · **Milestone:** M7 Deployment · **Labels:** P0, area:app, area:infra, area:ci · **Depends on:** I3
+
+**Goal:** the Streamlit app runs on the API instance next to the API, one container per environment, behind HTTPS and a password, and deploys from `deploy.yml` like the API.
+
+**Read first**
+- [`docs/operations.md`: Environments, Deploy, Secrets](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md#environments)
+- [`infra/templates/api-cloud-init.sh.tftpl`](https://github.com/codeofduty3/loansight/blob/staging/infra/templates/api-cloud-init.sh.tftpl): the instance's Compose stack, Caddyfile and `start.sh`
+- [`.github/workflows/deploy.yml`](https://github.com/codeofduty3/loansight/blob/staging/.github/workflows/deploy.yml): the `api` job to mirror
+- [AI spec 10. Deployment](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#10-deployment): planned Streamlit Community Cloud
+
+**Checklist**
+- [ ] `app/Dockerfile`: installs from `app/requirements.txt`, no secrets in the image; `secrets.toml` written on the instance from Parameter Store at start and mounted read-only
+- [ ] The app calls its environment's API over the instance's Docker network (`http://api-<environment>:8000`), so the API key never crosses the internet
+- [ ] Caddy: HTTPS for `app.<ip>.sslip.io` and `staging-app.<ip>.sslip.io`, WebSocket through the proxy
+- [ ] Access: the app must not be public. Caddy basic auth, password hash in Parameter Store, until `st.login` (Google OIDC) with an allowlist replaces it
+- [ ] `deploy.yml`: an `app` job that builds and pushes `loansight-app` to ECR and starts it through SSM when `app/` changes, with a health check (`/_stcore/health`) and rollback; production waits for the same approval as the API
+- [ ] Terraform: ECR repository, IAM, Parameter Store record; `make tf-check` passes
+- [ ] Memory: container limits; measure real use with `docker stats` on staging and record it with its date; if four containers don't fit in 4 GiB, propose the instance size
+- [ ] Keep the Community Cloud apps until the new staging app is confirmed working; turning them off is Dany's call
+- [ ] Docs: [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md#environments) Environments (with the measured memory), Deploy, Set up deploys, Rollback and Secrets; [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md#environments-staging-and-production) AWS resources and Environments; `app/README.md`; every other page that names Community Cloud. Format: [Writing a docs section](https://github.com/codeofduty3/loansight/blob/staging/docs/README.md#writing-a-docs-section).
+
+**Done when:** on staging, the app is served over HTTPS from the instance behind a password, talks to the staging API internally, redeploys on merge to `staging` with a health check and rollback, memory is measured and recorded, and `make lint links test-repo tf-check` pass.
 
 ## M8 Testing and release
 
