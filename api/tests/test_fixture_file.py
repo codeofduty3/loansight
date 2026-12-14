@@ -77,3 +77,13 @@ def test_fixture_lists(fixture_client, api_key):
         assert sum(g["on_list"] for g in groups) == page["total"]
     cells = fixture_client.get("/watchlist/movement", headers=h).json()["cells"]
     assert sum(c["loans"] for c in cells if c["to_status"].startswith("tier_")) == page["total"]
+
+
+def test_fixture_loan_detail(fixture_client, api_key):
+    """A listed loan on real data: its detail matches its list row, with 36 months of history."""
+    h = {"X-API-Key": api_key}
+    row = fixture_client.get("/watchlist", headers=h).json()["items"][0]
+    body = fixture_client.get(f"/loans/{row['loan_id']}", headers=h).json()
+    assert (body["status"], body["on_list"], body["flag"]["tier"]) == ("active", True, row["tier"])
+    assert len(body["payment_history"]) == 36
+    assert [p["release"] for p in body["release_history"]] == POINTER.served_releases

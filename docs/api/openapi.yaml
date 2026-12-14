@@ -60,7 +60,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/LoanDetail'}
         '404':
-          description: No loan with this ID was acquired from 2019 Q1 onward
+          description: No loan with this ID was acquired from 2019 Q1 onward, or the release is not served
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -599,7 +599,7 @@ components:
         acquisition_quarter: {type: string, examples: [2019Q1]}
         snapshot:
           type: object
-          description: All `loan_snapshots` columns, codes with their text labels
+          description: 'All `loan_snapshots` columns; each code column also has `{column}_label`, its text from `code_labels` (for example `channel` `R`, `channel_label` `Retail`)'
           additionalProperties: true
         flag: {$ref: '#/components/schemas/Flag'}
         score: {$ref: '#/components/schemas/Score'}
