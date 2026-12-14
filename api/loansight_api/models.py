@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -83,6 +83,60 @@ class Outcome(BaseModel):
     default_next_12m: bool | None = None
     outcome: Literal["defaulted", "prepaid", "other_exit", "active"]
     outcome_status: OutcomeStatus
+
+
+class Flag(BaseModel):
+    r1_30dpd: bool
+    r2_60dpd: bool
+    r3_late_12m: bool
+    r4_forbearance_6m: bool
+    payment_trouble: bool
+    tier: int | None
+    tier_reason: str | None
+
+
+class Score(BaseModel):
+    model_version: str | None
+    pd_calibrated: float
+    rank_in_tier: int
+    tier_loans: int
+    top_drivers: list[Driver]
+
+
+class HistoryMonth(BaseModel):
+    """A field the month has no value for (the month the loan leaves the book) is left out."""
+
+    month: str
+    months_delinquent: int | None = None
+    in_forbearance: bool | None = None
+    modified: bool | None = None
+    current_upb: float | None = None
+    current_interest_rate: float | None = None
+
+
+class ReleasePoint(BaseModel):
+    release: str
+    on_list: bool
+    tier: int | None
+    pd_calibrated: float | None
+
+
+class LoanDetail(BaseModel):
+    """Fields with no data are left unset, and so left out of the response."""
+
+    loan_id: str
+    release: str
+    data_as_of: str | None = None
+    status: Literal["active", "defaulted", "prepaid", "other_exit", "not_yet_acquired"]
+    as_of_release: str | None = None
+    on_list: bool
+    acquisition_quarter: str | None = None
+    snapshot: dict[str, Any] | None = None
+    flag: Flag | None = None
+    score: Score | None = None
+    outcome: Outcome | None = None
+    payment_history: list[HistoryMonth] | None = None
+    release_history: list[ReleasePoint] | None = None
 
 
 class WatchlistRow(BaseModel):
