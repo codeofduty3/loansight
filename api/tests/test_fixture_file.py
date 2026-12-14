@@ -87,3 +87,26 @@ def test_fixture_loan_detail(fixture_client, api_key):
     assert (body["status"], body["on_list"], body["flag"]["tier"]) == ("active", True, row["tier"])
     assert len(body["payment_history"]) == 36
     assert [p["release"] for p in body["release_history"]] == POINTER.served_releases
+
+
+def test_fixture_reports(fixture_client, api_key):
+    """Portfolio and fairness on real loans: every grouping adds up to the release's counts, and the
+    two HMDA groupings each cover the list and the queues in three bands."""
+    h = {"X-API-Key": api_key}
+    for r in fixture_client.get("/releases", headers=h).json():
+        for group_by in ("acq_year", "state", "msa"):
+            body = fixture_client.get(
+                f"/portfolio/summary?release={r['release']}&group_by={group_by}", headers=h
+            ).json()
+            totals = body["totals"]
+            counts = (totals["active_loans"], totals["trouble_loans"])
+            assert counts == (r["active_loans"], r["trouble_loans"])
+            assert totals["outcome_status"] == r["outcome_status"]
+            assert sum(g["trouble_loans"] for g in body["groups"]) == r["trouble_loans"]
+        for group_type in ("hmda_minority", "hmda_age62"):
+            path = f"/fairness?release={r['release']}&group_type={group_type}"
+            body = fixture_client.get(path, headers=h).json()
+            assert body["hmda_year"]
+            assert [(row["scope"], row["group_value"]) for row in body["rows"]] == [
+                (scope, band) for scope in ("list", "queue") for band in ("low", "middle", "high")
+            ]

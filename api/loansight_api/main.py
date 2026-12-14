@@ -23,16 +23,19 @@ from loansight_api.loans import read_loan
 from loansight_api.models import (
     Change,
     Error,
+    FairnessReport,
     FromStatus,
     Health,
     LoanDetail,
     ModelVersion,
     Movement,
+    PortfolioSummary,
     Release,
     WatchlistPage,
     WatchlistSummary,
 )
 from loansight_api.releases import read_registry
+from loansight_api.reports import read_fairness, read_portfolio
 from loansight_api.security import require_api_key
 from loansight_api.serving import ServingRelease, ServingState
 from loansight_common.releases import RELEASE_PATTERN
@@ -248,6 +251,38 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         release: Annotated[str, Depends(get_release)],
     ) -> Movement:
         return read_movement(live.cursor(), release)
+
+    @protected.get(
+        "/portfolio/summary",
+        tags=["Portfolio and fairness"],
+        operation_id="portfolioSummary",
+        response_model=PortfolioSummary,
+        responses={**RELEASE_NOT_FOUND, **SERVING_UNAVAILABLE},
+    )
+    def portfolio_summary(
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+        group_by: Literal["acq_year", "state", "msa"] = "acq_year",
+        acq_year: Annotated[int | None, Query(ge=2019)] = None,
+        state: Annotated[str | None, Query(pattern="^[A-Z]{2}$")] = None,
+    ) -> PortfolioSummary:
+        p = live.pointer
+        return read_portfolio(live.cursor(), release, p.live_release, group_by, acq_year, state)
+
+    @protected.get(
+        "/fairness",
+        tags=["Portfolio and fairness"],
+        operation_id="fairnessReport",
+        response_model=FairnessReport,
+        response_model_exclude_unset=True,
+        responses={**RELEASE_NOT_FOUND, **SERVING_UNAVAILABLE},
+    )
+    def fairness_report(
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+        group_type: Literal["state", "hmda_minority", "hmda_age62"] = "hmda_minority",
+    ) -> FairnessReport:
+        return read_fairness(live.cursor(), release, live.pointer.live_release, group_type)
 
     # POST /ask and POST /explain (issue P3), with the operationIds in docs/api/openapi.yaml.
     protected.include_router(agent_router)

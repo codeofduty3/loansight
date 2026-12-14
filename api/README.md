@@ -7,7 +7,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | Issue | What | State |
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement` and `/loans/{loan_id}` built (loans not on the list read from gold in S3); `/portfolio/summary`, `/fairness`, reviews and backups to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold in S3), `/portfolio/summary` and `/fairness` built; reviews and backups to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -30,6 +30,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
 | `lists.py` | What `/watchlist`, `/watchlist/summary` and `/watchlist/movement` return, read from the serving file |
 | `loans.py` | What `/loans/{loan_id}` returns, read from the serving file |
+| `reports.py` | What `/portfolio/summary` and `/fairness` return, read from the serving file |
 | `gold.py` | `GoldTables`: one loan's `loan_snapshots` and `loan_outcomes` rows from the gold tables, for a loan not on the list |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
@@ -115,6 +116,20 @@ One row per served release, newest first, built from the serving file when it lo
 Groups are sorted by `share_on_list`, highest first, then by `on_list`; `channel` and `purpose` groups, which have no share, by `on_list`.
 
 **`/watchlist/movement`** returns the release's `list_movement` rows in status order. `previous_release` is the quarter before, which the serving file may not serve: gold computes the movement from every quarter.
+
+## `/portfolio/summary` and `/fairness`
+
+Both read one release, with the same `release` rule, 404 and 422 as the list. `outcome_status` is the release's, as `/releases` gives it: `unknown` for the live release (the serving file stores `so_far` there), else `so_far` or `complete`.
+
+**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro) for each group of `group_by` (`acq_year`, `state` or `msa`), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
+
+| Field | From |
+|---|---|
+| `active_loans`, `total_upb`, `trouble_loans`, `loans_by_tier`, `defaults_next_12m` | Sums over the group's rows; `defaults_next_12m` is null for the live release |
+| `default_rate` | `defaults_next_12m` / `active_loans` |
+| `pd_p50`, `pd_p90`, `pd_p99` | Percentiles can't be added up, so they are computed again from the group's loans on the list (`watchlist.pd_calibrated`, with `quantile_cont` as the stored ones are); null when the group has no list loans or no model scored the release. On the S2 fixture this gives the stored values exactly for all 1,813 acquisition year × state × metro rows with list loans (checked 2026-12-14) |
+
+**`/fairness`** returns the release's `fairness_report` rows for one `group_type` (`hmda_minority` by default): the `list` rows, then the `queue` rows, states in code order and HMDA bands `low`, `middle`, `high`. `hmda_year` is the HMDA year of the release's band rows; it's left out if the release has none.
 
 ## `/loans/{loan_id}`
 
