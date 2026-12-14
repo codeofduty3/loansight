@@ -144,7 +144,7 @@ paths:
           schema: {type: string, enum: [state, acq_year, channel, purpose, msa]}
       responses:
         '200':
-          description: One row per group, sorted by share on the list
+          description: One row per group, sorted by share on the list (by `on_list` for `channel` and `purpose`)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/WatchlistSummary'}
@@ -660,11 +660,12 @@ components:
           items:
             type: object
             properties:
-              group: {type: string}
-              active_loans: {type: integer}
+              group: {type: string, description: 'The group''s value: a state, an acquisition year, a metro code, or a Fannie Mae code for `channel` and `purpose`, which the `/watchlist` filters take'}
+              label: {type: [string, 'null'], description: 'Text for a `channel` or `purpose` code, from `code_labels`; null for the other groupings'}
+              active_loans: {type: [integer, 'null'], description: 'Active loans in the group; null for `channel` and `purpose`, which `portfolio_summary` does not break down'}
               on_list: {type: integer}
-              share_on_list: {type: number}
-              share_change_points: {type: [number, 'null'], description: Change in share since the previous release, in percentage points}
+              share_on_list: {type: [number, 'null'], description: '`on_list` / `active_loans`, between 0 and 1; null when `active_loans` is'}
+              share_change_points: {type: [number, 'null'], description: 'Change in share since the quarter before, in percentage points; null when that quarter is not served'}
               by_tier:
                 type: object
                 properties:
@@ -673,7 +674,7 @@ components:
                   '3': {type: integer}
                   '4': {type: integer}
               new_this_release: {type: integer}
-              default_rate: {type: [number, 'null'], description: Past releases only}
+              default_rate: {type: [number, 'null'], description: 'Share of the group''s loans on the list that defaulted within 12 months (so far while the window is open); null for the live release'}
 
     Movement:
       type: object

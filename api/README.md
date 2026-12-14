@@ -7,7 +7,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | Issue | What | State |
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | Planned |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary` and `/watchlist/movement` built; `/loans/{loan_id}`, `/portfolio/summary`, `/fairness`, reviews and backups to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On the staging instance once `GROQ_API_KEY` and `LOANSIGHT_RAG_POINTER` are set there |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -28,6 +28,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `main.py` | The app, its routes, and the startup task that refreshes the serving file |
 | `serving.py` | `ServingState`: reads `serving/current.json`, fetches and checks the file it names, swaps it in |
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
+| `lists.py` | What `/watchlist`, `/watchlist/summary` and `/watchlist/movement` return, read from the serving file |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
 | `agents.py` | Builds the agents (`AIService` from `ai/`) from the API's settings: the serving pointer and guidance index they read, the LLM keys, `llm_calls` in the API's SQLite file |
@@ -46,7 +47,7 @@ The API always reads one serving file, the one `serving/current.json` names. It 
 
 6. With an `s3://` pointer, it writes `current.json` beside the downloaded file in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
 
-If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503 and `/releases` and `/model/registry` return 503.
+If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503, and so does every endpoint that reads the serving file.
 
 ## Guidance index
 
@@ -80,6 +81,36 @@ One row per served release, newest first, built from the serving file when it lo
 | `active_loans`, `trouble_loans` | Sums over the release's `portfolio_summary` rows |
 
 `/model/registry` returns every `model_registry` row, newest `trained_at` first, with the fields in the spec's `ModelVersion`, including the champion check (`holdout_top_defaults_model`, `holdout_top_defaults_current`) and the order check (`order_defaults_model`, `order_defaults_rule`, defaults in the first 50 of tiers 1–4).
+
+## The payment-trouble list
+
+`/watchlist`, `/watchlist/summary` and `/watchlist/movement` read one release: `release` when it is given, the live release otherwise. A release that isn't in `served_releases` returns 404; a value that isn't a quarter-end `YYYY-MM` returns 422.
+
+**`/watchlist`** joins `watchlist` (rank, tier, order) to `listed_loans` (the loan's details) and returns the loans in `rank` order, 100 a page, or every matching loan with `format=csv`.
+
+| Field or filter | From |
+|---|---|
+| `state`, `acq_year`, `channel`, `purpose`, `msa` | `listed_loans` `property_state`, the year of `acquisition_quarter`, `channel`, `loan_purpose`, `msa`. `channel` and `purpose` take Fannie Mae codes (`R`, `P`), as `/watchlist/summary` returns them |
+| `change`, `from_status` | `watchlist.change_since_previous`; `from_status` is `not_listed` when `previous_tier` is null, else `tier_{previous_tier}` |
+| `top_drivers` | `listed_loans.top_drivers`, each with a `label` built from the loan's own value, in the agents' wording (`driver_label` in [`ai/loansight_ai/mcp_server/labels.py`](../ai/loansight_ai/mcp_server/labels.py)) |
+| `last_late_month` | The release month minus `months_since_last_late`; null when `ever_late_3y` is false |
+| `outcome` | `listed_loans` `default_next_12m`, `outcome`, `outcome_status`; left out for the live release, whose 12-month window hasn't started |
+| `tier_order` | Each tier's `order_source` in the release's `watchlist` |
+| CSV | The same fields, one line per loan; `top_drivers` as their labels joined with `; ` |
+
+**`/watchlist/summary`** counts the release's list per group:
+
+| Field | From |
+|---|---|
+| `group`, `label` | The group's value; for `channel` and `purpose` the code, with its text from `code_labels` in `label` (null for the other groupings) |
+| `on_list`, `by_tier`, `new_this_release` | The group's loans on the list, per tier, and those with `change_since_previous` `new` |
+| `active_loans`, `share_on_list` | `portfolio_summary.active_loans` summed over the group, and `on_list` / `active_loans`. Null for `channel` and `purpose`: `portfolio_summary` is broken down only by acquisition year, state and metro |
+| `share_change_points` | (share now − share at the quarter before) × 100; null when the serving file doesn't serve that quarter, or the share is null |
+| `default_rate` | Of the group's loans on the list, the share with `default_next_12m` true (so far while the window is open); null for the live release |
+
+Groups are sorted by `share_on_list`, highest first, then by `on_list`; `channel` and `purpose` groups, which have no share, by `on_list`.
+
+**`/watchlist/movement`** returns the release's `list_movement` rows in status order. `previous_release` is the quarter before, which the serving file may not serve: gold computes the movement from every quarter.
 
 ## Settings
 
