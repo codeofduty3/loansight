@@ -344,6 +344,42 @@ def order_check_text(model: dict) -> str:
     return " · ".join(parts)
 
 
+def rule0_verdict(body: dict | None) -> dict | None:
+    """The rule-0 verdict the card shows: the confirmation on the loans outside the development sample.
+
+    When the rows hold more than one model specification, the one whose first 50s by the model held the
+    most defaults: R4's input decision (``risk/loansight_risk/design_check.py``, ``input_decision``),
+    which keeps ``L43`` over ``L_trouble_v2``. None when there is no confirmation yet.
+    """
+    verdicts = [v for v in (body or {}).get("verdicts", []) if v["population"] == "outside_sample"]
+    return max(verdicts, key=lambda v: v["defaults_model"], default=None)
+
+
+def rule0_text(verdict: dict, body: dict) -> str:
+    """The card's caption: what was compared, the result and its interval, and the other specs."""
+    text = (
+        f"Loans outside the development sample, {verdict['releases']} releases "
+        f"({release_label(verdict['first_release'])} to {release_label(verdict['last_release'])}), "
+        f"model {verdict['model_name']}: each tier's first {verdict['queue_size']} by the chosen order held "
+        f"{verdict['defaults_chosen']:,} defaults, against {verdict['defaults_rule']:,} by the r2 rule order "
+        f"(95% interval {verdict['interval_low']:+,.0f} to {verdict['interval_high']:+,.0f})."
+    )
+    if not verdict["confirmed"]:
+        text += " The interval is not above zero, so every tier uses the rule order."
+    others = [
+        v
+        for v in body.get("verdicts", [])
+        if v["population"] == "outside_sample" and v["model_name"] != verdict["model_name"]
+    ]
+    for v in others:
+        text += (
+            f" {verdict['model_name']} was kept over {v['model_name']}: "
+            f"{verdict['defaults_model']:,} defaults in the first {verdict['queue_size']}s by the model, "
+            f"against {v['defaults_model']:,}."
+        )
+    return text
+
+
 # Ask LoanSight
 
 ROUTE_LABELS = {

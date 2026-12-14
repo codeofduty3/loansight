@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 FIRST_SERVED_RELEASE = "2022-03"
@@ -764,6 +764,7 @@ SERVING_TABLES: dict[str, Table] = {
         ),
         _serving_copy(FAIRNESS_REPORT),
         _serving_copy(MODEL_REGISTRY),
+        _serving_copy(DESIGN_CHECK),
         LISTED_LOANS,
         LOAN_HISTORY,
         PORTFOLIO_SUMMARY,

@@ -15,6 +15,7 @@ from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
 from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
+from loansight_api.design_check import read_design_check
 from loansight_api.gold import GoldTables
 from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
@@ -22,6 +23,7 @@ from loansight_api.lists import ListFilters, read_movement, read_summary, read_w
 from loansight_api.loans import read_loan
 from loansight_api.models import (
     Change,
+    DesignCheck,
     Error,
     FairnessReport,
     FromStatus,
@@ -164,6 +166,16 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     )
     def model_registry(live: Annotated[ServingRelease, Depends(get_live)]) -> list[ModelVersion]:
         return read_registry(live.cursor())
+
+    @protected.get(
+        "/model/design-check",
+        tags=["Releases and model"],
+        operation_id="designCheck",
+        response_model=DesignCheck,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def design_check(live: Annotated[ServingRelease, Depends(get_live)]) -> DesignCheck:
+        return read_design_check(live.cursor())
 
     @protected.get(
         "/loans/{loan_id}",

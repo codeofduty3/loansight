@@ -131,6 +131,9 @@ class LoanSightClient:
     def model_registry(self) -> list[dict]:
         return self.get("/model/registry")
 
+    def design_check(self) -> dict:
+        return self.get("/model/design-check")
+
     # Agents
 
     def explain(self, loan_id: str, release: str | None = None) -> dict:

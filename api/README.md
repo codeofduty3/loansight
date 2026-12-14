@@ -7,6 +7,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | Issue | What | State |
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
+| U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue` and `POST /watchlist/{loan_id}/review` built (reviews in SQLite); `/reviews` and the S3 backups to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
@@ -28,6 +29,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `main.py` | The app, its routes, and the startup task that refreshes the serving file |
 | `serving.py` | `ServingState`: reads `serving/current.json`, fetches and checks the file it names, swaps it in |
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
+| `design_check.py` | What `/model/design-check` returns: the `design_check` rows and the rule-0 verdicts recomputed from them |
 | `lists.py` | What `/watchlist`, `/watchlist/summary` and `/watchlist/movement` return, read from the serving file |
 | `loans.py` | What `/loans/{loan_id}` returns, read from the serving file |
 | `reports.py` | What `/portfolio/summary` and `/fairness` return, read from the serving file |
@@ -88,6 +90,8 @@ One row per served release, newest first, built from the serving file when it lo
 | `active_loans`, `trouble_loans` | Sums over the release's `portfolio_summary` rows |
 
 `/model/registry` returns every `model_registry` row, newest `trained_at` first, with the fields in the spec's `ModelVersion`, including the champion check (`holdout_top_defaults_model`, `holdout_top_defaults_current`) and the order check (`order_defaults_model`, `order_defaults_rule`, defaults in the first 50 of tiers 1–4).
+
+`/model/design-check` returns every `design_check` row (decision rule 0, R4), ordered by population, model specification, release and tier, and one verdict per population and specification, recomputed from the rows with the definitions of `risk/loansight_risk/design_check.py` (`verdict`, `interval`). The API doesn't install `loansight_risk`, so `design_check.py` repeats the interval: chosen minus rule defaults summed over the releases and tiers, 95% bootstrap interval resampling, within each release and tier, the loans in one queue but not the other (2,000 binomial draws, seed 0, numpy 2.3.5 as in `risk/`). `confirmed` is true when the chosen orders hold more defaults and the interval's low end is above zero. On R4's 112 rows, `tests/test_design_check.py` gets R4's report: `L43` on the loans outside the sample, 1,514 defaults against 1,174 (+340, +285 to +396). Both lists are empty until `export_serving` copies the rows.
 
 ## The payment-trouble list
 

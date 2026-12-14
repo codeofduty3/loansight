@@ -65,6 +65,15 @@ def test_fixture_registry(fixture_client, api_key):
         assert len(r["order_defaults_model"]) == len(r["order_defaults_rule"]) == 4
 
 
+def test_fixture_design_check_is_r4s_confirmation(fixture_client, api_key):
+    """The fixture carries R4's real rule-0 rows (tests/fixtures/README.md)."""
+    body = fixture_client.get("/model/design-check", headers={"X-API-Key": api_key}).json()
+    assert len(body["rows"]) == 112
+    l43 = next(v for v in body["verdicts"] if (v["population"], v["model_name"]) == ("outside_sample", "L43"))
+    assert (l43["confirmed"], l43["difference"]) == (True, 340)
+    assert (round(l43["interval_low"]), round(l43["interval_high"])) == (285, 396)
+
+
 def test_fixture_lists(fixture_client, api_key):
     """The list endpoints on real loans: every loan on one list page set, the summaries add up to it."""
     h = {"X-API-Key": api_key}

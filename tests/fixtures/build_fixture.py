@@ -20,6 +20,8 @@ What is real and what is not:
 - Not real: the probabilities come from ``COEFFICIENTS`` below, a fixed formula on the
   payment-trouble loans, not the R2 model; which tiers the model orders is fixed in
   ``ORDER_SOURCE``, not an order check; and the ``model_registry`` metrics are placeholders.
+- Real but not from the sample: ``design_check`` holds R4's rule-0 rows on the loans outside the
+  sample, read from ``risk/analysis/design_check_full/design_check.csv``.
   The loans are not a random sample either: loans with payment trouble are oversampled so every
   tier has at least 50 loans and its review queue can fill.
 """
@@ -43,6 +45,10 @@ HERE = Path(__file__).resolve().parent
 # Imported from the source tree so the fixture build doesn't need the risk package's dependencies.
 sys.path.insert(0, str(HERE.parents[1] / "risk"))
 from loansight_risk import fairness, rules, watchlist  # noqa: E402
+
+# R4's rule-0 rows (decision rule 0 on the loans outside the sample, 2026-12-14): real results, not
+# fixture data, so the Releases and model page shows the verdict the design was confirmed on.
+DESIGN_CHECK_CSV = HERE.parents[1] / "risk" / "analysis" / "design_check_full" / "design_check.csv"
 
 OUT_DB = HERE / "loansight_fixture.duckdb"
 OUT_POINTER = HERE / "serving" / "current.json"
@@ -630,6 +636,7 @@ def write_file(con: duckdb.DuckDBPyConnection) -> None:
         " AND release_month IN (SELECT release_month FROM served)",
         "fairness_report": "SELECT * FROM s_fairness_report",
         "model_registry": model_registry_select(),
+        "design_check": f"SELECT * FROM read_csv('{DESIGN_CHECK_CSV}', header = true)",
         "listed_loans": "SELECT * FROM s_listed_loans",
         "loan_history": "SELECT * FROM s_loan_history",
         "portfolio_summary": "SELECT * FROM s_portfolio_summary",
