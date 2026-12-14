@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     serving_refresh_seconds: float = Field(900, gt=0)
     # Where a serving file downloaded from S3 is kept, one file per SHA-256.
     serving_cache_dir: str = "data/serving"
+    # rag/current.json, the guidance index the agents cite (issue P3): a local path, relative to api/,
+    # or an s3:// URI. The default is the index `ai/` builds locally. An s3:// index is downloaded
+    # beside the SQLite file, in ai/rag/, and read again with the serving pointer.
+    rag_pointer: str = "../ai/var/rag/current.json"
     # Bucket /health checks. Left unset, an s3:// pointer's bucket is used; with a local pointer
     # and no bucket, /health leaves out `s3`.
     s3_bucket: str | None = None

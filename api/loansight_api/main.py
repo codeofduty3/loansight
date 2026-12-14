@@ -15,6 +15,7 @@ from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
 from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
+from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
 from loansight_api.models import Error, Health, ModelVersion, Release
 from loansight_api.releases import read_registry
@@ -36,10 +37,11 @@ def get_live(state: Annotated[ServingState, Depends(get_state)]) -> ServingRelea
     return live
 
 
-async def _refresh_forever(state: ServingState, every: float) -> None:
+async def _refresh_forever(state: ServingState, guidance: GuidanceState, every: float) -> None:
     while True:
         await asyncio.sleep(every)
         await asyncio.to_thread(state.refresh)
+        await asyncio.to_thread(guidance.refresh)
 
 
 @contextlib.asynccontextmanager
@@ -47,10 +49,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     state = ServingState(settings, **app.state.serving_options)
     app.state.serving = state
+    guidance = GuidanceState(settings, state.s3)
+    app.state.guidance = guidance
     # The agents behind /ask and /explain; loansight_ai's routes find them in app.state.ai.
-    app.state.ai = build_agents(settings, state.agents_pointer, llm=app.state.agents_llm)
+    app.state.ai = build_agents(settings, state.agents_pointer, guidance.agents_dir, llm=app.state.agents_llm)
     await asyncio.to_thread(state.refresh)
-    task = asyncio.create_task(_refresh_forever(state, settings.serving_refresh_seconds))
+    await asyncio.to_thread(guidance.refresh)
+    task = asyncio.create_task(_refresh_forever(state, guidance, settings.serving_refresh_seconds))
     try:
         yield
     finally:

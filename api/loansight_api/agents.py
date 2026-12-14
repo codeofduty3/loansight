@@ -3,9 +3,9 @@
 The routes are ``loansight_ai.api.routes.router``, mounted on the protected router in ``main.py``. The
 agents read data only through the MCP server (``loansight-data``), a child process started on the first
 agent request, so the API starts even when no serving file is loaded yet. The MCP server reads the
-serving file this API has loaded (``ServingState.agents_pointer``). Each LLM call goes to ``llm_calls`` in
-the API's SQLite file (``LOANSIGHT_SQLITE_PATH``); the agents' tool-call log and the guidance index are
-kept in ``ai/`` beside it.
+serving file this API has loaded (``ServingState.agents_pointer``) and the guidance index in
+``GuidanceState.agents_dir``. Each LLM call goes to ``llm_calls`` in the API's SQLite file
+(``LOANSIGHT_SQLITE_PATH``); the agents' tool-call log is kept in ``ai/`` beside it.
 """
 
 from __future__ import annotations
@@ -28,21 +28,22 @@ def _secret(value: SecretStr | None) -> str | None:
     return value.get_secret_value() if value is not None else None
 
 
-def ai_settings(settings: Settings, serving_pointer: Path) -> AISettings:
+def ai_settings(settings: Settings, serving_pointer: Path, rag_dir: Path) -> AISettings:
     """The ``loansight_ai`` settings for the agents in this API, from the API's own settings."""
-    data = Path(settings.sqlite_path).resolve().parent / "ai"
     return AISettings(
-        var_dir=data,
-        rag_dir=data / "rag",
+        var_dir=Path(settings.sqlite_path).resolve().parent / "ai",
+        rag_dir=rag_dir,
         serving_pointer=serving_pointer.resolve(),
         groq_api_key=_secret(settings.groq_api_key),
         openrouter_api_key=_secret(settings.openrouter_api_key),
     )
 
 
-def build_agents(settings: Settings, serving_pointer: Path, llm: LLMClient | None = None) -> AIService:
+def build_agents(
+    settings: Settings, serving_pointer: Path, rag_dir: Path, llm: LLMClient | None = None
+) -> AIService:
     """``llm`` replaces the LiteLLM gateway in tests (recorded responses)."""
-    s = ai_settings(settings, serving_pointer)
+    s = ai_settings(settings, serving_pointer, rag_dir)
     if llm is None:
         try:
             store = CallStore(Path(settings.sqlite_path))

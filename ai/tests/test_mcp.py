@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -215,6 +216,19 @@ def test_hot_reload_on_a_new_serving_file(tmp_path, same_path):
     assert after != before
     assert after == pointer.sha256
     assert svc.code_labels()["channel"]["B"] == "Broker"
+
+
+def test_a_new_guidance_index_is_used_on_the_next_search(tmp_path):
+    """The API downloads a new index version and rewrites rag/current.json (issue P3): the next search
+    uses it, without a restart."""
+    settings = build_environment(tmp_path)
+    svc = DataService(settings, embedder=HashEmbedder())
+    assert svc.search_guidance("forbearance")["corpus_version"] == "test"
+    rag = settings.rag_dir
+    shutil.copytree(rag / "test", rag / "test2")
+    pointer = json.loads((rag / "current.json").read_text())
+    (rag / "current.json").write_text(json.dumps({**pointer, "corpus_version": "test2", "dir": "test2"}))
+    assert svc.search_guidance("forbearance")["corpus_version"] == "test2"
 
 
 def test_file_that_does_not_match_the_pointer_is_refused(tmp_path):
