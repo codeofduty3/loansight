@@ -141,7 +141,7 @@ class AgentState(TypedDict, total=False):
     passages: list[dict]
     explanation: dict | None  # RiskExplanation fields: narrative, driver_explanations, caveats
     template: bool
-    confidence: str
+    confidence: str | None  # the answering LLM's own grade; low sets needs_review (openapi.yaml)
     explain_problems: list[str]
     explain_rewrites: int
 
@@ -385,12 +385,13 @@ class LoanSightAgents:
                 "status": "fallback",
                 "fallback_used": True,
                 "grounded": None,
+                "confidence": None,
                 "answer": "Query results are below; the summary is unavailable because the language model "
                 "could not be reached.",
                 "warnings": _warn(state, str(e)),
             }
         text = n.answer + (f" {n.caveats}" if n.caveats else "")
-        return {"next": "check_narrative", "answer": text}
+        return {"next": "check_narrative", "answer": text, "confidence": n.confidence}
 
     async def check_narrative(self, state: AgentState) -> AgentState:
         r = state["sql_result"]
@@ -417,6 +418,7 @@ class LoanSightAgents:
             "status": "fallback",
             "fallback_used": True,
             "grounded": False,
+            "confidence": None,
             "answer": "Query results are below. The generated summary was withheld because it failed the "
             "grounding check.",
             "warnings": _warn(state, "; ".join(chk.problems)),

@@ -53,6 +53,12 @@ def _log(endpoint: str, trace_id: str, t0: float, **fields: Any) -> float:
     return ms
 
 
+def _needs_review(s: dict) -> bool | None:
+    """``needs_review`` (openapi.yaml): the LLM that wrote the answer graded it low-confidence, in the same
+    call. None when no LLM answer is shown (a template, the rows alone, a refusal)."""
+    return None if s.get("confidence") is None else s["confidence"] == "low"
+
+
 async def _run_agent(svc: AIService, coro):
     async with svc.agent_slots:
         return await asyncio.wait_for(coro, svc.s.agent_timeout_s)
@@ -110,6 +116,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
         grounded=s.get("grounded"),
         fallback_used=s.get("fallback_used", False),
         confidence=s.get("confidence"),
+        needs_review=_needs_review(s),
         warnings=[*warnings, *s.get("warnings", [])],
         usage=Usage(**usage) if usage else None,
         latency_ms=ms,
@@ -162,6 +169,7 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         grounded=s.get("grounded"),
         fallback_used=s.get("fallback_used", False),
         confidence=s.get("confidence"),
+        needs_review=_needs_review(s),
         warnings=s.get("warnings", []),
         usage=Usage(**usage) if usage else None,
         latency_ms=ms,

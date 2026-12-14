@@ -82,7 +82,8 @@ class AgentEnvelope(SpecModel):
     confidence: Confidence | None = None
     needs_review: bool | None = Field(
         default=None,
-        description="True when the grader marks the answer low-confidence; the app labels it for review",
+        description="True when the LLM that wrote the answer graded it confidence: low; the app labels it "
+        "for review. Left out when no LLM answer is shown (a template, the rows alone, a refusal)",
     )
     warnings: list[str]
     usage: Usage | None = None

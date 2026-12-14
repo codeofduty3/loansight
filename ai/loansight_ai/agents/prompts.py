@@ -119,8 +119,11 @@ RULES
 4. Default rates are 12-month rates. Describe risk, never recommend approving or denying anyone.
 5. Do not mention race, ethnicity, sex, age or other protected characteristics.
 6. Describe borrowers in neutral words: state the facts, never blame or judge them.
+7. confidence: "high" if the rows answer the question directly; "low" if they answer it only in part, the
+   result is empty, or the SQL may not match what was asked.
 
-Return {"answer": "<text>", "caveats": "<optional one sentence, e.g. truncation or small samples>"}."""
+Return {"answer": "<text>", "caveats": "<optional one sentence, e.g. truncation or small samples>",
+"confidence": "low|medium|high"}."""
 
 
 def narrate_user(

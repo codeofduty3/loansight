@@ -821,7 +821,7 @@ components:
         grounded: {type: [boolean, 'null'], description: True when the answer passed the grounding check; null when no narrative was generated}
         fallback_used: {type: boolean}
         confidence: {type: string, enum: [high, medium, low]}
-        needs_review: {type: boolean, description: True when the grader marks the answer low-confidence; the app labels it for review}
+        needs_review: {type: boolean, description: 'True when the LLM that wrote the answer graded it `confidence: low`; the app labels it for review. Left out when no LLM answer is shown (a template, the rows alone, a refusal)'}
         warnings:
           type: array
           items: {type: string}

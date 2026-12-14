@@ -59,6 +59,18 @@ def test_ask_contract(client):
     assert body["columns"] == ["property_state", "active_loans"]
     assert (body["explanation"], body["citations"]) == (None, [])
     assert body["data_version"]
+    assert (body["confidence"], body["needs_review"]) == ("medium", False)
+
+
+def test_low_confidence_answer_is_labelled_for_review(settings):
+    """The narrator grades its own answer in the same call; low sets needs_review for the app's label."""
+    low = {"answer": "Active loans by state are listed below.", "confidence": "low"}
+    llm = FakeLLM({"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [low]})
+    svc = AIService(settings, llm=llm, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    with TestClient(create_app(svc)) as c:
+        body = c.post("/ask", json={"question": "How many active loans are there by state?"}).json()
+    AskResponse.model_validate(body)
+    assert (body["status"], body["confidence"], body["needs_review"]) == ("answered", "low", True)
 
 
 def test_ask_refusal(client):
@@ -124,7 +136,7 @@ def test_explain_contract(client):
     assert r.headers["X-Trace-Id"] == body["trace_id"]
     ExplainResponse.model_validate(body)
     assert (body["status"], body["grounded"], body["fallback_used"]) == ("answered", True, False)
-    assert (body["release"], body["confidence"]) == (LIVE, "high")
+    assert (body["release"], body["confidence"], body["needs_review"]) == (LIVE, "high", False)
     assert body["data_version"]
     ex = body["explanation"]
     assert (ex["loan_id"], ex["release"], ex["data_as_of"]) == (MODEL_1, LIVE, LIVE)
@@ -153,6 +165,7 @@ def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
     ExplainResponse.model_validate(body)
     assert (body["status"], body["fallback_used"], body["grounded"]) == ("fallback", True, None)
     assert body["explanation"]["template"] is True
+    assert "needs_review" not in body  # no LLM answer to grade
     assert body["explanation"]["pd_calibrated"] is not None
     assert "3.1%" in body["answer"]
     assert body["citations"] == []

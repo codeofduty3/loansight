@@ -52,6 +52,7 @@ class SQLPlan(BaseModel):
 class Narrative(BaseModel):
     answer: str = Field(min_length=1, max_length=2500)
     caveats: str | None = Field(default=None, max_length=600)
+    confidence: Literal["low", "medium", "high"] = "medium"
 
 
 class RiskExplanation(BaseModel):
