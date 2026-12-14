@@ -22,5 +22,7 @@ RUN python -c "from pathlib import Path; from loansight_ai.rag.index import Fast
 USER loansight
 
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)"
+# Healthy when /health answers 200 or 503: a 503 (no serving file yet) is the pipeline's to fix, not a
+# failed deploy, and /health still reports it (api/scripts/healthcheck.py).
+HEALTHCHECK --interval=30s --timeout=5s CMD ["python", "/srv/api/scripts/healthcheck.py"]
 CMD ["uvicorn", "loansight_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
