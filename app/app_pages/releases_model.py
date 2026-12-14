@@ -1,30 +1,54 @@
 """Releases and model: which releases the app can show, how complete their outcomes are, which
-model scored each and how each tier was ordered, and every retrain with its checks."""
+model scored each and how each tier was ordered, every retrain with its checks, and the queue results
+of each release with complete outcomes."""
 
 import altair as alt
 import streamlit as st
 
 from loansight_app import fmt, reports, ui
+from loansight_app.api_client import APIError
 
 release = ui.require_release()
 c = ui.client()
 all_releases = ui.releases()
 live = next((r["release"] for r in all_releases if r.get("is_live")), release["release"])
 models = ui.fetch(c.model_registry)
+try:
+    design_check = ui.fetch(c.design_check)
+except APIError as exc:  # an API from before /model/design-check
+    if exc.status != 404:
+        raise
+    design_check = None
+rule0 = reports.rule0_verdict(design_check)
+try:
+    queue_results = ui.fetch(c.queue_results)
+except APIError as exc:  # an API from before /model/queue-results
+    if exc.status != 404:
+        raise
+    queue_results = None
 
 st.title("Releases and model")
 st.caption(
     "Which releases the app can show, how complete each one's outcomes are, which model scored it "
-    "and how each tier was ordered, and every retrain with its champion check and order check."
+    "and how each tier was ordered, every retrain with its champion check and order check, and the "
+    "defaults each order put in the tiers' first 50."
 )
 
 k1, k2, k3 = st.columns(3)
 with k1.container(border=True):
-    st.metric("Design check (rule 0)", "Not published")
-    st.caption(
-        "The 14-release confirmation on loans outside the development sample (R4, #23). "
-        "The API has no endpoint for its result yet."
-    )
+    if rule0 is None:
+        st.metric("Design check (rule 0)", "Not published")
+        st.caption(
+            "The confirmation on loans outside the development sample (R4): does ordering each tier "
+            "as the order check chooses beat the r2 rule order? The serving file has no result yet."
+        )
+    else:
+        st.metric(
+            "Design check (rule 0)",
+            "Confirmed" if rule0["confirmed"] else "Not confirmed",
+            f"{rule0['difference']:+,} defaults over the r2 order",
+        )
+        st.caption(reports.rule0_text(rule0, design_check))
 with k2.container(border=True):
     newest = models[0] if models else None
     st.metric(
@@ -111,3 +135,23 @@ with st.container(border=True):
             "defaults among the first 50 loans of each tier, ordered by the model or by the rule. "
             f"{reports.order_check_text(model)}."
         )
+
+with st.container(border=True):
+    st.subheader("Queue results on every loan, per release")
+    st.caption(
+        "Not the design check: these include the 20% development sample, which the model and r2 "
+        "were tuned on."
+    )
+    if queue_results is None:
+        st.info("This API has no queue results yet (`/model/queue-results`).")
+    elif not queue_results["releases"]:
+        st.info("No served release has complete 12-month outcomes yet.")
+    else:
+        frame = reports.queue_results_frame(queue_results)
+        st.dataframe(
+            frame,
+            hide_index=True,
+            width="stretch",
+            column_config=ui.with_help(frame, reports.queue_results_help(queue_results["queue_size"])),
+        )
+    st.caption(reports.queue_results_text(queue_results))

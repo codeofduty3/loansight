@@ -52,6 +52,7 @@ def test_serving_tables_are_the_ones_in_the_docs():
         "loan_flags",
         "fairness_report",
         "model_registry",
+        "design_check",
         "listed_loans",
         "loan_history",
         "portfolio_summary",
@@ -63,7 +64,14 @@ def test_serving_tables_are_the_ones_in_the_docs():
 
 
 def test_tables_copied_from_gold_keep_the_gold_columns():
-    for name in ("watchlist", "list_movement", "loan_flags", "fairness_report", "model_registry"):
+    for name in (
+        "watchlist",
+        "list_movement",
+        "loan_flags",
+        "fairness_report",
+        "model_registry",
+        "design_check",
+    ):
         assert SERVING_TABLES[name].columns == GOLD_TABLES[name].columns
 
 

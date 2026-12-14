@@ -53,6 +53,26 @@ record_gold      Reads the gold metrics file, fails unless status is ok, and
                  logs the snapshot and outcome counts (record_gold_auto on the
                  detect path).
 
+After gold, the detect path runs the release's risk steps and the export
+(D7, #19; loansight/risk_tasks.py, which calls risk/loansight_risk):
+
+rules_and_tiers      gold/loan_flags from the rules.
+retrain_model        One retrain.retrain call: the refit, the champion check and
+                     the order check share the held-out rows (docs/model.md 9);
+                     writes the model_registry row and models/{v}/model.json.
+score_trouble_loans  gold/loan_scores: every payment-trouble loan, scored by the
+                     model in use.
+build_watchlist      gold/watchlist and gold/list_movement.
+fairness_report      gold/fairness_report, with the HMDA bands from
+                     gold/hmda_context (old metro codes mapped; docs/data.md).
+export_serving       serving/{release}/loansight.duckdb: the ten serving tables,
+                     checked against the contract, uploaded, then
+                     serving/current.json last; records it under
+                     _manifests/serving/.
+
+The param path still ends at gold: backfill steps 3-4 and risk reruns go
+through the risk_backfill DAG (oldest release first), not this one.
+
 No schedule: the daily_run controller DAG (D7) triggers it every day and stops
 the processing instance afterwards; trigger it by hand for a backfill or a
 rerun. One run at a time (max_active_runs=1).
@@ -86,6 +106,10 @@ FANNIE_SILVER = Asset(
 FANNIE_GOLD = Asset(
     f"s3://{cfg.s3_bucket}/{cfg.path(cfg.gold_prefix, 'loan_snapshots')}",
     extra={"layer": "gold", "source": "fannie_mae"},
+)
+FANNIE_SERVING = Asset(
+    f"s3://{cfg.s3_bucket}/{cfg.path('serving')}",
+    extra={"layer": "serving", "source": "fannie_mae"},
 )
 LAYOUTS = f"{SPARK_JOBS_DIR}/layouts.yaml"
 
@@ -236,6 +260,50 @@ def fannie_release():
     def record_gold_auto(month: str) -> dict:
         return _check_gold(month)
 
+    # Risk steps and the export (D7, #19). Each is one loansight.risk_tasks call;
+    # the imports stay inside so parsing the DAG needs none of risk/'s dependencies.
+
+    @task(retries=1, execution_timeout=timedelta(hours=1))
+    def rules_and_tiers(month: str) -> dict:
+        from loansight import risk_tasks
+
+        return risk_tasks.run_rules(month, cfg)
+
+    @task(retries=1, execution_timeout=timedelta(hours=3))
+    def retrain_model(month: str) -> dict:
+        # The champion and order checks run inside the same retrain.retrain call
+        # (docs/model.md 9): the three share the held-out release's rows and models.
+        from loansight import risk_tasks
+
+        return risk_tasks.run_retrain(month, cfg)
+
+    @task(retries=1, execution_timeout=timedelta(hours=2))
+    def score_trouble_loans(month: str) -> dict:
+        from loansight import risk_tasks
+
+        return risk_tasks.run_scores(month, cfg)
+
+    @task(retries=1, execution_timeout=timedelta(hours=2))
+    def build_watchlist(month: str) -> dict:
+        # Also writes gold/list_movement (docs/model.md 9).
+        from loansight import risk_tasks
+
+        return risk_tasks.run_watchlist(month, cfg)
+
+    @task(retries=1, execution_timeout=timedelta(hours=2))
+    def fairness_report(month: str) -> dict:
+        from loansight import risk_tasks
+
+        return risk_tasks.run_fairness(month, cfg)
+
+    @task(retries=1, execution_timeout=timedelta(hours=3), outlets=[FANNIE_SERVING])
+    def export_serving(month: str) -> dict:
+        from loansight import manifest, risk_tasks
+
+        pointer = risk_tasks.run_export(month, cfg)
+        manifest.write(cfg, "serving", month, version=pointer["sha256"][:16], body=pointer)
+        return pointer
+
     mode = choose_mode()
     detected = detect_release()
     quarters = list_quarters(detected)
@@ -263,6 +331,15 @@ def fannie_release():
     recorded_auto = record_gold_auto(month)
     manifest >> gold_auto
     month >> gold_auto >> recorded_auto
+
+    # After gold: the release's risk tables, then the serving file (D7, #19).
+    rules_t = rules_and_tiers(month)
+    retrain_t = retrain_model(month)
+    scores_t = score_trouble_loans(month)
+    watchlist_t = build_watchlist(month)
+    fairness_t = fairness_report(month)
+    export_t = export_serving(month)
+    recorded_auto >> rules_t >> retrain_t >> scores_t >> watchlist_t >> fairness_t >> export_t
 
     # Param path: one release by hand (backfill steps 2-4, reruns, corrections).
     gold = _gold_operator("build_gold", "{{ params.release }}")

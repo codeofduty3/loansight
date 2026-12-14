@@ -15,6 +15,7 @@ from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
 from loansight_api.agents import build_agents
 from loansight_api.config import Settings, get_settings
+from loansight_api.design_check import read_design_check
 from loansight_api.gold import GoldTables
 from loansight_api.guidance import GuidanceState
 from loansight_api.health import health as run_health
@@ -22,6 +23,7 @@ from loansight_api.lists import ListFilters, read_movement, read_summary, read_w
 from loansight_api.loans import read_loan
 from loansight_api.models import (
     Change,
+    DesignCheck,
     Error,
     FairnessReport,
     FromStatus,
@@ -30,6 +32,7 @@ from loansight_api.models import (
     ModelVersion,
     Movement,
     PortfolioSummary,
+    QueueResults,
     Release,
     Review,
     ReviewedLoansPage,
@@ -38,6 +41,7 @@ from loansight_api.models import (
     WatchlistPage,
     WatchlistSummary,
 )
+from loansight_api.queue_results import read_queue_results
 from loansight_api.releases import read_registry
 from loansight_api.reports import read_fairness, read_portfolio
 from loansight_api.reviews import ReviewStore, queued, read_queue, read_reviews, reviewable, reviews_csv
@@ -165,6 +169,26 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     )
     def model_registry(live: Annotated[ServingRelease, Depends(get_live)]) -> list[ModelVersion]:
         return read_registry(live.cursor())
+
+    @protected.get(
+        "/model/design-check",
+        tags=["Releases and model"],
+        operation_id="designCheck",
+        response_model=DesignCheck,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def design_check(live: Annotated[ServingRelease, Depends(get_live)]) -> DesignCheck:
+        return read_design_check(live.cursor())
+
+    @protected.get(
+        "/model/queue-results",
+        tags=["Releases and model"],
+        operation_id="queueResults",
+        response_model=QueueResults,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def queue_results(live: Annotated[ServingRelease, Depends(get_live)]) -> QueueResults:
+        return read_queue_results(live.cursor(), {r.release: r.model_version for r in live.releases})
 
     @protected.get(
         "/loans/{loan_id}",

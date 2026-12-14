@@ -72,7 +72,7 @@ SHA = $(shell git rev-parse HEAD)
 TAG ?= $(subst /,-,$(shell git rev-parse --abbrev-ref HEAD))
 
 pipeline-image:  ## Build and push the pipeline image as sha-<commit> and TAG (default: the branch name)
-	@test -z "$$(git status --porcelain -- pipeline common ai/loansight_ai)" || { echo "commit your pipeline/, common/ and ai/loansight_ai/ changes first" >&2; exit 1; }
+	@test -z "$$(git status --porcelain -- pipeline common ai/loansight_ai risk/loansight_risk)" || { echo "commit your pipeline/, common/, ai/loansight_ai/ and risk/loansight_risk/ changes first" >&2; exit 1; }
 	aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin $(ECR_REGISTRY)
 	docker build --platform linux/amd64 -f pipeline/docker/Dockerfile --build-arg GIT_SHA=$(SHA) \
 	  -t $(ECR_REGISTRY)/loansight-pipeline:sha-$(SHA) -t $(ECR_REGISTRY)/loansight-pipeline:$(TAG) .
