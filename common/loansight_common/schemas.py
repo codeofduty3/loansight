@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 FIRST_SERVED_RELEASE = "2022-03"
@@ -356,6 +356,12 @@ WATCHLIST = Table(
             "What ordered the loan's tier at this release: rule, or model when the tier's order check "
             "picked the model (the same for every loan in the tier)",
             values=ORDER_SOURCES,
+        ),
+        _col(
+            "rule_rank_in_tier",
+            INT,
+            "Order within the tier by the r2 rule order, whichever order the tier used (equal to "
+            "rank_in_tier when order_source is rule), so the rule's first 50 can be counted in every tier",
         ),
         _col(
             "pd_calibrated",

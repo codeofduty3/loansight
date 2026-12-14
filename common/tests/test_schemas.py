@@ -239,7 +239,7 @@ def test_integer_enumeration():
     con = _empty_serving_file()
     con.execute(
         "INSERT INTO watchlist VALUES "
-        "('1', DATE '2026-06-01', 1, 5, 1, 'rule', NULL, 'late', NULL, NULL, 'new')"
+        "('1', DATE '2026-06-01', 1, 5, 1, 'rule', 1, NULL, 'late', NULL, NULL, 'new')"
     )
     assert check_duckdb(con) == ["watchlist.tier: values not allowed: [5]"]
 
@@ -248,7 +248,7 @@ def test_order_source_enumeration():
     con = _empty_serving_file()
     con.execute(
         "INSERT INTO watchlist VALUES "
-        "('1', DATE '2026-06-01', 1, 1, 1, 'risk_points', NULL, 'late', NULL, NULL, 'new')"
+        "('1', DATE '2026-06-01', 1, 1, 1, 'risk_points', 1, NULL, 'late', NULL, NULL, 'new')"
     )
     assert check_duckdb(con) == ["watchlist.order_source: values not allowed: ['risk_points']"]
 

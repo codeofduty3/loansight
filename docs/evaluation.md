@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, the full-data run follows D7); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -103,15 +103,46 @@ How close the model's probabilities are to what happened, on payment-trouble loa
 
 ## Fairness
 
-**Planned (R5, not built yet).** Each release, `fairness_report` compares the payment-trouble list and the review queues (the first 50 of each tier) across groups of loans:
+Each release, `gold/fairness_report` compares how often the payment-trouble list and the review queues flag loans in different groups, and how often the flagged loans then default. It is an aggregate report for the Fairness page; it is never a model input.
 
-- **Groups:** by state, and by the band of the loan's metro in `hmda_context`: minority applicant share and share of applicants 62 or older, each split into thirds of metros (`low`, `middle`, `high`). The API's `group_type` is `state`, `hmda_minority` or `hmda_age62`.
-- **Per group:** active loans, flagged loans, flag rate, **precision** (share of flagged loans that defaulted within 12 months: low means false alarms) and **recall** (share of the group's defaults that were flagged: low means misses), plus mean predicted and actual default rates of the flagged loans.
-- **What to look for:** a group flagged more often without a matching difference in actual defaults, or with lower precision or recall than the others. The queues matter most: they are what analysts review, and in a tier the model orders, which loans make the first 50 is a model prediction rather than a payment fact.
+**Where it lives:** [`risk/loansight_risk/fairness.py`](../risk/loansight_risk/fairness.py) (`build_fairness_report` for one release, `fairness_report_sql` for the DuckDB SQL). Tests: [`risk/tests/test_fairness.py`](../risk/tests/test_fairness.py). The Airflow task `fairness_report` calls it after `build_watchlist` (wired in D7, [`model.md` Section 9](model.md#9-pipeline-and-notebooks)); the serving file copies the table for `GET /fairness` ([`openapi.yaml`](api/openapi.yaml)). The fixture build runs the same SQL.
 
-**Limits.** These are metro-level groups. Fannie Mae publishes no borrower race, ethnicity or age, so the report shows how the list and queues behave across types of areas, not how any individual was treated.
+**How it works, as built.** For release R:
 
-**Differs from proposal 5.7:** adds the 62+ grouping and recall; the groups are thirds, as in proposal 5.4, not quintiles; one list and its review queues instead of two lists (the design change of Dec 11, 2026, [`model.md` Section 1](model.md#1-what-this-spec-covers)).
+1. **Loans counted:** every active loan in `gold/loan_snapshots` for R (`active_loans`).
+2. **Scopes:** `list`, the loans in `gold/watchlist` for R; `queue`, the loans with `rank_in_tier` 1–50 in their tier, the review queues as they stand before any review. In a tier the model orders, the queue is the model's first 50.
+3. **Groups:** `state` (`property_state`); `hmda_minority` and `hmda_age62`, the band of the loan's metro (`msa`) in `gold/hmda_context` for HMDA year R − 1, the latest published by the release (`hmda_year_for`). Each band is a third of metros, `low`, `middle` or `high`, by the share of applications from minority applicants or from applicants 62 or older (D6). A loan whose metro has no band (`00000`, or a code HMDA doesn't use) counts in its state, not in the band groups. The caller passes the bands; for releases before Fannie Mae's move to the 2023 metro codes (late 2025) it adds a row for each old code ([`data.md`](data.md#hmda-context)).
+4. **Measures per group:** `flagged_loans` (loans in the scope), `flag_rate` (flagged / active), `precision` (flagged loans that defaulted within 12 months / flagged: low means false alarms), `recall` (flagged defaults / the group's defaults: low means misses), `mean_pd` (mean `pd_calibrated` of the flagged loans) and `actual_rate` (their default rate, equal to `precision`, kept beside `mean_pd`).
+5. **Outcomes:** `precision`, `recall` and `actual_rate` stay null and `outcome_status` is `so_far` until every loan in the group has a complete 12-month outcome in `gold/loan_outcomes`. `mean_pd` is null when no model scored the release.
+
+| Setting | Value | Why |
+|---|---|---|
+| `QUEUE_SIZE` | 50 | `review_queue_size`, the size the order check and rule 0 judge |
+| `HMDA_LAG_YEARS` | 1 | HMDA year N is published in the spring of N + 1 |
+| Bands | Thirds of metros (`low`, `middle`, `high`), from `gold/hmda_context` | Defined once in D6 ([`pipeline/spark_jobs/gold_hmda.py`](../pipeline/spark_jobs/gold_hmda.py)) |
+
+**What to look for:** a group flagged more often without a matching difference in actual defaults, or with lower precision or recall than the others. The queues matter most: they are what analysts review, and in a tier the model orders, which loans make the first 50 is a model prediction rather than a payment fact.
+
+**Results.**
+
+| Run | Release | Scope | Group | Flag rate (low / middle / high) | Precision (low / middle / high) | Recall (low / middle / high) |
+|---|---|---|---|---|---|---|
+| Full data, first `fairness_report` task run | _Not run yet: the task runs once D7 wires it_ | | | | | |
+| Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `list` | `hmda_minority` | 20.1% / 23.1% / 27.3% | 17.9% / 18.7% / 21.4% | 60.0% / 79.7% / 74.6% |
+| Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `list` | `hmda_age62` | 25.0% / 24.7% / 27.2% | 22.9% / 19.1% / 16.7% | 79.3% / 70.7% / 67.3% |
+| Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `queue` | `hmda_minority` | 2.6% / 4.1% / 5.2% | 45.5% / 37.8% / 39.8% | 20.0% / 28.8% / 26.5% |
+| Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `queue` | `hmda_age62` | 4.5% / 4.2% / 5.4% | 35.3% / 48.1% / 38.1% | 22.2% / 30.5% / 30.8% |
+
+The fixture rows only show the report working end to end; they are not a finding. The fixture holds 4,251 active loans at June 2025 (3,869 in a metro with a band), oversamples loans with payment trouble, and its probabilities and queue order in tiers 2–4 come from a fixed formula, not the model ([`tests/fixtures/README.md`](../tests/fixtures/README.md)). The low minority band has 84 flagged loans and 11 in the queues, too few to compare. The full-data run replaces these rows.
+
+**Limits.** These are metro-level groups. Fannie Mae publishes no borrower race, ethnicity or age, so the report shows how the list and queues behave across types of areas, not how any individual was treated. A metro's band describes its mortgage applicants in HMDA, not the borrowers in our loans.
+
+| Proposal | As built | Why |
+|---|---|---|
+| Two lists, each with its own report (proposal 5.7) | One list and its review queues: `scope` `list` or `queue` | The design change of Dec 11, 2026 ([`model.md` Section 1](model.md#1-what-this-spec-covers)) |
+| Minority share in quintiles of metros | Thirds of metros (`low`, `middle`, `high`), as in proposal 5.4 | Thirds keep enough loans per group in a release |
+| Minority share only; flag rate and precision | Adds the 62+ band (`hmda_age62`) and `recall` | D6 provides both bands; recall shows misses as well as false alarms |
+| `active_loans` and `flagged_loans`, `mean_pd` and `actual_rate` as paired columns (proposal 5.4) | One column each | One name per column ([`data.md`](data.md#serving-file)) |
 
 ## Portfolio Analyst: golden set
 

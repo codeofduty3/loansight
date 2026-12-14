@@ -42,6 +42,7 @@ def _row(tier: int, n: int, release: str) -> dict:
         "tier": tier,
         "rank_in_tier": n,
         "order_source": TIER_ORDER[str(tier)],
+        "rule_rank_in_tier": n,
         "reason": REASONS[tier],
         "pd_calibrated": round(0.5 / (tier + n), 4),
         "top_drivers": [

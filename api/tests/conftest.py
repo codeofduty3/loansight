@@ -151,6 +151,7 @@ def build_serving(
                     rank=3 * tier - 2 + i,
                     rank_in_tier=i + 1,
                     order_source=order[tier],
+                    rule_rank_in_tier=i + 1,
                 )
                 insert(con, "listed_loans", **loan, payment_trouble=True, outcome_status=status)
     if extra:
