@@ -32,6 +32,7 @@ from loansight_api.models import (
     PortfolioSummary,
     Release,
     Review,
+    ReviewedLoansPage,
     ReviewQueue,
     ReviewRequest,
     WatchlistPage,
@@ -39,7 +40,7 @@ from loansight_api.models import (
 )
 from loansight_api.releases import read_registry
 from loansight_api.reports import read_fairness, read_portfolio
-from loansight_api.reviews import ReviewStore, queued, read_queue, reviewable
+from loansight_api.reviews import ReviewStore, queued, read_queue, read_reviews, reviewable, reviews_csv
 from loansight_api.security import require_api_key
 from loansight_api.serving import ServingRelease, ServingState
 from loansight_api.silver import SilverHistory
@@ -330,6 +331,37 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
             )
         reason = (body.reason or "").strip() or None  # a blank note is no note
         return store.add(loan_id, body.release, body.decision, reason, x_analyst)
+
+    @protected.get(
+        "/reviews",
+        tags=["Reviews"],
+        operation_id="listReviews",
+        response_model=ReviewedLoansPage,
+        response_model_exclude_unset=True,
+        responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}, **SERVING_UNAVAILABLE},
+    )
+    def list_reviews(
+        request: Request,
+        live: Annotated[ServingRelease, Depends(get_live)],
+        decision: Literal["confirm", "dismiss", "all"] = "confirm",
+        reviewed_release: Annotated[str | None, Query(pattern=RELEASE_PATTERN.pattern)] = None,
+        reviewer: Annotated[str | None, Query(pattern=EMAIL)] = None,
+        page: Annotated[int, Query(ge=1)] = 1,
+        format: Literal["json", "csv"] = "json",
+    ):
+        found = request.app.state.reviews.current(
+            None if decision == "all" else decision, reviewed_release, reviewer
+        )
+        out, items = read_reviews(
+            live.cursor(), found, live.pointer.live_release, None if format == "csv" else page
+        )
+        if format == "csv":
+            return Response(
+                reviews_csv(items),
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="reviews.csv"'},
+            )
+        return out
 
     @protected.get(
         "/portfolio/summary",

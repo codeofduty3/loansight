@@ -1,8 +1,9 @@
-"""Reviews: POST /watchlist/{loan_id}/review, /review-queue, and the review fields on /watchlist and
-/loans/{loan_id}, on the small serving file from conftest (issue P2).
+"""Reviews: POST /watchlist/{loan_id}/review, /review-queue, /reviews, and the review fields on
+/watchlist and /loans/{loan_id}, on the small serving file from conftest (issue P2).
 
-The file serves 2025-09 and 2025-12 (live), with L10-L12 in tier 1 ... L40-L42 in tier 4 at both. The
-queues are cut to 2 loans per tier here (``QUEUE_SIZE``), so a review visibly brings in the next loan.
+The file serves 2025-09 and 2025-12 (live), with L10-L12 in tier 1 ... L40-L42 in tier 4 at both, except
+L40, off the list at the live release. L11 has defaulted since; L10 has a driver. The queues are cut to 2
+loans per tier here (``QUEUE_SIZE``), so a review visibly brings in the next loan.
 """
 
 import sqlite3
@@ -23,6 +24,13 @@ def _loans(con) -> None:
         INSERT INTO loan_index
         SELECT DISTINCT loan_id, '2019Q1', DATE '2025-09-01', DATE '2025-12-01', 'active', NULL FROM watchlist
     """)
+    con.execute(
+        "UPDATE loan_index SET final_outcome = 'defaulted', outcome_month = DATE '2026-02-01' "
+        "WHERE loan_id = 'L11'"
+    )
+    con.execute("UPDATE listed_loans SET dti = 49, top_drivers = [{'feature': 'dti', 'contribution': 0.5}]")
+    for table in ("watchlist", "listed_loans"):
+        con.execute(f"DELETE FROM {table} WHERE loan_id = 'L40' AND release_month = DATE '2025-12-01'")
 
 
 @pytest.fixture
@@ -140,3 +148,72 @@ def test_watchlist_and_loan_show_the_queue_and_latest_review(app):
     assert rows == {"L10": False, "L11": True, "L12": True}
     # The latest review is the loan's most recent, whichever release it was for.
     assert app.get("/loans/L10?release=2025-09").json()["latest_review"]["release"] == "2025-12"
+
+
+def reviewed(client, query="") -> dict:
+    return client.get(f"/reviews{query}").json()
+
+
+def test_reviews_are_each_loan_current_decision_newest_first(app):
+    review(app, "L10", "dismiss")
+    review(app, "L11", "dismiss", headers={"X-Analyst": "bo@example.com"})
+    review(app, "L40", release="2025-09")
+    review(app, "L10", reason="Late twice since")  # changed: L10 is now confirmed, and newest
+    body = reviewed(app)
+    assert [(i["loan_id"], i["review"]["release"]) for i in body["items"]] == [
+        ("L10", "2025-12"),
+        ("L40", "2025-09"),
+    ]
+    assert (body["total"], body["defaulted"], body["page"], body["page_size"]) == (2, 0, 1, 100)
+    l10, l40 = body["items"]
+    assert l10["review"]["reason"] == "Late twice since"
+    assert l10["at_review"]["top_drivers"] == [{"feature": "dti", "label": "DTI 49%", "contribution": 0.5}]
+    assert {k: l40["at_review"][k] for k in ("tier", "rank_in_tier", "order_source", "pd_calibrated")} == {
+        "tier": 4,
+        "rank_in_tier": 1,
+        "order_source": RULE_THEN_MODEL[4],
+        "pd_calibrated": 0.2,
+    }
+    assert l40["live"] == {"release": "2025-12", "on_list": False, "tier": None, "pd_calibrated": None}
+    assert l10["live"] == {"release": "2025-12", "on_list": True, "tier": 1, "pd_calibrated": 0.2}
+    assert l40["outcome_so_far"] == {"final_outcome": "active", "outcome_month": None}
+    dismissed = reviewed(app, "?decision=dismiss")
+    assert [i["loan_id"] for i in dismissed["items"]] == ["L11"]
+    assert dismissed["defaulted"] == 1
+    assert dismissed["items"][0]["outcome_so_far"] == {
+        "final_outcome": "defaulted",
+        "outcome_month": "2026-02-01",
+    }
+    assert [i["loan_id"] for i in reviewed(app, "?decision=all")["items"]] == ["L10", "L40", "L11"]
+
+
+def test_reviews_filters_and_pages(app):
+    review(app, "L10")
+    review(app, "L11", headers={"X-Analyst": "bo@example.com"})
+    review(app, "L40", release="2025-09")
+    assert [i["loan_id"] for i in reviewed(app, "?reviewed_release=2025-09")["items"]] == ["L40"]
+    assert [i["loan_id"] for i in reviewed(app, "?reviewer=bo@example.com")["items"]] == ["L11"]
+    second = reviewed(app, "?page=2")
+    assert (second["total"], second["page"], second["items"]) == (3, 2, [])
+    for query in ("?decision=approve", "?reviewed_release=2025-11", "?reviewer=bo", "?page=0"):
+        assert app.get(f"/reviews{query}").status_code == 422
+
+
+def test_reviews_csv_has_every_matching_row(app):
+    review(app, "L10")
+    review(app, "L11")
+    r = app.get("/reviews?format=csv")
+    assert r.headers["content-type"].startswith("text/csv")
+    header, *rows = r.text.splitlines()
+    assert header.split(",")[:7] == [
+        "loan_id",
+        "release",
+        "decision",
+        "reason",
+        "reviewer",
+        "decided_at",
+        "at_review_tier",
+    ]
+    assert len(rows) == 2
+    assert rows[1].startswith("L10,2025-12,confirm,,ana@example.com,")
+    assert "DTI 49%" in rows[1]

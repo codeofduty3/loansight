@@ -124,3 +124,25 @@ def test_fixture_review_queue(fixture_client, api_key):
         assert [i["rank_in_tier"] for i in t["items"]] == list(range(1, len(t["items"]) + 1))
     page = fixture_client.get("/watchlist?tier=1", headers=h).json()
     assert sum(r["in_review_queue"] for r in page["items"]) == len(body["tiers"][0]["items"])
+
+
+def test_fixture_reviews(fixture_client, api_key):
+    """Two reviews on real loans: /reviews shows each at its review release and at the live release."""
+    h = {"X-API-Key": api_key}
+    queue = fixture_client.get("/review-queue?tier=1", headers=h).json()
+    first, second = queue["tiers"][0]["items"][:2]
+    for item in (first, second):
+        body = {"release": queue["release"], "decision": "confirm"}
+        r = fixture_client.post(
+            f"/watchlist/{item['loan_id']}/review", json=body, headers={**h, "X-Analyst": "a@example.com"}
+        )
+        assert r.status_code == 201
+    items = fixture_client.get("/reviews", headers=h).json()["items"]
+    assert [i["loan_id"] for i in items] == [second["loan_id"], first["loan_id"]]
+    assert items[0]["at_review"]["rank_in_tier"] == second["rank_in_tier"]
+    assert items[0]["live"] == {
+        "release": queue["release"],
+        "on_list": True,
+        "tier": 1,
+        "pd_calibrated": second["pd_calibrated"],
+    }

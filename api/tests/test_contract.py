@@ -31,7 +31,6 @@ def test_every_route_is_in_the_spec(client, spec_ops):
     assert not wrong_ids, f"operationId differs from the spec (app, spec): {wrong_ids}"
 
 
-@pytest.mark.xfail(reason="endpoints arrive in issues P1-P3; remove this mark when done", strict=False)
 def test_every_spec_operation_is_implemented(client, spec_ops):
     app_ops = operations(client.get("/openapi.json").json()["paths"])
     missing = sorted(k for k in spec_ops if k not in app_ops)
