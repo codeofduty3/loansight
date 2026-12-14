@@ -1,0 +1,28 @@
+[    0s] 3,130,847 loans in the development sample
+[    5s] 2019-03: 1,604 payment-trouble loans outside the sample, 174 defaults, outcomes complete
+[   12s] 2019-06: 5,588 payment-trouble loans outside the sample, 575 defaults, outcomes complete
+[   22s] 2019-09: 13,123 payment-trouble loans outside the sample, 1,185 defaults, outcomes complete
+[   34s] 2019-12: 24,870 payment-trouble loans outside the sample, 2,009 defaults, outcomes complete
+[   54s] 2020-03: 54,225 payment-trouble loans outside the sample, 4,891 defaults, outcomes complete
+[   83s] 2020-06: 202,139 payment-trouble loans outside the sample, 23,645 defaults, outcomes complete
+[  167s] 2020-09: 220,222 payment-trouble loans outside the sample, 24,027 defaults, outcomes complete
+[  218s] 2020-12: 228,313 payment-trouble loans outside the sample, 28,068 defaults, outcomes complete
+[  255s] 2021-03: 242,939 payment-trouble loans outside the sample, 27,835 defaults, outcomes complete
+[  288s] 2021-06: 239,796 payment-trouble loans outside the sample, 27,265 defaults, outcomes complete
+[  326s] 2021-09: 242,471 payment-trouble loans outside the sample, 25,314 defaults, outcomes complete
+[  371s] 2021-12: 259,216 payment-trouble loans outside the sample, 20,484 defaults, outcomes complete
+[  411s] 2022-03: 278,362 payment-trouble loans outside the sample, 20,545 defaults, outcomes complete
+[  462s] 2022-06: 295,140 payment-trouble loans outside the sample, 21,587 defaults, outcomes complete
+[  512s] 2022-09: 305,448 payment-trouble loans outside the sample, 24,995 defaults, outcomes complete
+[  560s] 2022-12: 316,475 payment-trouble loans outside the sample, 29,962 defaults, outcomes complete
+[  607s] 2023-03: 308,286 payment-trouble loans outside the sample, 32,667 defaults, outcomes complete
+[  653s] 2023-06: 307,364 payment-trouble loans outside the sample, 35,334 defaults, outcomes complete
+[  703s] 2023-09: 310,441 payment-trouble loans outside the sample, 38,078 defaults, outcomes complete
+[  755s] 2023-12: 312,243 payment-trouble loans outside the sample, 39,909 defaults, outcomes complete
+[  807s] 2024-03: 317,100 payment-trouble loans outside the sample, 41,789 defaults, outcomes complete
+[  859s] 2024-06: 321,089 payment-trouble loans outside the sample, 44,137 defaults, outcomes complete
+[  912s] 2024-09: 331,841 payment-trouble loans outside the sample, 46,313 defaults, outcomes complete
+[  966s] 2024-12: 343,635 payment-trouble loans outside the sample, 48,694 defaults, outcomes complete
+[ 1022s] 2025-03: 344,488 payment-trouble loans outside the sample, 48,743 defaults, outcomes complete
+[ 1075s] 2025-06: 347,041 payment-trouble loans outside the sample, 50,769 defaults, outcomes complete
+[ 1075s] done

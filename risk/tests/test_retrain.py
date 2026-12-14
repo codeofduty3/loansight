@@ -220,3 +220,10 @@ def test_next_version_counts_the_release():
     assert rt.next_version("2024-03", None) == "2024-03_r1"
     reg = [{"model_version": "2024-03_r1"}, {"model_version": "2023-12_r1"}, {"model_version": "2024-03_r2"}]
     assert rt.next_version("2024-03", reg) == "2024-03_r3"
+
+
+def test_retrain_refuses_a_model_of_another_spec(gold, first):
+    snaps, outs = gold
+    assert first.in_use.name == "L43"  # the default spec
+    with pytest.raises(ValueError, match="model in use is L43"):
+        rt.retrain(RELEASE, snaps, outs, first.in_use, model_name="L_trouble_v2")
