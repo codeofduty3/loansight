@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # The full gold tables, read for a loan that isn't on the list (issue P2): s3://…/loansight/gold on
     # AWS, or a local folder of {table}/release=YYYY-MM/*.parquet. Unset, such a loan has no snapshot.
     gold_root: str | None = None
+    # silver/fannie_performance's parent, read for the payment history of a loan that isn't on the list
+    # (issue P2): s3://…/loansight/silver on AWS, or a local folder of
+    # fannie_performance/acq_quarter=YYYYQn/*.parquet. Unset, such a loan has no payment history.
+    silver_root: str | None = None
     # Bucket /health checks. Left unset, an s3:// pointer's bucket is used; with a local pointer
     # and no bucket, /health leaves out `s3`.
     s3_bucket: str | None = None

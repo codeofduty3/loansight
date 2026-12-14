@@ -3,8 +3,8 @@
 ``loan_index`` says whether the loan exists and when it was active, which gives ``status`` and the
 release the data describes (``as_of_release``). A loan on the list at that release is read from
 ``listed_loans``, ``watchlist`` and ``loan_history``. A loan not on the list gets its snapshot and
-outcome from the full gold tables (:class:`GoldTables`), and no payment history: that is in silver,
-which the API can't read.
+outcome from the full gold tables (:class:`GoldTables`) and its payment history from silver
+(:class:`SilverHistory`).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any
 from loansight_api.gold import GoldTables
 from loansight_api.lists import CODE_COLUMNS, code_labels, drivers, records
 from loansight_api.models import Flag, HistoryMonth, LoanDetail, Outcome, ReleasePoint, Score
+from loansight_api.silver import SilverHistory
 from loansight_common.labels import add_months
 from loansight_common.releases import format_release, parse_release
 from loansight_common.schemas import GOLD_TABLES, SERVING_TABLES
@@ -62,6 +63,11 @@ def _payment_history(cur: Any, loan_id: str, as_of: Any) -> list[HistoryMonth]:
             FROM {LOAN_HISTORY} WHERE loan_id = ? AND month > ? AND month <= ? ORDER BY month""",  # noqa: S608
         [loan_id, add_months(as_of, -HISTORY_MONTHS), as_of],
     )
+    return _history(months)
+
+
+def _history(months: list[dict[str, Any]]) -> list[HistoryMonth]:
+    """``loan_history`` rows as ``HistoryMonth``s; a field with no value that month is left out."""
     return [
         HistoryMonth(**{k: v.isoformat() if k == "month" else v for k, v in m.items() if v is not None})
         for m in months
@@ -71,6 +77,7 @@ def _payment_history(cur: Any, loan_id: str, as_of: Any) -> list[HistoryMonth]:
 def read_loan(
     cur: Any,
     gold: GoldTables,
+    silver: SilverHistory,
     loan_id: str,
     release: str,
     live_release: str,
@@ -117,7 +124,7 @@ def read_loan(
             WHERE l.loan_id = ? AND l.release_month = ?""",  # noqa: S608
         [loan_id, as_of],
     )
-    if not listed:  # not on the list: the snapshot and outcome from gold
+    if not listed:  # not on the list: the snapshot and outcome from gold, the payment history from silver
         snapshot, outcome = gold.loan(loan_id, as_of_release, with_outcome=as_of_release != live_release)
         if snapshot:
             detail.snapshot = _snapshot(snapshot, code_labels(cur))
@@ -128,6 +135,9 @@ def read_loan(
                 outcome_month=outcome["outcome_month"].isoformat() if outcome["outcome_month"] else None,
                 outcome_status=outcome["outcome_status"],
             )
+        months = silver.months(loan_id, quarter, add_months(as_of, -HISTORY_MONTHS), as_of)
+        if months is not None:
+            detail.payment_history = _history(months)
         return detail
     r = listed[0]
     labels = code_labels(cur)

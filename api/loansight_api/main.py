@@ -38,6 +38,7 @@ from loansight_api.releases import read_registry
 from loansight_api.reports import read_fairness, read_portfolio
 from loansight_api.security import require_api_key
 from loansight_api.serving import ServingRelease, ServingState
+from loansight_api.silver import SilverHistory
 from loansight_common.releases import RELEASE_PATTERN
 
 SERVING_UNAVAILABLE = {503: {"model": Error, "description": "No serving file is loaded"}}
@@ -92,6 +93,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     state = ServingState(settings, **app.state.serving_options)
     app.state.serving = state
     app.state.gold = GoldTables(settings.gold_root)
+    app.state.silver = SilverHistory(settings.silver_root)
     guidance = GuidanceState(settings, state.s3)
     app.state.guidance = guidance
     # The agents behind /ask and /explain; loansight_ai's routes find them in app.state.ai.
@@ -176,8 +178,11 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     ) -> LoanDetail:
         p = live.pointer
         models = {r.release: r.model_version for r in live.releases}
-        gold = request.app.state.gold
-        detail = read_loan(live.cursor(), gold, loan_id, release, p.live_release, p.served_releases, models)
+        state = request.app.state
+        cur = live.cursor()
+        detail = read_loan(
+            cur, state.gold, state.silver, loan_id, release, p.live_release, p.served_releases, models
+        )
         if detail is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"no loan {loan_id} was acquired from 2019 Q1 onward"

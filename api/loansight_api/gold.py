@@ -21,7 +21,7 @@ SNAPSHOTS = GOLD_TABLES["loan_snapshots"].name
 OUTCOMES = GOLD_TABLES["loan_outcomes"].name
 
 
-def _quote(text: str) -> str:
+def quote(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
@@ -33,27 +33,30 @@ def _s3_secret() -> str:
     session = boto3.Session()
     creds = session.get_credentials().get_frozen_credentials()
     return (
-        f"CREATE OR REPLACE SECRET gold (TYPE s3, KEY_ID {_quote(creds.access_key)}, "
-        f"SECRET {_quote(creds.secret_key)}, SESSION_TOKEN {_quote(creds.token or '')}, "
-        f"REGION {_quote(session.region_name or 'us-east-1')})"
+        f"CREATE OR REPLACE SECRET gold (TYPE s3, KEY_ID {quote(creds.access_key)}, "
+        f"SECRET {quote(creds.secret_key)}, SESSION_TOKEN {quote(creds.token or '')}, "
+        f"REGION {quote(session.region_name or 'us-east-1')})"
     )
+
+
+def connect(root: str) -> duckdb.DuckDBPyConnection:
+    """An in-memory DuckDB connection that can read ``root``: with ``httpfs`` and the AWS credentials
+    when it is an ``s3://`` URI. Also used for silver (``silver.py``)."""
+    con = duckdb.connect()
+    if root.startswith("s3://"):
+        con.execute("LOAD httpfs")  # installed in the image (api/Dockerfile)
+        con.execute(_s3_secret())
+    return con
 
 
 class GoldTables:
     def __init__(self, root: str | None) -> None:
         self.root = root.rstrip("/") if root else None
 
-    def _connect(self) -> duckdb.DuckDBPyConnection:
-        con = duckdb.connect()
-        if self.root and self.root.startswith("s3://"):
-            con.execute("LOAD httpfs")  # installed in the image (api/Dockerfile)
-            con.execute(_s3_secret())
-        return con
-
     def _row(
         self, con: duckdb.DuckDBPyConnection, table: str, loan_id: str, release: str
     ) -> dict[str, Any] | None:
-        files = _quote(f"{self.root}/{table}/release={release}/*.parquet")
+        files = quote(f"{self.root}/{table}/release={release}/*.parquet")
         result = con.execute(
             f"SELECT * FROM read_parquet({files}, hive_partitioning = false) WHERE loan_id = ?",  # noqa: S608
             [loan_id],
@@ -68,7 +71,7 @@ class GoldTables:
         if not self.root:
             return None, None
         try:
-            con = self._connect()
+            con = connect(self.root)
             try:
                 snapshot = self._row(con, SNAPSHOTS, loan_id, release)
                 outcome = self._row(con, OUTCOMES, loan_id, release) if with_outcome else None
