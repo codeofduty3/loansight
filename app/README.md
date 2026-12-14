@@ -1,6 +1,6 @@
 # `app/`: Streamlit app
 
-**Owner:** Dany · **Entry point:** `app/Home.py` · **Pages:** `app/pages/`
+**Owner:** Dany · **Entry point:** `app/Home.py` · **Pages:** `app/app_pages/`
 
 The app reads data only through the API (`loansight_app/api_client.py`), never from S3 or DuckDB directly. Layouts follow the wireframes in [`docs/images/wireframes/`](../docs/images/wireframes/).
 
@@ -20,3 +20,32 @@ Hosted, the app runs as a container on the API instance, one per environment, be
 ```bash
 docker build -f app/Dockerfile -t loansight-app .   # from the repo root
 ```
+
+## How it is built
+
+`Home.py` is the router. It registers the pages with `st.navigation`, draws the sidebar every page shares, then runs the page picked. The sidebar holds the release selector (from `GET /releases`, the live release by default) and Find a loan, which opens loan detail for any loan ID. The release picked there is the `release` every page sends.
+
+In every loan table the Loan ID is a link, `loan?loan_id=…&release=…`. Streamlit opens table links in a new tab, so the link carries the release: a new tab starts on the release in its address (`?release=`) instead of the live one.
+
+| Page | File | API calls |
+|---|---|---|
+| Home | `app_pages/home.py` | `GET /health` |
+| Payment-trouble list | `app_pages/payment_trouble.py` | `GET /watchlist/summary`, `GET /watchlist/movement`, `GET /watchlist` (one page, or every row as CSV) |
+| Review queues | `app_pages/review_queues.py` | `GET /review-queue?tier=`, `POST /watchlist/{loan_id}/review` |
+| Confirmed loans | `app_pages/confirmed_loans.py` | `GET /reviews` (one page, or every row as CSV) |
+| Loan detail | `app_pages/loan_detail.py` | `GET /loans/{loan_id}`, `POST /watchlist/{loan_id}/review`, `POST /explain` |
+
+- **Payment-trouble list.** A card per tier gives its count and whether the rule or the model orders it at this release (`tier_order` from `/releases`). Below is what changed since the previous release: headline counts (new to the list, worse tier, better tier, same tier, recovered, defaulted, paid off or left) from `list_movement`, with the full from/to table in an expander. That table is HTML rather than `st.dataframe` so each cell can carry a tooltip saying what its number means, and each header says what its row or column holds. Then the groups ("Where the trouble is"; a missing change or default rate shows "—") and the loans themselves, 100 per page, with filters for tier, group (its own Filter by picker, apart from the groups table's Group by), change since the previous release, status at the previous release and loan ID. "What happened" appears only for past releases.
+- **Review queues.** One queue per tier, with a progress bar for the picked tier: how many of its loans have a review for the release (from the queue's `reviewed` and `tier_loans`) and how many you reviewed in this session. The page shows one loan at a time with an optional note, Confirm, and Dismiss, which asks first in a dialog. "Left to review" counts the tier's loans with no review yet, so it drops with each decision; the queue table always shows the next 50 and refills. Pick the loan from the list on the left, or click any cell of its row in the queue table (single-cell selection, so there is no checkbox column); the table's highlight follows the loan on the left. After a decision the next loan still to review comes up, with a toast naming the decision. The API drops a reviewed loan from its queue, so the page keeps the loans you reviewed in session state and shows them in the table where they were, greyed, with their status (✓ Confirmed, ✗ Dismissed; the rest are Waiting). Click one to see its decision and change it. "Clear reviewed" takes them all out of the table in one click. The session count is kept until you reload the page. There is no status filter: reviewed loans are on Confirmed loans. Open loan detail, or a loan ID in the queue table, shows the whole loan.
+- **Confirmed loans.** Every reviewed loan with its decision, reviewer and time, its tier and probability then and at the live release, and its outcome so far, with the count that defaulted. Filters: decision (confirmed by default), release reviewed for, reviewer. CSV download. A loan ID opens the loan at the release it was reviewed for.
+- **Loan detail.** Why the loan is flagged (or where it stands when it isn't on the list), its origination details, the 36-month payment chart, its tier across releases, the Risk Explainer and, for past releases, what happened. It says so when the loan is unknown, not active at the release, or not on the list. Confirm and Dismiss show while the loan is in its tier's queue, or to change a decision already made for that release. The loan ID goes in the address (`?loan_id=`), so a loan's page can be shared.
+
+Every table's column headers have a ? tooltip saying what the column holds (`help=` in its column config, built by `ui.with_help` from the help text in `fmt`). "Change since previous" follows the loan's place in the whole list (`rank`), not its tier: Moved up the list, Moved down the list, Same place or New.
+
+When the API does not answer, or answers with a server error, a page shows "LoanSight data service is not responding" and nothing else, never stale data.
+
+**Who is reviewing.** Reviews send the analyst's email in `X-Analyst`. The app takes it from `st.user.email`, then from `analyst_email` in `secrets.toml`; without either, Confirm and Dismiss are turned off. Since Streamlit 1.42, `st.user` holds the viewer only when the app configures its own sign-in (`[auth]` in its secrets, `st.login`). Until Google sign-in is added, reviews work in local runs with `analyst_email` and are turned off on the hosted app.
+
+## Tests
+
+`make test-app` runs the AppTests in `tests/`, one file per page plus `test_home.py` for the sidebar and the API-down banner, and unit tests for `loansight_app/fmt.py`. The AppTests seed `tests/fake_api.py` in place of the HTTP client. It answers in the shapes of [`docs/api/openapi.yaml`](../docs/api/openapi.yaml) and keeps the queue rules (backfill after a review, 409 outside the queue, 422 for a note over 1,000 characters), so the pages are tested against the contract rather than a running API.
