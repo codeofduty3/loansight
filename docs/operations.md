@@ -605,20 +605,20 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
 
 | Part | When it deploys | How |
 |---|---|---|
-| API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:<environment>-<commit>` (for example `staging-<full commit SHA>`) and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check. If the new container doesn't become healthy, it starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS |
+| API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:<environment>-<commit>` (for example `staging-<full commit SHA>`) and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check ([`api/scripts/healthcheck.py`](../api/scripts/healthcheck.py)): the container is healthy when `/health` answers 200 or 503. If it doesn't become healthy, `start.sh` starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS and puts the answer in its summary; `down` (503, no serving file yet) passes with a warning, any other answer or none fails the job |
 | Streamlit app | Every push to the app's branch | Streamlit Community Cloud: `loansight-staging` tracks `staging`, `loansight` tracks `main` ([`app/README.md`](../app/README.md)) |
 | API spec site | `docs/api/**` changed | The `api-docs` job deploys to Vercel |
 | Codelab | `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changed | The `codelab` job builds with claat and deploys to Vercel |
 
 1. **GitHub.** Merge the PR into `staging`, or the release PR into `main`.
 2. **GitHub.** For `main`: open the `Deploy` run and approve the `production` deployment (**Review deployments**).
-3. **Check.** The `Deploy` run is green. Its summary shows the image tag and the `/health` answer, `ok` or `degraded`. From a laptop:
+3. **Check.** The `Deploy` run is green. Its summary shows the image tag and the `/health` answer: `ok`, or `degraded` when S3, SQLite or the LLM keys have a problem. A warning that the API is `down` means it runs but has no serving file in S3 yet: the deploy worked, and the API serves data once the pipeline's `export_serving` writes `serving/current.json`. From a laptop:
 
    ```bash
    curl -s https://staging-api.98-91-144-139.sslip.io/health
    ```
 
-**If the API job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which most often means the serving file can't be read. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging` or `api-production`; [Read the logs](#read-the-logs)).
+**If the API job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which means `/health` didn't answer 200 or 503 within 3 minutes: the API crashed on startup or hangs. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging` or `api-production`; [Read the logs](#read-the-logs)).
 
 ### Set up deploys (once)
 

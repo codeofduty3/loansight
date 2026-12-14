@@ -68,6 +68,8 @@ The agents cite passages from the guidance index ([docs/agents.md](../docs/agent
 | `llm` | Which provider keys are set; no model is called, so the check costs nothing | `ok` (Groq), `fallback` (OpenRouter only), `unavailable` |
 | `status` | `down` (HTTP 503) without a serving file; `degraded` if S3, SQLite or the LLM check fails; else `ok` | |
 
+The image's Docker health check ([`scripts/healthcheck.py`](scripts/healthcheck.py)) passes when `/health` answers 200 or 503, so a container with no serving file yet counts as healthy and a deploy doesn't fail on missing data; `/health` still reports `down`. It fails on any other answer or none.
+
 ## `/releases`
 
 One row per served release, newest first, built from the serving file when it loads:

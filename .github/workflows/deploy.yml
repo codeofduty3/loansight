@@ -129,7 +129,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=api
       - name: Start the new image on the API instance
         # start.sh writes the secrets from Parameter Store (/loansight/api/<environment>/), pulls the
-        # image and waits for its health check; if the image isn't healthy it goes back to the last one.
+        # image and waits for its health check (/health answers 200 or 503); if the image isn't
+        # healthy it goes back to the last one.
         run: |
           params=$(jq -nc --arg c "/opt/loansight/start.sh $DEPLOY_ENV $IMAGE_TAG" '{commands: [$c]}')
           id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
@@ -148,15 +149,24 @@ jobs:
           if [ "$status" != Success ]; then echo "::error::start.sh on the API instance: $status"; exit 1; fi
       - name: Check /health over HTTPS
         id: health
+        # Passes when the API answers 200 (ok, degraded) or 503 (down: no serving file yet, which the
+        # pipeline fixes, not a deploy). The status goes in the summary; down also gets a warning.
         run: |
           if [ -z "$API_URL" ]; then
             echo "::warning::No API_URL variable in the $DEPLOY_ENV environment; /health not checked from outside"
             exit 0
           fi
           echo "url=$API_URL" >> "$GITHUB_OUTPUT"
-          body=$(curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$API_URL/health")
-          echo "$body"
-          echo "$DEPLOY_ENV API: $API_URL on loansight-api:$IMAGE_TAG, /health: \`$body\`" >> "$GITHUB_STEP_SUMMARY"
+          code=$(curl -sS -o health.json -w '%{http_code}' --retry 10 --retry-delay 6 --retry-all-errors \
+            "$API_URL/health" || true)
+          body=$(cat health.json 2>/dev/null || true)
+          echo "HTTP $code $body"
+          echo "$DEPLOY_ENV API: $API_URL on loansight-api:$IMAGE_TAG, /health HTTP $code: \`$body\`" >> "$GITHUB_STEP_SUMMARY"
+          case "$code" in
+            200) ;;
+            503) echo "::warning::$DEPLOY_ENV API is running but down: $body (usually no serving file in S3 yet)" ;;
+            *) echo "::error::$API_URL/health answered HTTP $code"; exit 1 ;;
+          esac
 
   api-docs:
     name: API spec site (Vercel)
