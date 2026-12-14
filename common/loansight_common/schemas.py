@@ -535,6 +535,56 @@ FAIRNESS_REPORT = Table(
     ),
 )
 
+POPULATIONS = ("sample", "outside_sample")
+
+DESIGN_CHECK = Table(
+    "design_check",
+    "gold",
+    "population × model × release × tier",
+    (
+        _col(
+            "population",
+            STR,
+            "Loans replayed: the 20% development sample (the dry run) or every loan outside it "
+            "(the confirmation)",
+            values=POPULATIONS,
+        ),
+        _col("model_name", STR, "Model specification replayed, for example L_trouble_v2"),
+        RELEASE_MONTH,
+        _col("tier", INT, "Tier 1–4", values=TIERS),
+        _col("model_version", STR, "Model in use at the release after its champion check"),
+        _col(
+            "train_includes_2020", BOOL, "Whether that model's eight training releases include a 2020 release"
+        ),
+        _col(
+            "order_source",
+            STR,
+            "Order the order check chose for the tier at the release",
+            values=ORDER_SOURCES,
+        ),
+        _col("trouble_loans", INT, "Payment-trouble loans in the tier"),
+        _col("defaults", INT, "Of those, defaulted in the next 12 months"),
+        _col("queue_size", INT, "Loans in each queue compared (50 on full data)"),
+        _col("defaults_rule", INT, "Defaults in the tier's first queue_size by the r2 rule order"),
+        _col("defaults_model", INT, "Defaults in the tier's first queue_size by the model in use"),
+        _col("defaults_chosen", INT, "Defaults in the tier's first queue_size by the chosen order"),
+        _col(
+            "only_chosen_loans",
+            INT,
+            "Loans in the chosen queue but not the rule's (as many are in the rule's only)",
+        ),
+        _col("only_chosen_defaults", INT, "Defaults among the loans in the chosen queue only"),
+        _col("only_rule_defaults", INT, "Defaults among the loans in the rule's queue only"),
+        _col("run_at", ColType.TIMESTAMP, "When the check ran, UTC"),
+        _col("code_commit", STR, "Git commit of the check's code"),
+    ),
+    key=("population", "model_name", "release_month", "tier"),
+    description=(
+        "Decision rule 0 (docs/model.md 8): each tier's review queue under the chosen order against the r2 "
+        "rule order, per replayed release. The verdict and its interval are computed from these rows"
+    ),
+)
+
 GOLD_TABLES: dict[str, Table] = {
     t.name: t
     for t in (
@@ -547,6 +597,7 @@ GOLD_TABLES: dict[str, Table] = {
         MODEL_REGISTRY,
         HMDA_CONTEXT,
         FAIRNESS_REPORT,
+        DESIGN_CHECK,
     )
 }
 

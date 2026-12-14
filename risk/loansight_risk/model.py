@@ -1,5 +1,9 @@
 """The payment-trouble model `L_trouble_v2`: inputs, one fit, calibration, the JSON file and scoring.
 
+A model can also be fit on a subset of the design columns (:data:`SPECS`): ``L43`` is `L_trouble_v2`
+cut to the 43 columns the lasso stability check kept on the 20% sample
+(``risk/analysis/lasso_stability/``). R4 replays both on the loans outside the sample.
+
 docs/model.md Sections 4 and 7.1. The inputs are built from ``gold.loan_snapshots`` columns plus the
 loan's ``tier`` (``rules.py``), so the same code runs on the gold Parquet files in the pipeline and on
 DataFrames in tests and analyses.
@@ -22,10 +26,13 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 MODEL_NAME = "L_trouble_v2"
 FORMAT = "loansight-logreg-1"
@@ -95,6 +102,31 @@ CATEGORICAL = (
     "property_state",
     "servicer",
 )
+
+# L43: the 43 design columns kept in >= 80% of the lasso half-samples (risk/analysis/lasso_stability/
+# lasso_columns.csv, freq_half >= 0.8), in this package's column names. The script numbered servicers
+# in name order over the sample files; svc_17 ... svc_99 are the nine servicers named here.
+L43_COLUMNS: tuple[str, ...] = (
+    *("min_score", "has_cob", "n_borrowers", "dti", "cltv", "orig_rate", "log_upb", "term", "mi_pct"),
+    *("dq2", "forb_now", "age", "rate_change", "worst_dq_12m", "cures_36m", "forb_months_12m"),
+    *("t1_forb", "t1_score"),
+    *("late12=0", "late12=1", "late12=4+", "late6=0", "late6=2", "late6=3+"),
+    *("since_late=0", "since_late=4-6", "since_late=7-12", "tier=1"),
+    *("loan_purpose=C", "loan_purpose=R", "occupancy_status=P"),
+    *("first_time_homebuyer=N", "first_time_homebuyer=Y", "property_state=VA"),
+    "servicer=CrossCountry Mortgage, LLC",
+    "servicer=JPMorgan Chase Bank, NA",
+    "servicer=Matrix Financial Services Corporation",
+    "servicer=Nationstar Mortgage LLC",
+    "servicer=PennyMac Corp.",
+    "servicer=Pingora Loan Servicing, LLC",
+    "servicer=Rocket Mortgage, LLC",
+    "servicer=United Wholesale Mortgage, LLC",
+    "servicer=Wells Fargo Bank, N.A.",
+)
+
+# Model specifications: name -> the design columns it keeps (None: all of them).
+SPECS: dict[str, tuple[str, ...] | None] = {MODEL_NAME: None, "L43": L43_COLUMNS}
 
 # Columns the model reads: gold.loan_snapshots columns plus tier from loan_flags.
 INPUT_COLUMNS = tuple(dict.fromkeys([*_NUMERIC.values(), *(b[0] for b in _BANDS.values()), *CATEGORICAL]))
@@ -186,6 +218,29 @@ def columns_for(levels: dict[str, list[str]]) -> list[tuple[str, str]]:
     return cols
 
 
+def with_kept_levels(levels: dict[str, list[str]], keep: Iterable[str]) -> dict[str, list[str]]:
+    """``levels`` plus any category level ``keep`` names, so a kept column exists (all zeros if unseen)."""
+    out = {c: list(v) for c, v in levels.items()}
+    for name in keep:
+        gold, sep, lev = name.partition("=")
+        if sep and gold in out and lev not in out[gold]:
+            out[gold] = sorted([*out[gold], lev])
+    return out
+
+
+def column_index(levels: dict[str, list[str]], columns: Iterable[str]) -> np.ndarray | None:
+    """Positions of ``columns`` in the full design for ``levels``; None when they are the full design."""
+    full = [c for c, _ in columns_for(levels)]
+    columns = list(columns)
+    if columns == full:
+        return None
+    pos = {c: i for i, c in enumerate(full)}
+    unknown = [c for c in columns if c not in pos]
+    if unknown:
+        raise ValueError(f"not design columns: {unknown}")
+    return np.asarray([pos[c] for c in columns])
+
+
 def design_matrix(df: pd.DataFrame, levels: dict[str, list[str]]) -> np.ndarray:
     """The `L_trouble_v2` inputs for each row of ``df`` (gold columns plus ``tier``), as float64.
 
@@ -248,7 +303,11 @@ def judged_top_defaults(p: np.ndarray, rows: pd.DataFrame, frac: float = 0.10) -
 
 @dataclass
 class Model:
-    """A fitted `L_trouble_v2`, scored with numpy. ``to_json`` / ``from_json`` round-trip it exactly."""
+    """A fitted model, scored with numpy. ``to_json`` / ``from_json`` round-trip it exactly.
+
+    ``columns`` are the design columns it uses: all of :func:`columns_for` for `L_trouble_v2`, a
+    subset of them for a spec like ``L43``.
+    """
 
     model_version: str
     columns: list[str]
@@ -272,6 +331,9 @@ class Model:
     # ---- scoring
     def _z(self, df: pd.DataFrame) -> np.ndarray:
         x = design_matrix(df, self.levels)
+        idx = column_index(self.levels, self.columns)
+        if idx is not None:
+            x = x[:, idx]
         x = np.where(np.isnan(x), np.asarray(self.medians), x)
         return (x - np.asarray(self.means)) / np.asarray(self.scales)
 
@@ -339,8 +401,12 @@ def fit(
     holdout_release: str,
     train_releases: list[str],
     c_values: tuple[float, ...] = C_VALUES,
+    name: str = MODEL_NAME,
 ) -> tuple[Model, dict[str, Any]]:
     """Fit on ``train``, choose C and calibrate on ``holdout`` (docs/model.md 7.1, steps 1-4).
+
+    ``name`` picks the spec in :data:`SPECS`: `L_trouble_v2` uses every design column, ``L43`` the 43
+    the lasso check kept (a kept category level not seen in training is a column of zeros).
 
     Both frames are payment-trouble loan-releases with gold columns, ``tier`` and ``y`` (0/1). C is
     chosen by PR-AUC on the held-out loans in tiers 1, 2 and 4; Platt scaling is fit on every
@@ -355,12 +421,24 @@ def fit(
 
     if train["y"].nunique() < 2:
         raise ValueError("training rows need both defaults and non-defaults")
+    if name not in SPECS:
+        raise ValueError(f"unknown model spec {name!r}; known: {sorted(SPECS)}")
+    keep = SPECS[name]
     levels = training_levels(train)
+    if keep is not None:
+        levels = with_kept_levels(levels, keep)
     cols = columns_for(levels)
+    if keep is not None:
+        idx = column_index(levels, keep)
+        cols = [cols[i] for i in idx]
+    else:
+        idx = None
     xtr = design_matrix(train, levels)
+    xh = design_matrix(holdout, levels)
+    if idx is not None:
+        xtr, xh = xtr[:, idx], xh[:, idx]
     ytr = train["y"].to_numpy().astype(int)
     judged = holdout["tier"].isin(JUDGED_TIERS).to_numpy()
-    xh = design_matrix(holdout, levels)
     yh = holdout["y"].to_numpy().astype(int)
 
     best = None
@@ -391,6 +469,7 @@ def fit(
         release=release,
         holdout_release=holdout_release,
         train_releases=list(train_releases),
+        name=name,
     )
     logit_h = model.logit(holdout)
     model.calib_a, model.calib_b = platt(logit_h, yh.astype("float64"))

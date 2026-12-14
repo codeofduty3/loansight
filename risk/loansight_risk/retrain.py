@@ -213,6 +213,7 @@ def retrain(
     artifact_root: str = "models",
     code_commit: str = "",
     trained_at: datetime | None = None,
+    model_name: str = m.MODEL_NAME,
 ) -> RetrainResult:
     """Refit for release R, run the champion and order checks, and build the ``model_registry`` row.
 
@@ -220,8 +221,11 @@ def retrain(
     the earlier ``model_registry`` rows, for the version number. ``artifact_root`` is where model
     directories live (``s3://bucket/loansight/models`` in the pipeline): the row's
     ``artifact_path`` is ``{artifact_root}/{model_version}/``. Saving the file is the caller's step
-    (``result.refit.save(...)``), and only a promoted refit needs it to score.
+    (``result.refit.save(...)``), and only a promoted refit needs it to score. ``model_name`` picks
+    the spec in ``model.SPECS`` (`L_trouble_v2` by default, or ``L43``); ``current`` must be the same.
     """
+    if current is not None and current.name != model_name:
+        raise ValueError(f"model in use is {current.name}, the refit would be {model_name}")
     con = con if con is not None else duckdb.connect()
     holdout = holdout_for(release)
     train_rel = training_releases(release)
@@ -239,6 +243,7 @@ def retrain(
         holdout_release=holdout,
         train_releases=train_rel,
         c_values=c_values,
+        name=model_name,
     )
 
     # Champion check (rule 1): top 10% of tiers 1, 2 and 4 on the held-out release.

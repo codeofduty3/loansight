@@ -171,3 +171,89 @@ def test_release_month_is_not_an_input():
     df2 = df.assign(release_month=date(1999, 3, 1))
     levels = m.training_levels(df)
     assert np.array_equal(m.design_matrix(df, levels), m.design_matrix(df2, levels), equal_nan=True)
+
+
+# ------------------------------------------------------------------------------------ L43
+
+
+@pytest.fixture(scope="module")
+def fitted_l43(fitted):
+    _, _, train, held = fitted
+    train = train.copy()
+    train.loc[train.index[:50], "servicer"] = "Rocket Mortgage, LLC"  # one kept servicer seen in training
+    model, _ = m.fit(
+        train,
+        held,
+        model_version="2024-03_r1",
+        release="2024-03",
+        holdout_release="2023-03",
+        train_releases=["2021-03"],
+        name="L43",
+    )
+    return model, train, held
+
+
+def test_l43_has_43_package_columns():
+    assert len(m.L43_COLUMNS) == len(set(m.L43_COLUMNS)) == 43
+    # Every name is a design column once its category levels exist.
+    levels = m.with_kept_levels({c: [] for c in m.CATEGORICAL}, m.L43_COLUMNS)
+    idx = m.column_index(levels, m.L43_COLUMNS)
+    assert idx is not None
+    assert len(idx) == 43
+
+
+def test_l43_fits_on_its_columns_only(fitted_l43):
+    model, _, held = fitted_l43
+    assert model.name == "L43"
+    assert model.columns == list(m.L43_COLUMNS)
+    assert len(model.coef) == len(model.drivers) == 43
+    assert set(model.drivers) <= set(m.INPUT_COLUMNS) | {"tier"}
+    # A kept servicer never seen in training is a column of zeros: no weight.
+    j = model.columns.index("servicer=Wells Fargo Bank, N.A.")
+    assert "Wells Fargo Bank, N.A." in model.levels["servicer"]
+    assert model.coef[j] == 0.0
+    assert model.coef[model.columns.index("servicer=Rocket Mortgage, LLC")] != 0.0
+    # Contributions still add up to the logit.
+    _, c = model.contributions(held)
+    assert np.allclose(c.sum(axis=1) + model.intercept, model.logit(held))
+
+
+def test_l43_json_round_trip_scores_the_same(fitted_l43, tmp_path):
+    model, _, held = fitted_l43
+    back = m.Model.load(model.save(tmp_path / "l43"))
+    assert back.name == "L43"
+    assert np.allclose(back.logit(held), model.logit(held))
+
+
+def test_l43_matches_a_fit_on_the_cut_design(fitted_l43):
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    model, train, held = fitted_l43
+    idx = m.column_index(model.levels, model.columns)
+    x = m.design_matrix(train, model.levels)[:, idx]
+    pipe = make_pipeline(
+        SimpleImputer(strategy="median", keep_empty_features=True),
+        StandardScaler(),
+        LogisticRegression(C=model.c_value, max_iter=m.MAX_ITER),
+    ).fit(x, train["y"])
+    want = pipe.decision_function(m.design_matrix(held, model.levels)[:, idx])
+    assert np.allclose(model.logit(held), want)
+
+
+def test_unknown_spec_is_refused(fitted):
+    _, _, train, held = fitted
+    with pytest.raises(ValueError, match="unknown model spec"):
+        m.fit(
+            train,
+            held,
+            model_version="x",
+            release="2024-03",
+            holdout_release="2023-03",
+            train_releases=[],
+            name="L42",
+        )
+    with pytest.raises(ValueError, match="not design columns"):
+        m.column_index({c: [] for c in m.CATEGORICAL}, ["min_score", "no_such_column"])
