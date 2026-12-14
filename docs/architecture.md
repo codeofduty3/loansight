@@ -116,7 +116,7 @@ Staging and production run the same code from different branches: a merge to `st
 |---|---|---|
 | Branch | `staging` | `main` |
 | Deploy | Every merge, no approval (GitHub environment `staging`) | Every merge, after an approval (GitHub environment `production`) |
-| API URL | `https://staging-api.<ip>.sslip.io` (`terraform output api_urls`) | `https://api.<ip>.sslip.io` |
+| API URL | `https://staging-api.98-91-144-139.sslip.io` (`terraform output api_urls`) | `https://api.98-91-144-139.sslip.io` |
 | API container | `api-staging` on `loansight-api`, capped at 1.5 GB | `api-production` on `loansight-api`, capped at 1.5 GB |
 | API image | `loansight-api:staging-<commit>`, also tagged `staging`; built from `staging` | `loansight-api:production-<commit>`, also tagged `production`; built from `main`. A rollback only accepts `production-` images from commits on `main` |
 | API secrets | Parameter Store `/loansight/api/staging/` | Parameter Store `/loansight/api/production/` |

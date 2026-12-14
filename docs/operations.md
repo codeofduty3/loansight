@@ -596,8 +596,8 @@ Two environments, staging and production, each with its own API container, secre
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
-| Staging | API `https://staging-api.<ip>.sslip.io` (`terraform output api_urls`), the `loansight-staging` Streamlit app, [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` on the API instance; Streamlit Community Cloud; Vercel |
-| Production | API `https://api.<ip>.sslip.io`, the `loansight` Streamlit app, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` on the API instance; Streamlit Community Cloud; Vercel |
+| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), the `loansight-staging` Streamlit app, [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` on the API instance; Streamlit Community Cloud; Vercel |
+| Production | API `https://api.98-91-144-139.sslip.io`, the `loansight` Streamlit app, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` on the API instance; Streamlit Community Cloud; Vercel |
 
 ## Deploy
 
@@ -615,7 +615,7 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
 3. **Check.** The `Deploy` run is green. Its summary shows the image tag and the `/health` answer, `ok` or `degraded`. From a laptop:
 
    ```bash
-   curl -s https://staging-api.<ip>.sslip.io/health
+   curl -s https://staging-api.98-91-144-139.sslip.io/health
    ```
 
 **If the API job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which most often means the serving file can't be read. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging` or `api-production`; [Read the logs](#read-the-logs)).
@@ -718,7 +718,13 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
    aws ssm get-parameters-by-path --path /loansight/api/ --recursive --query 'Parameters[].[Name,Type]' --output table
    ```
 
-3. **Laptop.** Restart the environment so it reads them; the next deploy does the same. This needs SSM rights on the API instance (an admin, or the `Deploy` workflow: [Rollback](#rollback) with the running tag).
+3. **GitHub.** Restart the environment so it reads them; the next deploy does the same. Run the `Deploy` workflow on the environment's branch with no `api_tag`: it redeploys the branch's latest commit, and `start.sh` reads the parameters again. Anyone who can push to the repository can do this; for `main`, approve the deployment.
+
+   ```bash
+   gh workflow run deploy.yml --ref staging
+   ```
+
+   An admin can restart it without a deploy, through SSM:
 
    ```bash
    aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["/opt/loansight/start.sh staging"]' --query Command.CommandId --output text

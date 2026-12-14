@@ -404,6 +404,8 @@ provider SDK; a test checks this.
   ([Groq prompt caching](https://console.groq.com/docs/prompt-caching), read 2026-12-12). `llm_calls`
   records them in `cached_tokens`.
 - **Keys:** `GROQ_API_KEY` and `OPENROUTER_API_KEY`, from the environment or `ai/.env`; none are in the file.
+  On the API instance they come from Parameter Store, `/loansight/api/<environment>/`
+  ([Secrets](operations.md#secrets)).
   A deployment whose provider has no key is skipped, and an alias with no deployment of its own uses its
   fallback. With no key at all, every call raises `LLMUnavailable` and the agents return their fallbacks.
 - **Structured output:** the Pydantic class is passed as `response_format` and the reply is checked with

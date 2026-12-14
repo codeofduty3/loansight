@@ -8,7 +8,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 |---|---|---|
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | Planned |
-| P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On the staging instance once `GROQ_API_KEY` and `LOANSIGHT_RAG_POINTER` are set there |
+| P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
 
@@ -91,7 +91,10 @@ One row per served release, newest first, built from the serving file when it lo
 | `LOANSIGHT_RAG_POINTER` | `../ai/var/rag/current.json` | The guidance index `ai/` builds locally. On AWS, `s3://…/loansight/rag/current.json`, set in `infra/templates/api-cloud-init.sh.tftpl` |
 | `LOANSIGHT_S3_BUCKET` | unset | Bucket `/health` checks when the pointer is local |
 | `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews (P2), and the agents' `llm_calls` and response cache. Its folder also holds `ai/`: the agents' tool-call log (`ai/logs/tool_calls.jsonl`) and, with an `s3://` `LOANSIGHT_RAG_POINTER`, the downloaded guidance index (`ai/rag/`). If the file can't be opened, the agents log their calls in memory until a restart and `/health` reports `sqlite: error` |
+| `LOANSIGHT_API_KEY` | none: required | The key every endpoint but `/health` checks in `X-API-Key` |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`. The agents use them, and `/health` reports which are set |
+
+On AWS the settings that aren't secret are in `/opt/loansight/<environment>.env`, written by [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl). The three keys come from Parameter Store, `/loansight/api/<environment>/<VAR>`, and anyone in `loansight-developers` can set them: [Secrets](../docs/operations.md#secrets). How the image reaches the instance: [Deploy](../docs/operations.md#deploy).
 
 ## Latency
 
