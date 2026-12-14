@@ -130,3 +130,42 @@ def test_defaulted_title():
     title = reports.defaulted_title("2025-06")
     assert title == "Share of loans active in June 2025 that defaulted by June 2026"
     assert reports.defaulted_title(None) == "12-month default rate"
+
+
+def _verdict(model, population="outside_sample", *, confirmed=True, defaults_model=100, low=5.0):
+    return {
+        "population": population,
+        "model_name": model,
+        "confirmed": confirmed,
+        "releases": 2,
+        "first_release": "2022-03",
+        "last_release": "2022-06",
+        "queue_size": 50,
+        "defaults_chosen": 60,
+        "defaults_rule": 50,
+        "defaults_model": defaults_model,
+        "difference": 10,
+        "interval_low": low,
+        "interval_high": 15.0,
+    }
+
+
+def test_rule0_verdict_is_the_confirmation_of_the_kept_spec():
+    assert reports.rule0_verdict(None) is None
+    assert reports.rule0_verdict({"verdicts": []}) is None
+    assert reports.rule0_verdict({"verdicts": [_verdict("A", "sample")]}) is None  # the dry run only
+    body = {
+        "verdicts": [
+            _verdict("A", defaults_model=90),
+            _verdict("B", defaults_model=95),
+            _verdict("C", "sample"),
+        ]
+    }
+    assert reports.rule0_verdict(body)["model_name"] == "B"
+
+
+def test_rule0_text_says_when_the_design_is_not_confirmed():
+    v = _verdict("A", confirmed=False, low=-3.0)
+    text = reports.rule0_text(v, {"verdicts": [v]})
+    assert "(95% interval -3 to +15)" in text
+    assert text.endswith("so every tier uses the rule order.")

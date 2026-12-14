@@ -8,7 +8,9 @@ can be reviewed while queued or once it has a review for that release, otherwise
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from loansight_app.api_client import APIError
@@ -27,6 +29,9 @@ REASONS = {
     3: "In forbearance now",
     4: "Current now; late 1 of the last 12 months",
 }
+# /model/design-check as the API answers it on R4's 112 rule-0 rows (api/tests/test_design_check.py
+# checks that this file is the API's response, so its verdicts are computed, not typed in).
+DESIGN_CHECK = json.loads((Path(__file__).parent / "recordings" / "design_check.json").read_text())
 GONE = "1000-0000-9000"  # paid off before the live release
 UNLISTED = "1000-0000-8000"  # active, on no list
 
@@ -65,6 +70,9 @@ def _row(tier: int, n: int, release: str) -> dict:
 class FakeClient:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
+        # Set to {"verdicts": [], "rows": []} for a file without the rows, or None for an API without
+        # the endpoint (404).
+        self.design_check_body: dict | None = DESIGN_CHECK
         self.reviews_made: list[dict] = []
         self.rows = {
             rel: [_row(t, n, rel) for t in (1, 2, 3, 4) for n in range(1, LOANS_PER_TIER + 1)]
@@ -453,6 +461,12 @@ class FakeClient:
                 ("2026-03_r1", "2026-09-01T06:00:00Z", "2025-03", None, "promoted", "First model"),
             )
         ]
+
+    def design_check(self) -> dict:
+        self._log("design_check")
+        if self.design_check_body is None:
+            raise APIError(404, "Not Found")
+        return self.design_check_body
 
     def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
         self._log("ask", question=question, release=release, confirm_token=confirm_token)

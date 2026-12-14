@@ -64,6 +64,56 @@ class ModelVersion(BaseModel):
     decision_reason: str
 
 
+class DesignCheckRow(BaseModel):
+    """One ``design_check`` row: a tier's review queue at a replayed release, chosen order against r2."""
+
+    population: Literal["sample", "outside_sample"]
+    model_name: str
+    release: str
+    tier: int
+    model_version: str
+    train_includes_2020: bool
+    order_source: OrderSource
+    trouble_loans: int
+    defaults: int
+    queue_size: int
+    defaults_rule: int
+    defaults_model: int
+    defaults_chosen: int
+    only_chosen_loans: int
+    only_chosen_defaults: int
+    only_rule_defaults: int
+    run_at: str
+    code_commit: str
+
+
+class DesignCheckVerdict(BaseModel):
+    """Decision rule 0 on one population and model specification, recomputed from its rows."""
+
+    population: Literal["sample", "outside_sample"]
+    model_name: str
+    confirmed: bool
+    releases: int
+    first_release: str
+    last_release: str
+    queue_size: int
+    defaults_chosen: int
+    defaults_rule: int
+    defaults_model: int
+    difference: int
+    interval_low: float
+    interval_high: float
+    run_at: str
+    code_commit: str
+
+
+class DesignCheck(BaseModel):
+    draws: int
+    seed: int
+    verdicts: list[DesignCheckVerdict]
+    rows: list[DesignCheckRow]
+
+
 # ---------------------------------------------------------------- the payment-trouble list (P2)
 Change = Literal["new", "moved_up", "moved_down", "same"]
 FromStatus = Literal["not_listed", "tier_1", "tier_2", "tier_3", "tier_4"]
