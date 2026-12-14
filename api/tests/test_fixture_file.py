@@ -140,3 +140,17 @@ def test_fixture_reports(fixture_client, api_key):
             assert [(row["scope"], row["group_value"]) for row in body["rows"]] == [
                 (scope, band) for scope in ("list", "queue") for band in ("low", "middle", "high")
             ]
+
+
+def test_fixture_review_queue(fixture_client, api_key):
+    """The queues on real loans, before any review: each tier's first 50 by rank_in_tier, and the same
+    loans marked on the list."""
+    h = {"X-API-Key": api_key}
+    body = fixture_client.get("/review-queue", headers=h).json()
+    live = fixture_client.get("/releases", headers=h).json()[0]
+    assert sum(t["tier_loans"] for t in body["tiers"]) == live["trouble_loans"]
+    for t in body["tiers"]:
+        assert len(t["items"]) == min(50, t["tier_loans"])
+        assert [i["rank_in_tier"] for i in t["items"]] == list(range(1, len(t["items"]) + 1))
+    page = fixture_client.get("/watchlist?tier=1", headers=h).json()
+    assert sum(r["in_review_queue"] for r in page["items"]) == len(body["tiers"][0]["items"])

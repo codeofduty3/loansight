@@ -9,7 +9,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | U2 | `/model/queue-results`: defaults in each tier's first 50 by the order used, the r2 rule order and the model, per release with complete outcomes ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary` and `/fairness` built; reviews and backups to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue` and `POST /watchlist/{loan_id}/review` built (reviews in SQLite); `/reviews` and the S3 backups to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -36,6 +36,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `loans.py` | What `/loans/{loan_id}` returns, read from the serving file |
 | `reports.py` | What `/portfolio/summary` and `/fairness` return, read from the serving file |
 | `gold.py` | `GoldTables`: one loan's `loan_snapshots` and `loan_outcomes` rows from the gold tables, for a loan not on the list |
+| `reviews.py` | `ReviewStore`: the `reviews` table in SQLite; the review queues, computed per request; what `/review-queue` returns |
 | `silver.py` | `SilverHistory`: one loan's months from `silver/fannie_performance`, for the payment history of a loan not on the list |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
@@ -118,6 +119,7 @@ A release is in the response when every `listed_loans` row of the release has `o
 | `last_late_month` | The release month minus `months_since_last_late`; null when `ever_late_3y` is false |
 | `outcome` | `listed_loans` `default_next_12m`, `outcome`, `outcome_status`; left out for the live release, whose 12-month window hasn't started |
 | `tier_order` | Each tier's `order_source` in the release's `watchlist` |
+| `in_review_queue` | Whether the loan is in its tier's review queue for the release now (see [Reviews](#reviews)) |
 | CSV | The same fields, one line per loan; `top_drivers` as their labels joined with `; ` |
 
 **`/watchlist/summary`** counts the release's list per group:
@@ -133,6 +135,34 @@ A release is in the response when every `listed_loans` row of the release has `o
 Groups are sorted by `share_on_list`, highest first, then by `on_list`; `channel` and `purpose` groups, which have no share, by `on_list`.
 
 **`/watchlist/movement`** returns the release's `list_movement` rows in status order. `previous_release` is the quarter before, which the serving file may not serve: gold computes the movement from every quarter.
+
+## Reviews
+
+An analyst confirms or dismisses a loan's flag with `POST /watchlist/{loan_id}/review`; the Streamlit app sends the analyst's email in `X-Analyst`. Each decision is a row of the `reviews` table in the API's SQLite file (`LOANSIGHT_SQLITE_PATH`, beside the agents' `llm_calls`), so the agents can't read it:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | integer | Order the decisions were saved in |
+| `loan_id` | text | The loan |
+| `release` | text | Release the review is for, `YYYY-MM` |
+| `decision` | text | `confirm` or `dismiss` |
+| `reason` | text | The optional note; null when none was given or it was blank |
+| `reviewer` | text | `X-Analyst` |
+| `decided_at` | text | UTC time, ISO 8601 |
+
+A loan's current decision for a release is its latest row; a changed decision adds a row, so every earlier one is kept. The queues are not stored. On each request, each tier's queue is its 50 loans (`QUEUE_SIZE`, `review_queue_size`) with the lowest `rank_in_tier` in the release's `watchlist` and no review for that release, so a reviewed loan leaves and the next one fills in.
+
+| Rule | As built |
+|---|---|
+| Who can be reviewed | A loan in its tier's queue for the release, or one that already has a review for it (a changed decision); otherwise 409. No such loan in `loan_index`, or a release not served: 404 |
+| Request | `release` (`YYYY-MM`), `decision`, and an optional `reason` on either decision, up to 1,000 characters; spaces around it are dropped. A bad body or a missing or malformed `X-Analyst`: 422 |
+| `/review-queue` | Every tier, or only `tier`, with `tier_loans`, and `reviewed`, `confirmed` and `dismissed` counted from each loan's current decision. Items are `/watchlist` rows with `queue_rank` |
+
+| Issue | As built | Why |
+|---|---|---|
+| #34: a reason is required to dismiss | Optional note on either decision | `docs/api/openapi.yaml` and the U1 app ([#118](https://github.com/codeofduty3/loansight/pull/118)) made it optional after the issue was written |
+
+On the S2 fixture (2026-12-14, laptop, 20 calls each, after 20 reviews), `/review-queue` took 14 ms at p95, `/watchlist` 13 ms and `/loans/{loan_id}` 12 ms; a review took 3 ms. The backup to S3 after each review comes with the backups.
 
 ## `/portfolio/summary` and `/fairness`
 
@@ -168,6 +198,8 @@ A loan on the list at `as_of_release` is read from the serving file:
 | `outcome` | `listed_loans` `default_next_12m`, `outcome`, `outcome_status`; left out for the live release |
 | `payment_history` | `loan_history`, the 36 months up to `as_of_release`; a field with no value that month (the month the loan leaves the book) is left out |
 | `release_history` | Every served release, with the loan's tier and probability from `watchlist` where it is on the list |
+| `in_review_queue` | Whether the loan is in its tier's review queue at `as_of_release` now; false for a loan not on the list, left out for one not yet acquired |
+| `latest_review` | The loan's most recent review, whichever release it was for; null when it has none. Set for every loan |
 
 A loan not on the list at `as_of_release` is read from the full gold tables, `LOANSIGHT_GOLD_ROOT` (on AWS `s3://…/loansight/gold`, read with DuckDB's `httpfs`, which the image installs, and the instance role's credentials):
 
@@ -178,7 +210,7 @@ A loan not on the list at `as_of_release` is read from the full gold tables, `LO
 | `flag`, `score` | Left out: only payment-trouble loans have a tier and a score, and the list holds every payment-trouble loan |
 | `payment_history` | Its months from `silver/fannie_performance` (`LOANSIGHT_SILVER_ROOT`), the 36 up to `as_of_release`, from its acquisition quarter's partition (`acq_quarter=YYYYQn/*.parquet`, sorted by `loan_id` and `period`). The columns map as the serving file's `loan_history` does: `period` → `month`; `in_forbearance` is `borrower_assistance` = `F`, `modified` is `modified` = `Y`; `months_delinquent`, `current_upb`, `current_interest_rate` as they are. A loan acquired less than 36 months before has fewer months |
 
-On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the API on a laptop against S3 (snapshot, and outcome at a past release). With the payment history added, 7 such loans at the live release took 1.6–2.6 s each (median 1.7 s; snapshot and silver, no outcome), and the silver read alone about 0.55 s. For a loan on the list, the 36 months read from silver this way equal its `loan_history` rows in the serving file. If a read fails (no gold or silver root set, S3 or credentials error, no partition), the loan is returned without what that read gives (`snapshot` and `outcome`, or `payment_history`), and the API logs the reason. The agents don't use these settings: the API gives them no gold root, and they don't read silver. `in_review_queue` and `latest_review` come with the reviews.
+On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the API on a laptop against S3 (snapshot, and outcome at a past release). With the payment history added, 7 such loans at the live release took 1.6–2.6 s each (median 1.7 s; snapshot and silver, no outcome), and the silver read alone about 0.55 s. For a loan on the list, the 36 months read from silver this way equal its `loan_history` rows in the serving file. If a read fails (no gold or silver root set, S3 or credentials error, no partition), the loan is returned without what that read gives (`snapshot` and `outcome`, or `payment_history`), and the API logs the reason. The agents don't use these settings: the API gives them no gold root, and they don't read silver.
 
 ## Settings
 

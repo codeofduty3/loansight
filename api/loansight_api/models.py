@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from loansight_common.releases import RELEASE_PATTERN
 
 OutcomeStatus = Literal["unknown", "so_far", "complete"]
 Decision = Literal["promoted", "kept_current"]
@@ -195,6 +198,24 @@ class ReleasePoint(BaseModel):
     pd_calibrated: float | None
 
 
+ReviewDecision = Literal["confirm", "dismiss"]
+
+
+class ReviewRequest(BaseModel):
+    release: str = Field(pattern=RELEASE_PATTERN.pattern)
+    decision: ReviewDecision
+    reason: str | None = Field(None, max_length=1000)
+
+
+class Review(BaseModel):
+    loan_id: str
+    release: str
+    decision: ReviewDecision
+    reason: str | None
+    reviewer: str
+    decided_at: datetime
+
+
 class LoanDetail(BaseModel):
     """Fields with no data are left unset, and so left out of the response."""
 
@@ -211,6 +232,8 @@ class LoanDetail(BaseModel):
     outcome: Outcome | None = None
     payment_history: list[HistoryMonth] | None = None
     release_history: list[ReleasePoint] | None = None
+    in_review_queue: bool | None = None
+    latest_review: Review | None = None
 
 
 class WatchlistRow(BaseModel):
@@ -229,6 +252,7 @@ class WatchlistRow(BaseModel):
     state: str
     loan_age: int
     change_since_previous: Change
+    in_review_queue: bool
     outcome: Outcome | None = None
 
 
@@ -310,3 +334,23 @@ class FairnessReport(BaseModel):
     release: str
     hmda_year: int | None = None
     rows: list[FairnessRow]
+
+
+class QueueItem(WatchlistRow):
+    queue_rank: int
+
+
+class TierQueue(BaseModel):
+    tier: int
+    order_source: OrderSource
+    tier_loans: int
+    reviewed: int
+    confirmed: int
+    dismissed: int
+    items: list[QueueItem]
+
+
+class ReviewQueue(BaseModel):
+    release: str
+    size: int
+    tiers: list[TierQueue]
