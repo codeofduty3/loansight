@@ -371,7 +371,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Goal:** the model that can order the tiers (`L_trouble_v2`), retrained each release on payment-trouble loans and kept only when it wins.
 
 **Read first**
-- [`docs/model.md` 4.2.1 The six `L_trouble_v2` changes](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#421-the-six-l_trouble_v2-changes), [6.2 Order inside a tier](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-order-inside-a-tier-the-rule-or-the-model-planned), [7. How the model is trained](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#7-how-the-model-is-trained-planned), [8. Evaluation and decision rules](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)
+- [`docs/model.md` 4.2.1 The six `L_trouble_v2` changes](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#421-the-six-l_trouble_v2-changes), [6.2 Order inside a tier](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-order-inside-a-tier-the-rule-or-the-model), [7. How the model is trained](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#7-how-the-model-is-trained), [8. Evaluation and decision rules](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)
 - [Proposal 5.7 Evaluation: decision rules 1–2](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 - [AI spec 4. Default-risk model](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#4-default-risk-model): the JSON model format to reuse
 
