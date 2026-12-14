@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; its memory on the instance not measured yet); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -611,9 +611,10 @@ The API instance is a t3.medium with 4 GiB. Each container has a Compose memory 
 | One app container, idle | 512 MiB | 53 MiB | Local Docker Desktop: the app image built from the U2 working copy of `app/`, calling an API on the serving fixture | Dec 14 2026 |
 | One app container, after one session on each of the 8 pages in turn | 512 MiB | 145 MiB | The same | Dec 14 2026 |
 | One app container, 10 sessions at once (headless Chrome on 8 pages), peak | 512 MiB | 166 MiB, not killed | The same | Dec 14 2026 |
-| `api-staging`, `api-production`, `app-staging`, `app-production` and the instance's free memory | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure on the instance after the rebuild (below)_ | `loansight-api` | _[pending]_ |
+| On the instance, staging only and idle: `app-staging`, `api-staging`, `caddy`; the instance | 512 MiB / 1536 MiB / none; 3,832 MiB total | 52 MiB / 404 MiB / 18 MiB; 1,130 MiB used, 2,701 MiB available; nothing killed | `loansight-api` (`i-0586651d0bee8982f`), `docker stats` and `free -m` through SSM. No production containers yet (no production images), and the API had no serving file loaded (`/health` `down`) | Dec 14 2026 |
+| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed and the pipeline has written `serving/current.json`_ | `loansight-api` | _[pending]_ |
 
-The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. Whether all four fit depends on the API containers' real use, which hasn't been measured on the instance yet. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
+The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.1 GiB of 3.7 GiB with the API idle and no serving file, leaving 2.7 GiB; whether all four fit once the API holds a serving file and production runs too is still to be measured. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
 
 1. **Laptop.** After the rebuild and the first app deploy, open a few app pages and ask one question on Ask LoanSight, then read the use of each container and the instance's free memory.
 
@@ -793,7 +794,7 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 
-**The app's password.** Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
+**The app's password.** The browser asks for a username and a password: the username is `loansight`, the same for both environments and set in the Caddyfile; only the password is a secret. Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
 
 1. **Laptop.** Make the hash: Caddy asks for the password twice and prints the hash. Docker pulls the `caddy:2` image the first time.
 
@@ -809,7 +810,7 @@ To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment
 
 3. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`. `start.sh` writes the hashes for Caddy (`/opt/loansight/caddy.secrets.env`) and Caddy restarts with them, which interrupts both environments for a second or two.
 
-4. **Check.** The app URL asks for a password, takes the new one and refuses the old one.
+4. **Check.** The app URL asks for a username and password, takes `loansight` with the new one and refuses the old one.
 
 ### Which secrets are set
 

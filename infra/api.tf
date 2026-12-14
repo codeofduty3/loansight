@@ -119,7 +119,9 @@ resource "aws_instance" "api" {
   vpc_security_group_ids = [aws_security_group.api.id]
   iam_instance_profile   = aws_iam_instance_profile.api.name
 
-  user_data = templatefile("${path.module}/templates/api-cloud-init.sh.tftpl", {
+  # Gzipped: EC2 takes at most 16 KB of user data, and the script is over that with the app's
+  # parts (tests/test_api_instance.py checks the compressed size). cloud-init unpacks it.
+  user_data_base64 = base64gzip(templatefile("${path.module}/templates/api-cloud-init.sh.tftpl", {
     region              = var.region
     ecr_registry        = local.ecr_registry
     ecr_repository      = aws_ecr_repository.api.repository_url
@@ -134,7 +136,7 @@ resource "aws_instance" "api" {
     app_mem_limit       = var.app_container_memory
     acme_email          = var.acme_email != "" ? var.acme_email : var.alert_email
     log_group           = aws_cloudwatch_log_group.this["api"].name
-  })
+  }))
 
   root_block_device {
     volume_type = "gp3"
