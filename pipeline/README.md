@@ -5,11 +5,14 @@ data as soon as it is published, and write it through the lake's layers in S3.
 A third, `daily_run` (D7, #19), is the controller: it triggers `fannie_release`
 once a day, refreshes the guidance index (`rag_refresh`,
 [docs/agents.md](../docs/agents.md#guidance-index-rag)), and stops the
-processing instance when the day's work is done.
+processing instance when the day's work is done. A fourth, `risk_backfill`
+(by hand only), replays the risk tasks over past releases, oldest first, and
+exports the serving file once at the end
+([operations.md](../docs/operations.md#steps-3-and-4-the-risk-tables-and-the-serving-file)).
 
 | DAG | Source | Watches for | Default check |
 |---|---|---|---|
-| `fannie_release` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new quarterly release; then downloads every acquisition quarter, 2019Q1 → the newest, loads silver and builds the release's gold | daily, triggered by `daily_run` |
+| `fannie_release` | Fannie Mae Single-Family Loan Performance (API or drop folder) | a new quarterly release; then downloads every acquisition quarter, 2019Q1 → the newest, loads silver, builds the release's gold, runs the risk tasks and exports the serving file | daily, triggered by `daily_run` |
 | `hmda_bronze` | CFPB HMDA Data Browser API | a revised dataset for 2019–2025 (`HMDA_YEARS`), a newly published year, or a year whose `hmda_context` is missing or stale; then bronze → `silver/hmda_clean` → `gold/hmda_context` (the proposal's `hmda_annual`; D6, #18) | every 60 min |
 
 ```
@@ -113,6 +116,7 @@ s3://<bucket>/
     hmda/raw_parquet/year=2019/version=<v>/state_code=MA/*.parquet
     _manifests/hmda/2019.json  (+ history/2019/<version>.json)
     _manifests/hmda_context/2019.json  (+ history/)      silver + gold check results per year
+    _manifests/serving/2026-06.json  (+ history/)        export_serving's record of each serving file
   silver/
     fannie_origination/acq_quarter=2019Q1/*.parquet      typed, one row per loan
     fannie_performance/acq_quarter=2019Q1/*.parquet      typed, one row per loan-month
@@ -122,6 +126,13 @@ s3://<bucket>/
     loan_snapshots/release=2026-06/*.parquet             one row per eligible loan at the release
     loan_outcomes/release=2026-03/*.parquet              its 12-month outcome, refreshed each release
     hmda_context/hmda_year=2019/*.parquet                metro × year counts, shares and bands
+    loan_flags/release=.../  loan_scores/  watchlist/    the risk tables, one parquet file per
+    list_movement/  fairness_report/                     release partition (docs/data.md)
+    model_registry/<version>.parquet                     one row per retrain
+    design_check/design_check.parquet                    one-off upload (R4), not written by a DAG
+  models/<version>/model.json                            each retrain's fitted model
+  serving/<release>/loansight.duckdb                     the serving file (docs/data.md, Serving file)
+  serving/current.json                                   pointer to the live serving file, written last
   manifests/<release>.json                               per quarter: file, size, SHA-256,
   manifests/latest.json                                  row count, silver check results
 ```
@@ -156,12 +167,23 @@ retry 3 times with exponential backoff (the Spark job once), and failures are
 logged by `on_failure_alert` in `src/loansight/airflow_common.py` (add Slack or
 email there).
 
+**Risk and serving (D7):** after `record_gold_auto`, the detect path runs the
+risk tasks — `rules_and_tiers`, `retrain_model`, `score_trouble_loans`,
+`build_watchlist`, `fairness_report` — and `export_serving`. They are plain
+Python (`src/loansight/risk_tasks.py`), not Spark: DuckDB reads the gold and
+silver parquet straight from S3 and calls the functions in
+`../risk/loansight_risk` (mounted at `/opt/airflow/risk`). `export_serving`
+writes `serving/<release>/loansight.duckdb`, checks it against
+`SERVING_TABLES`, then writes `serving/current.json` last. `dags/risk_backfill.py`
+replays the same steps over past releases, oldest first
+([operations.md](../docs/operations.md#steps-3-and-4-the-risk-tables-and-the-serving-file)).
+
 ## Project layout
 
 ```
 docker-compose.yaml      Postgres, Airflow (api-server, scheduler, dag-processor), Spark master + worker
 docker/Dockerfile        one image for Airflow and Spark (same Python and PySpark everywhere)
-dags/                    fannie_release.py, hmda_bronze.py
+dags/                    daily_run.py, fannie_release.py, hmda_bronze.py, risk_backfill.py
 src/loansight/           config, API clients, S3 + manifest helpers
 spark_jobs/              silver_fannie_mae.py, gold_fannie_mae.py, bronze_hmda.py, silver_hmda.py, gold_hmda.py, layouts.yaml, common.py
 tests/                   unit tests + end-to-end test with mocked S3/APIs

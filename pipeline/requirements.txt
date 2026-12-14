@@ -14,3 +14,6 @@ beautifulsoup4
 httpx
 pandas
 pydantic-settings
+# The D7 risk tasks (risk/loansight_risk): the model fit and scoring.
+scikit-learn
+pyarrow
