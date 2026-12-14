@@ -605,7 +605,7 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
 
 | Part | When it deploys | How |
 |---|---|---|
-| API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:sha-<commit>` and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> sha-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check. If the new container doesn't become healthy, it starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS |
+| API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:<environment>-<commit>` (for example `staging-<full commit SHA>`) and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check. If the new container doesn't become healthy, it starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS |
 | Streamlit app | Every push to the app's branch | Streamlit Community Cloud: `loansight-staging` tracks `staging`, `loansight` tracks `main` ([`app/README.md`](../app/README.md)) |
 | API spec site | `docs/api/**` changed | The `api-docs` job deploys to Vercel |
 | Codelab | `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changed | The `codelab` job builds with claat and deploys to Vercel |
@@ -665,7 +665,7 @@ An admin does this once, after the PR that adds the `api` job is merged. You nee
 
 ## Rollback
 
-Go back to an earlier API image when a deploy works but the new version misbehaves. ECR keeps the last 10 `loansight-api` images ([`infra/ecr.tf`](../infra/ecr.tf)), each tagged `sha-<commit>`. A deploy whose container fails its health check already goes back by itself ([Deploy](#deploy)). To roll back the Streamlit app, revert the PR on its branch.
+Go back to an earlier API image when a deploy works but the new version misbehaves. ECR keeps the last 10 `loansight-api` images, from both environments ([`infra/ecr.tf`](../infra/ecr.tf)), each tagged `<environment>-<commit>`. An environment only goes back to an image built for it: the job refuses an `api_tag` that isn't `<environment>-<full commit SHA>`, or whose commit isn't on the environment's branch. So production can't be rolled back onto an image a staging job built. A deploy whose container fails its health check already goes back by itself ([Deploy](#deploy)). To roll back the Streamlit app, revert the PR on its branch.
 
 1. **Laptop.** Find the commit of the image to go back to: the last green `Deploy` run before the bad one. Its summary names the tag.
 
@@ -676,10 +676,12 @@ Go back to an earlier API image when a deploy works but the new version misbehav
 2. **GitHub.** Run the `Deploy` workflow on the environment's branch (`staging` or `main`) with `api_tag` set to that tag. It redeploys the image without building. For `main`, approve the deployment.
 
    ```bash
-   gh workflow run deploy.yml --ref staging -f api_tag=sha-<commit>
+   gh workflow run deploy.yml --ref staging -f api_tag=staging-<full commit SHA>
    ```
 
-3. **Check.** The run is green and its summary shows `loansight-api:sha-<commit>`. The next merge deploys the new commit as usual, so revert the bad change before then.
+   For production: `--ref main -f api_tag=production-<full commit SHA>`.
+
+3. **Check.** The run is green and its summary shows `loansight-api:<environment>-<commit>`. The next merge deploys the new commit as usual, so revert the bad change before then.
 
 ## Secrets
 

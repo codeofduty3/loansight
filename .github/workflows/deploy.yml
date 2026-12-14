@@ -2,9 +2,11 @@ name: Deploy
 
 # Merging to staging or main deploys that environment (issue I3, #40). docs/operations.md#deploy.
 #   API:            staging -> the api-staging container, main -> api-production (after approval),
-#                   both on the API instance. Builds loansight-api, pushes it to ECR as sha-<commit>
-#                   and as the environment's name, then runs /opt/loansight/start.sh through SSM.
-#                   Run the workflow by hand with api_tag to redeploy an image already in ECR (rollback).
+#                   both on the API instance. Builds loansight-api, pushes it to ECR as
+#                   <environment>-<commit> and as the environment's name, then runs
+#                   /opt/loansight/start.sh through SSM. Run the workflow by hand with api_tag to
+#                   redeploy an image already in ECR (rollback): only an image built for that
+#                   environment, from a commit on its branch.
 #   Streamlit app:  not here. Streamlit Community Cloud redeploys loansight-staging from staging and
 #                   loansight from main on every push (app/README.md).
 #   API spec site:  main    -> loansight-api-docs.vercel.app (production)
@@ -18,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       api_tag:
-        description: "API image tag already in ECR to redeploy, such as sha-<commit> (rollback). Empty: build this commit."
+        description: "API image to redeploy (rollback): staging-<commit> on staging, production-<commit> on main. Empty: build this commit."
         required: false
         default: ""
 
@@ -78,11 +80,28 @@ jobs:
       id-token: write
     env:
       DEPLOY_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
-      IMAGE_TAG: ${{ inputs.api_tag != '' && inputs.api_tag || format('sha-{0}', github.sha) }}
+      # <environment>-<full commit SHA>: production never runs an image built by a staging job.
+      IMAGE_TAG: ${{ inputs.api_tag != '' && inputs.api_tag || format('{0}-{1}', github.ref_name == 'main' && 'production' || 'staging', github.sha) }}
       INSTANCE_ID: ${{ vars.API_INSTANCE_ID }}
       API_URL: ${{ vars.API_URL }}  # an environment variable: each environment has its own
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.api_tag != '' && '0' || '1' }}  # a rollback checks the commit is on this branch
+      - name: Check the image to redeploy was built for this environment
+        if: inputs.api_tag != ''
+        run: |
+          # Only <environment>-<commit>, which only this environment's job pushes, and only a commit
+          # on this branch: production can't be rolled back onto an image a staging job built.
+          sha=${IMAGE_TAG#"$DEPLOY_ENV"-}
+          if [ "$sha" = "$IMAGE_TAG" ] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$DEPLOY_ENV can only redeploy $DEPLOY_ENV-<full commit SHA>, not $IMAGE_TAG"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" "origin/$GITHUB_REF_NAME" 2>/dev/null; then
+            echo "::error::$sha is not a commit on $GITHUB_REF_NAME"
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}

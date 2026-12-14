@@ -146,7 +146,7 @@ cat > start.sh <<'START'
 # Store (/loansight/api/<environment>/).
 #   start.sh                     both environments, on the tags in .env (the loansight-api service, on boot)
 #   start.sh staging             one environment, on its tag in .env (after changing a parameter)
-#   start.sh staging sha-<sha>   one environment, on that image: deploy.yml, or a rollback
+#   start.sh staging staging-<commit>   one environment, on that image: deploy.yml, or a rollback
 # With no environment named, one that can't start doesn't stop the other, and the script exits 0.
 set -euo pipefail
 cd /opt/loansight
