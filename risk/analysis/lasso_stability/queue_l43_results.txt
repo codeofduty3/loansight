@@ -1,0 +1,126 @@
+1,108,484 R9 loan-releases in 14 releases; both runs score the same loans
+Score correlation L43 vs v2 (Spearman, all loans): 0.9790
+
+=== Tier 1: 60+ days late ===
+l43 against v2, 14 releases summed:
+ N full  K sample  l43   v2  diff 95% interval  ahead  behind
+     50        10   98   94     4    -5 to +13      6       4
+    100        20  196  196     0   -13 to +12      5       6
+    250        50  520  496    24    +4 to +43     10       3
+    500       100 1061 1017    44   +19 to +71      9       3
+   1000       200 2092 2057    35    -1 to +69      8       5
+l43 against r2, 14 releases summed:
+ N full  K sample  l43   r2  diff 95% interval  ahead  behind
+     50        10   98  127   -29   -41 to -17      1      12
+    100        20  196  241   -45   -63 to -27      0      14
+    250        50  520  586   -66   -95 to -37      1      11
+    500       100 1061 1135   -74  -117 to -33      3      11
+   1000       200 2092 2133   -41  -101 to +24      6       8
+v2 against r2, 14 releases summed:
+ N full  K sample   v2   r2  diff 95% interval  ahead  behind
+     50        10   94  127   -33   -44 to -21      2      10
+    100        20  196  241   -45   -63 to -27      1      11
+    250        50  496  586   -90  -119 to -61      0      14
+    500       100 1017 1135  -118  -160 to -74      1      12
+   1000       200 2057 2133   -76  -134 to -16      4      10
+
+=== Tier 2: 30 days late ===
+l43 against v2, 14 releases summed:
+ N full  K sample  l43   v2  diff 95% interval  ahead  behind
+     50        10   75   71     4    -6 to +14      5       4
+    100        20  153  138    15    +3 to +27      8       3
+    250        50  377  344    33   +13 to +53     11       3
+    500       100  731  691    40   +11 to +68      9       1
+   1000       200 1445 1356    89  +50 to +128     12       2
+l43 against r2, 14 releases summed:
+ N full  K sample  l43   r2  diff 95% interval  ahead  behind
+     50        10   75   49    26   +12 to +41     10       2
+    100        20  153  110    43   +23 to +63     10       4
+    250        50  377  287    90  +57 to +123     10       2
+    500       100  731  572   159 +112 to +202     13       1
+   1000       200 1445 1039   406 +345 to +468     13       1
+v2 against r2, 14 releases summed:
+ N full  K sample   v2   r2  diff 95% interval  ahead  behind
+     50        10   71   49    22    +8 to +37      8       4
+    100        20  138  110    28    +7 to +50      9       4
+    250        50  344  287    57   +24 to +89      8       6
+    500       100  691  572   119  +73 to +164     12       2
+   1000       200 1356 1039   317 +258 to +381     13       1
+
+=== Tier 3: forbearance ===
+l43 against v2, 14 releases summed:
+ N full  K sample  l43  v2  diff 95% interval  ahead  behind
+     50        10   47  53    -6    -13 to +1      3       6
+    100        20   90  95    -5    -17 to +7      3       6
+    250        50  208 208     0   -18 to +18      7       4
+    500       100  382 378     4   -18 to +27      7       7
+   1000       200  706 672    34    +6 to +62     10       3
+l43 against r2, 14 releases summed:
+ N full  K sample  l43  r2  diff 95% interval  ahead  behind
+     50        10   47  38     9    -5 to +23     10       4
+    100        20   90  69    21    +0 to +40      9       2
+    250        50  208 162    46   +16 to +76     10       2
+    500       100  382 307    75  +33 to +117     11       2
+   1000       200  706 576   130  +70 to +185     13       1
+v2 against r2, 14 releases summed:
+ N full  K sample  v2  r2  diff 95% interval  ahead  behind
+     50        10  53  38    15    +0 to +30      9       4
+    100        20  95  69    26    +5 to +46      9       1
+    250        50 208 162    46   +16 to +77     11       2
+    500       100 378 307    71  +29 to +112     12       2
+   1000       200 672 576    96  +41 to +152     11       3
+
+=== Tier 4: current, late in last 12 months ===
+l43 against v2, 14 releases summed:
+ N full  K sample  l43  v2  diff 95% interval  ahead  behind
+     50        10   46  56   -10    -19 to -1      1       5
+    100        20   94  97    -3   -16 to +11      6       5
+    250        50  223 231    -8   -28 to +11      7       7
+    500       100  405 423   -18    -45 to +9      5       7
+   1000       200  807 807     0   -38 to +35      6       8
+l43 against r2, 14 releases summed:
+ N full  K sample  l43  r2  diff 95% interval  ahead  behind
+     50        10   46  35    11    -3 to +25      8       5
+    100        20   94  69    25    +5 to +45      9       4
+    250        50  223 167    56   +24 to +88     10       2
+    500       100  405 323    82  +40 to +124     10       3
+   1000       200  807 615   192 +130 to +250     12       2
+v2 against r2, 14 releases summed:
+ N full  K sample  v2  r2  diff 95% interval  ahead  behind
+     50        10  56  35    21    +7 to +35      9       3
+    100        20  97  69    28    +9 to +48     11       3
+    250        50 231 167    64   +34 to +96     11       3
+    500       100 423 323   100  +56 to +146      9       3
+   1000       200 807 615   192 +132 to +254     10       4
+
+=== Early-stage queue: tiers 2 and 4 ===
+l43 against v2, 14 releases summed:
+ N full  K sample  l43   v2  diff 95% interval  ahead  behind
+     50        10   75   70     5    -5 to +15      5       3
+    100        20  153  138    15    +2 to +27      8       3
+    250        50  376  342    34   +13 to +54     11       3
+    500       100  730  688    42   +15 to +70      9       1
+   1000       200 1443 1352    91  +53 to +128     12       2
+l43 against r2, 14 releases summed:
+ N full  K sample  l43   r2  diff 95% interval  ahead  behind
+     50        10   75   49    26   +12 to +41     10       2
+    100        20  153  110    43   +23 to +63     10       4
+    250        50  376  287    89  +56 to +121     10       2
+    500       100  730  572   158 +112 to +202     13       1
+   1000       200 1443 1039   404 +342 to +466     13       1
+v2 against r2, 14 releases summed:
+ N full  K sample   v2   r2  diff 95% interval  ahead  behind
+     50        10   70   49    21    +7 to +36      8       4
+    100        20  138  110    28    +8 to +49      9       4
+    250        50  342  287    55   +21 to +87      8       6
+    500       100  688  572   116  +69 to +161     10       2
+   1000       200 1352 1039   313 +253 to +375     13       1
+
+=== Rule 0 measure: first 50 of each tier (sample K = 10), tiers 1-4 and 14 releases summed ===
+  tier 1: r2 127, v2 94, l43 98
+  tier 2: r2 49, v2 71, l43 75
+  tier 3: r2 38, v2 53, l43 47
+  tier 4: r2 35, v2 56, l43 46
+  total: r2 249, v2 274, l43 266
+  2020 in training (to 2023-12), 8 releases: r2 141, v2 121, l43 124
+  no 2020, 6 releases: r2 108, v2 153, l43 142
