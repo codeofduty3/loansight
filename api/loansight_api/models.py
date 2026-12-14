@@ -146,6 +146,7 @@ class WatchlistRow(BaseModel):
     tier: int
     rank_in_tier: int
     order_source: OrderSource
+    rule_rank_in_tier: int
     reason: str
     pd_calibrated: float | None
     top_drivers: list[Driver]

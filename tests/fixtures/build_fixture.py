@@ -12,9 +12,10 @@ Fannie Mae layout (columns ``f1`` … ``f114``), in ``--sample-dir`` (default ``
 What is real and what is not:
 
 - Real: the loans, their monthly history, the snapshot features, outcomes, payment-trouble
-  rules, tiers and the r2 order within a tier (from ``risk/loansight_risk/rules.py``), list
-  movement and portfolio counts, all computed from the sample with the definitions in
-  ``docs/data.md``; and the HMDA minority and age-62 bands in ``fairness_report``, read from
+  rules, tiers and the r2 order within a tier (``risk/loansight_risk/rules.py``), the list,
+  list movement (``watchlist.py``) and the fairness report (``fairness.py``) run with the same
+  SQL as the pipeline, and portfolio counts, all computed from the sample with the definitions
+  in ``docs/data.md``; and the HMDA minority and age-62 bands in ``fairness_report``, read from
   the pipeline's ``gold/hmda_context`` export in ``--hmda-dir``.
 - Not real: the probabilities come from ``COEFFICIENTS`` below, a fixed formula on the
   payment-trouble loans, not the R2 model; which tiers the model orders is fixed in
@@ -37,10 +38,11 @@ from loansight_common.releases import format_release, parse_release, previous_re
 from loansight_common.schemas import SERVING_TABLES, ServingPointer, check_duckdb
 
 HERE = Path(__file__).resolve().parent
-# The rules and the order within a tier come from risk/loansight_risk/rules.py, the one definition.
+# The rules, the list, list movement and the fairness report come from risk/loansight_risk/, the one
+# definition (rules.py, watchlist.py, fairness.py).
 # Imported from the source tree so the fixture build doesn't need the risk package's dependencies.
 sys.path.insert(0, str(HERE.parents[1] / "risk"))
-from loansight_risk import rules  # noqa: E402
+from loansight_risk import fairness, rules, watchlist  # noqa: E402
 
 OUT_DB = HERE / "loansight_fixture.duckdb"
 OUT_POINTER = HERE / "serving" / "current.json"
@@ -380,71 +382,20 @@ def build_gold(con: duckdb.DuckDBPyConnection) -> None:
         FROM p
     """)
 
-    # watchlist: each tier in its ORDER_SOURCE order, then one rank across the list.
-    source_case = "CASE r.tier " + " ".join(f"WHEN {t} THEN '{o}'" for t, o in ORDER_SOURCE.items()) + " END"
-    con.execute(f"""
-        CREATE TABLE watchlist_now AS
-        WITH r AS (
-            SELECT r.*, row_number() OVER (PARTITION BY r.release_month, r.tier ORDER BY r.rank) AS rule_rank
-            FROM ({rules.trouble_ranks_sql("loan_snapshots")}) r
-        ),
-        o AS (
-            SELECT r.loan_id, r.release_month, r.tier, {source_case} AS order_source,
-                   CASE WHEN {source_case} = 'model' THEN sc.rank_in_tier ELSE r.rule_rank END AS rank_in_tier,
-                   sc.pd_calibrated
-            FROM r JOIN loan_scores sc USING (loan_id, release_month)
-        )
-        SELECT o.loan_id, o.release_month,
-               row_number() OVER (PARTITION BY o.release_month ORDER BY o.tier, o.rank_in_tier) AS rank,
-               o.tier, o.rank_in_tier, o.order_source, o.pd_calibrated, f.tier_reason AS reason
-        FROM o JOIN loan_flags f USING (loan_id, release_month)
-    """)
-    con.execute("""
-        CREATE TABLE watchlist AS
-        SELECT w.*, p.tier AS previous_tier, p.rank AS previous_rank,
-               CASE WHEN p.rank IS NULL THEN 'new'
-                    WHEN w.rank < p.rank THEN 'moved_up'
-                    WHEN w.rank > p.rank THEN 'moved_down'
-                    ELSE 'same' END AS change_since_previous
-        FROM watchlist_now w
-        LEFT JOIN watchlist_now p
-            ON p.loan_id = w.loan_id AND p.release_month = (w.release_month - INTERVAL 3 MONTH)::DATE
-    """)
+    # watchlist: each tier in its ORDER_SOURCE order, then one rank across the list (watchlist.py).
+    # watchlist_now covers every computed release, so it is also each served release's previous list.
+    con.execute(
+        "CREATE TABLE watchlist_now AS "
+        + watchlist.watchlist_now_sql("loan_snapshots", "loan_scores", ORDER_SOURCE)
+    )
+    con.execute(f"CREATE TABLE watchlist AS {watchlist.watchlist_sql('watchlist_now', 'watchlist_now')}")
 
-    # list_movement: payment-trouble loans at the previous release or now.
-    con.execute("""
-        CREATE TABLE list_movement AS
-        WITH pairs AS (
-            SELECT r.release_month, (r.release_month - INTERVAL 3 MONTH)::DATE AS prev_month, l.loan_id
-            FROM releases r
-            JOIN (SELECT DISTINCT loan_id FROM hist2) l ON true
-        ),
-        st AS (
-            SELECT p.release_month, p.loan_id,
-                   fp.tier AS prev_tier, fn.tier AS now_tier, fn.loan_id IS NOT NULL AS in_snapshot_now,
-                   coalesce(sp.current_upb, hp.current_upb, 0) AS prev_upb,
-                   (SELECT bool_or(h.is_default) FROM hist2 h
-                     WHERE h.loan_id = p.loan_id AND h.month > p.prev_month AND h.month <= p.release_month)
-                       AS defaulted
-            FROM pairs p
-            LEFT JOIN loan_flags fp ON fp.loan_id = p.loan_id AND fp.release_month = p.prev_month
-            LEFT JOIN loan_flags fn ON fn.loan_id = p.loan_id AND fn.release_month = p.release_month
-            LEFT JOIN loan_snapshots sp ON sp.loan_id = p.loan_id AND sp.release_month = p.prev_month
-            LEFT JOIN hist2 hp ON hp.loan_id = p.loan_id AND hp.month = p.prev_month
-            WHERE fp.tier IS NOT NULL OR fn.tier IS NOT NULL
-        )
-        SELECT release_month,
-               coalesce('tier_' || prev_tier, 'not_listed') AS from_status,
-               CASE WHEN now_tier IS NOT NULL THEN 'tier_' || now_tier
-                    WHEN in_snapshot_now THEN 'off_list'
-                    WHEN defaulted THEN 'defaulted'
-                    ELSE 'exited' END AS to_status,
-               count(*) AS loans,
-               sum(prev_upb) AS upb
-        FROM st
-        WHERE release_month IN (SELECT release_month FROM releases)
-        GROUP BY ALL
-    """)
+    # list_movement: payment-trouble loans at the previous release or now (watchlist.py); the
+    # monthly history gives the balance of a loan that had no snapshot at the previous release.
+    con.execute(
+        "CREATE TABLE list_movement AS "
+        + watchlist.list_movement_sql("loan_snapshots", "loan_outcomes", SERVED, balances="hist2")
+    )
 
 
 # Fannie Mae's msa field (field 32) moved to the 2023 OMB metro delineations during the second
@@ -479,7 +430,7 @@ def load_hmda(con: duckdb.DuckDBPyConnection, hmda_dir: Path) -> None:
     thing still computed is the band of an old Fannie Mae code: its new metros' counts
     added together, cut at the year's thresholds re-derived from the same table.
     """
-    years = sorted({parse_release(r).year - 1 for r in SERVED})
+    years = sorted({fairness.hmda_year_for(r) for r in SERVED})
     missing = [str(hmda_dir / f"hmda_year={y}") for y in years if not (hmda_dir / f"hmda_year={y}").is_dir()]
     if missing:
         raise SystemExit(
@@ -520,10 +471,10 @@ def load_hmda(con: duckdb.DuckDBPyConnection, hmda_dir: Path) -> None:
         ) m JOIN hmda_cuts c USING (hmda_year)
         WHERE m.minority_share IS NOT NULL AND m.age62_share IS NOT NULL
     """)
-    unmatched = con.execute("""
+    unmatched = con.execute(f"""
         SELECT DISTINCT s.msa FROM loan_snapshots s
         WHERE s.msa <> '00000'
-          AND NOT EXISTS (SELECT 1 FROM hmda_bands b WHERE b.msa = s.msa AND b.hmda_year = year(s.release_month) - 1)
+          AND NOT EXISTS (SELECT 1 FROM hmda_bands b WHERE b.msa = s.msa AND b.hmda_year = year(s.release_month) - {fairness.HMDA_LAG_YEARS})
         ORDER BY 1
     """).fetchall()
     total = con.execute("SELECT count(DISTINCT msa) FROM loan_snapshots WHERE msa <> '00000'").fetchone()[0]
@@ -587,53 +538,12 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
         GROUP BY 1, 2, 3, 4
     """)
 
-    # fairness_report. HMDA year: the latest published at the release (year N is out by spring N+1).
-    # Scope list: every payment-trouble loan; queue: the first 50 of each tier (before any review).
-    con.execute("""
-        CREATE TABLE s_fairness_report AS
-        WITH base AS (
-            SELECT s.release_month, s.property_state, s.msa, year(s.release_month) - 1 AS hmda_year,
-                   b.minority_band, b.age62_band,
-                   w.loan_id IS NOT NULL AS in_list, coalesce(w.rank_in_tier <= 50, false) AS in_queue,
-                   w.pd_calibrated, o.default_next_12m, o.outcome_status
-            FROM loan_snapshots s
-            JOIN loan_outcomes o USING (loan_id, release_month)
-            LEFT JOIN watchlist w USING (loan_id, release_month)
-            LEFT JOIN hmda_bands b ON b.msa = s.msa AND b.hmda_year = year(s.release_month) - 1
-            WHERE s.release_month IN (SELECT release_month FROM served)
-        ),
-        grouped AS (
-            SELECT * EXCLUDE (hmda_year), 'state' AS group_type, property_state AS group_value,
-                   NULL::BIGINT AS hmda_year FROM base
-            UNION ALL
-            SELECT * EXCLUDE (hmda_year), 'hmda_minority', minority_band, hmda_year FROM base
-            WHERE minority_band IS NOT NULL
-            UNION ALL
-            SELECT * EXCLUDE (hmda_year), 'hmda_age62', age62_band, hmda_year FROM base
-            WHERE age62_band IS NOT NULL
-        ),
-        scoped AS (
-            SELECT *, 'list' AS scope, in_list AS flagged FROM grouped
-            UNION ALL
-            SELECT *, 'queue', in_queue FROM grouped
-        )
-        SELECT release_month, scope, group_type, group_value, any_value(hmda_year) AS hmda_year,
-               count(*) AS active_loans,
-               count(*) FILTER (WHERE flagged) AS flagged_loans,
-               count(*) FILTER (WHERE flagged) / count(*) AS flag_rate,
-               CASE WHEN min(outcome_status) = 'complete' THEN
-                   count(*) FILTER (WHERE flagged AND default_next_12m)
-                   / nullif(count(*) FILTER (WHERE flagged), 0) END AS precision,
-               CASE WHEN min(outcome_status) = 'complete' THEN
-                   count(*) FILTER (WHERE flagged AND default_next_12m)
-                   / nullif(count(*) FILTER (WHERE default_next_12m), 0) END AS recall,
-               avg(pd_calibrated) FILTER (WHERE flagged) AS mean_pd,
-               CASE WHEN min(outcome_status) = 'complete' THEN
-                   avg(default_next_12m::INT) FILTER (WHERE flagged) END AS actual_rate,
-               min(outcome_status) AS outcome_status
-        FROM scoped
-        GROUP BY release_month, scope, group_type, group_value
-    """)
+    # fairness_report (fairness.py): HMDA bands of the year before each release; scope queue is the
+    # first 50 of each tier, before any review.
+    con.execute(
+        "CREATE TABLE s_fairness_report AS "
+        + fairness.fairness_report_sql("loan_snapshots", "loan_outcomes", "watchlist", "hmda_bands", SERVED)
+    )
 
     # model_registry: one placeholder row per served release.
     rows = []

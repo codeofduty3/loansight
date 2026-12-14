@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow with R2/R5); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release and rerunning a failed task as built (D7, Dec 13 2026: `daily_run`, gold chained after silver; risk and export follow when the rest of #19 wires the R2 and R5 functions in); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -532,7 +532,7 @@ Where it differs from the proposal:
 
 | Proposal | As built | Why |
 |---|---|---|
-| Backfill steps 2–4 build gold, risk scores and the serving export per release | The `release` param runs only `build_gold`; risk and export wire in behind it when R2 (#21) and R5 (#24) land (the rest of #19) | The risk tasks and `export_serving` did not exist yet when the backfill ran, and still don't |
+| Backfill steps 2–4 build gold, risk scores and the serving export per release | The `release` param runs only `build_gold`; risk and export wire in behind it in the rest of #19 | The risk functions (R2 #21, R5 #24) did not exist when the backfill ran; they are built now, but no task calls them and `export_serving` doesn't exist yet |
 | A scheduled run ends at silver | Since D7, a detect run continues into gold for the new release (`build_gold_auto`); only the historical replay is per-release by hand | One DAG run goes from a new release to its gold tables with nobody triggering anything (#19) |
 
 ## A new Fannie Mae release
@@ -561,7 +561,7 @@ Where it differs from the proposal:
 |---|---|---|
 | A `weekly_run` controller | `daily_run`, every day | The team moved to a daily check for a new release (PR #99) |
 | `watch_glossary` watches the glossary for a new edition | Not built. A new edition is uploaded by hand to `s3://…/loansight/rag/raw/glossary.pdf`; the next `rag_refresh` re-embeds the fields that changed | The glossary's site answers scripts with HTTP 403 ([docs/agents.md](agents.md#guidance-index-rag)) |
-| The release run continues into risk scoring and `export_serving` | Gold is the last step so far; the risk tasks and the export wire in behind it when R2 (#21) and R5 (#24) land (the rest of #19) | Those functions don't exist yet |
+| The release run continues into risk scoring and `export_serving` | Gold is the last step so far; the risk tasks and the export wire in behind it in the rest of #19 | The risk functions (R2 #21, R5 #24) are built but not yet wired; `export_serving` doesn't exist yet |
 
 ## Rerunning a failed task
 

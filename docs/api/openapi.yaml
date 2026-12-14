@@ -617,13 +617,14 @@ components:
 
     WatchlistRow:
       type: object
-      required: [loan_id, rank, tier, rank_in_tier, order_source]
+      required: [loan_id, rank, tier, rank_in_tier, order_source, rule_rank_in_tier]
       properties:
         loan_id: {type: string}
         rank: {type: integer, description: Order in the list (by tier, then `rank_in_tier`)}
         tier: {type: integer, minimum: 1, maximum: 4}
         rank_in_tier: {type: integer, minimum: 1}
         order_source: {$ref: '#/components/schemas/OrderSource'}
+        rule_rank_in_tier: {type: integer, minimum: 1, description: 'Place in the tier under the r2 rule order, whichever order the tier used; equals `rank_in_tier` when `order_source` is `rule`'}
         reason: {type: string, description: '`tier_reason`'}
         pd_calibrated: {type: [number, 'null'], description: Null when no model scored the release}
         top_drivers:

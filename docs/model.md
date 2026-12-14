@@ -1,6 +1,6 @@
 # Model and the payment-trouble list
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the confirmation (rule 0) ran on Dec 14 and confirmed the design, with `L43` as the model, now the default in `fit` and `retrain` (Sections 4.2.2 and 8, issue #23); the review queue and fairness are **planned** (Sections 6.3 and 8). The pipeline does not call the model yet (D7). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the confirmation (rule 0) ran on Dec 14 and confirmed the design, with `L43` as the model, now the default in `fit` and `retrain` (Sections 4.2.2 and 8, issue #23); the list as stored (`gold/watchlist`, `gold/list_movement`) and the fairness report are built (Section 6.2.1, [`evaluation.md`](evaluation.md#fairness), issue #24, Dec 14); the review queue is **planned** in the API (Section 6.3). The pipeline does not call the model yet (D7). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
@@ -307,9 +307,30 @@ Source: [`risk/analysis/queue_v2_r2/`](../risk/analysis/queue_v2_r2/README.md); 
 
 **Limits.** r2 and `L_trouble_v2` were both chosen on this sample and these releases, and the 2020 split was made after the results were seen. The test fixed before that run, a 250-loan queue from tiers 2 and 4 together, failed its consistency bar (the model was ahead in 8 of 14 releases, needing 10), though it caught 342 defaults against 287 (+55, 95% interval +23 to +87). Rule 0 (Section 8) confirms the design on loans outside the sample before it is used.
 
+#### 6.2.1 The list as stored: `gold/watchlist` and `gold/list_movement`
+
+**Where it lives:** [`risk/loansight_risk/watchlist.py`](../risk/loansight_risk/watchlist.py): `build_watchlist` and `build_list_movement` for one release, and the DuckDB SQL behind them (`watchlist_now_sql`, `watchlist_sql`, `list_movement_sql`), which the fixture build also runs. Tests: [`risk/tests/test_watchlist.py`](../risk/tests/test_watchlist.py).
+
+`build_watchlist(R, snapshots, order_sources, scores=…, previous=…)` writes one row per payment-trouble loan of release R:
+
+1. `tier` and `reason` (`tier_reason`) from the rules (6.1); `rule_rank_in_tier`, the loan's place in its tier under the r2 rule order.
+2. `order_source` per tier from `order_sources`, which is `retrain.order_sources(registry, R)`. In a `rule` tier, `rank_in_tier` is `rule_rank_in_tier`; in a `model` tier, it is `loan_scores.rank_in_tier`. A model tier needs a score for every loan, or the call fails.
+3. `rank`: by tier, then `rank_in_tier`. `pd_calibrated` comes from `loan_scores` in every tier, and is null when no model scored the release.
+4. `previous_tier` and `previous_rank` from `previous`, the list of the release three months before; `change_since_previous` is `new` (not on it), `moved_up`, `moved_down` or `same` by `rank`. Only the first release ever listed runs without `previous`.
+
+`rule_rank_in_tier` is stored in every tier so the rule's first 50 can be counted even where the model orders the tier (the Releases page, U2).
+
+`build_list_movement(R, snapshots, outcomes, balances=…)` counts every loan on the list at the release before (P) or at R by `from_status` (its tier at P, or `not_listed`) and `to_status`: its tier at R; `off_list` if still active without payment trouble; `defaulted` if `loan_outcomes` at P has a `default_month` up to R; otherwise `exited` (prepaid or another exit). `upb` is the balance at P: `current_upb` of the P snapshot, or, for a loan with no snapshot then (in default at P and since cured, or acquired after P), the balance that month from `balances` (silver `fannie_performance`), else 0.
+
+| Proposal | As built | Why |
+|---|---|---|
+| `watchlist` keeps `in_review_queue` and `queue_rank` | Neither; the API builds the queue per request | The queue refills as analysts review loans (#67) |
+| One rank within the list | `rank_in_tier` in the tier's order, and `rule_rank_in_tier` in every tier | A model-ordered tier's rule queue can't be rebuilt from the served data otherwise (R4, Dec 14) |
+| `list_movement` from list membership only | `to_status` tells `defaulted` from `exited` and `off_list` | The movement table shows where loans that left the list went |
+
 ### 6.3 Review queue (planned)
 
-In each tier, the **50 highest-ranked loans with no review yet**, in the tier's order at that release. An analyst confirms or dismisses each one; a reviewed loan leaves the queue and the next one takes its place. Confirmed loans are tracked on their own page with their tier, rank and probability at the time. A queue of 50 is the size the order check and rule 0 judge.
+In each tier, the **50 highest-ranked loans with no review yet**, in the tier's order at that release (lowest `watchlist.rank_in_tier`). An analyst confirms or dismisses each one; a reviewed loan leaves the queue and the next one takes its place. Confirmed loans are tracked on their own page with their tier, rank and probability at the time. A queue of 50 is the size the order check and rule 0 judge.
 
 ## 7. How the model is trained
 
@@ -449,7 +470,8 @@ Every comparison gives the model and the rule the **same number of loans** from 
 | `rules_and_tiers` | `rules.loan_flags` | `gold/loan_flags` |
 | `retrain_model`, `champion_check`, `order_check` | `retrain.retrain`: one call, because the three share the held-out release's rows and the models; then `Model.save` for the refit | `gold/model_registry` (one row), `models/{model_version}/model.json` |
 | `score_trouble_loans` | `retrain.score_trouble_loans` with the model in use (`Model.load`) | `gold/loan_scores/release={R}` |
-| `build_watchlist` | `retrain.order_sources` gives each tier's `order_source` (R5 builds the rest) | `gold/watchlist` |
+| `build_watchlist` | `watchlist.build_watchlist` with `retrain.order_sources` for each tier's order, the release's `loan_scores` and the previous release's `watchlist`; then `watchlist.build_list_movement` | `gold/watchlist`, `gold/list_movement` |
+| `fairness_report` | `fairness.build_fairness_report` with `gold/hmda_context` bands ([`evaluation.md`](evaluation.md#fairness)) | `gold/fairness_report` |
 
 **Shared code.** The target, eligibility, features, R9, tiers and their order, and the model pipeline are in `common/` and `risk/`, used by both the pipeline and the analyses. The pipeline never re-implements them.
 

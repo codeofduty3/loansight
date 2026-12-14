@@ -131,6 +131,7 @@ def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) ->
         tier=r["list_tier"],
         rank_in_tier=r["list_rank_in_tier"],
         order_source=r["list_order_source"],
+        rule_rank_in_tier=r["list_rule_rank_in_tier"],
         reason=r["list_reason"],
         pd_calibrated=r["list_pd_calibrated"],
         top_drivers=drivers(r, labels),
@@ -163,7 +164,8 @@ def read_watchlist(
     found = records(
         cur,
         f"""SELECT l.*, w.rank AS list_rank, w.tier AS list_tier, w.rank_in_tier AS list_rank_in_tier,
-                   w.order_source AS list_order_source, w.reason AS list_reason,
+                   w.order_source AS list_order_source, w.rule_rank_in_tier AS list_rule_rank_in_tier,
+                   w.reason AS list_reason,
                    w.pd_calibrated AS list_pd_calibrated, w.change_since_previous AS list_change
             FROM {LIST_FROM} WHERE w.release_month = ?{where} ORDER BY w.rank{limit}""",  # noqa: S608
         [month, *params],

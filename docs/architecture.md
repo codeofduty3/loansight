@@ -1,6 +1,6 @@
 # Architecture
 
-**Owner:** Dany · **Written in issues:** D7, I1, I2, I3, I4 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow with R2/R5); environments as built (I3, Dec 13 2026), with the Streamlit app on the API instance (I4, Dec 14 2026); the other sections are filled in as their issues land
+**Owner:** Dany · **Written in issues:** D7, I1, I2, I3, I4 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through gold (D7, Dec 13 2026; risk and the serving export follow when the rest of #19 wires the R2 and R5 functions in); environments as built (I3, Dec 13 2026), with the Streamlit app on the API instance (I4, Dec 14 2026); the other sections are filled in as their issues land
 
 How the parts of LoanSight fit together and where each one runs.
 
@@ -19,8 +19,8 @@ _TODO (Z2, #44): The architecture diagram as built, then one row per component. 
 How Fannie Mae data moves from the source to gold, task by task, in one
 `fannie_release` run (every path is under `loansight/` in the bucket; the DAG
 is [`pipeline/dags/fannie_release.py`](../pipeline/dags/fannie_release.py)).
-The risk tables and the serving file follow gold when R2 (#21) and R5 (#24)
-land (the rest of #19): `rules_and_tiers` through `fairness_report`, then
+The risk tables and the serving file follow gold once the rest of #19 wires
+the R2 (#21) and R5 (#24) functions in: `rules_and_tiers` through `fairness_report`, then
 `export_serving` writing `serving/{release}/loansight.duckdb` and
 `serving/current.json` last.
 
@@ -54,7 +54,7 @@ so it ends by stopping the instance, whatever happened before.
 |---|---|---|
 | A `weekly_run` controller | `daily_run` | The team moved to a daily check for a new Fannie Mae release (PR #99) |
 | The controller includes `watch_glossary` | Not built: a new glossary edition is uploaded to S3 by hand and `rag_refresh` picks it up | The glossary's site answers scripts with HTTP 403 ([agents.md](agents.md#guidance-index-rag)) |
-| `rules_and_tiers` … `export_serving` in the release run | Gold is the last task so far | The risk functions (R2, R5) aren't built yet; they wire in behind gold in the rest of #19 |
+| `rules_and_tiers` … `export_serving` in the release run | Gold is the last task so far | The risk functions are built (R2; R5 on Dec 14, 2026) but no task calls them yet; they wire in behind gold in the rest of #19 |
 
 ## AWS resources (Terraform)
 

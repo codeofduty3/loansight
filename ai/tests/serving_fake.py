@@ -208,6 +208,7 @@ def _fill(con: duckdb.DuckDBPyConnection) -> None:
                     tier=spec["tier"],
                     rank_in_tier=in_tier[lid],
                     order_source=ORDER_SOURCE[spec["tier"]],
+                    rule_rank_in_tier=in_tier[lid],
                     pd_calibrated=spec.get("pd_calibrated"),
                     reason=spec["tier_reason"],
                     previous_tier=None if k == 0 else spec["tier"],

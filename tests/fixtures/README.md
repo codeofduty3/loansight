@@ -68,7 +68,7 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-12 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 2 (one list). The file is 3.68 MB.
+Built on 2026-12-14 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 4 (one list, with `watchlist.rule_rank_in_tier`). The list, list movement and fairness report come from `risk/loansight_risk/watchlist.py` and `fairness.py`, the code the pipeline runs; the counts below are unchanged from the build of 2026-12-12. The file is 3.68 MB.
 
 | Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
 |---|---|---|---|---|---|---|---|---|
