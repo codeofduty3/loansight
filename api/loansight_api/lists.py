@@ -36,6 +36,11 @@ CODE_COLUMNS = frozenset(c.name for c in LISTED_LOANS.columns if c.type is ColTy
 PAGE_SIZE = 100  # WatchlistPage.page_size in openapi.yaml
 
 LIST_FROM = f"{WATCHLIST} w JOIN {LISTED_LOANS.name} l USING (loan_id, release_month)"
+# The columns watchlist_row reads, from LIST_FROM
+ROW_SELECT = """l.*, w.rank AS list_rank, w.tier AS list_tier, w.rank_in_tier AS list_rank_in_tier,
+                w.order_source AS list_order_source, w.rule_rank_in_tier AS list_rule_rank_in_tier,
+                w.reason AS list_reason,
+                w.pd_calibrated AS list_pd_calibrated, w.change_since_previous AS list_change"""
 # group_by -> its value on a listed loan, its value in portfolio_summary (None: portfolio_summary has no
 # such column, so there are no active-loan counts), and its code_labels field (None: not a code).
 GROUPS: dict[str, tuple[str, str | None, str | None]] = {
@@ -122,7 +127,10 @@ def drivers(r: dict[str, Any], labels: dict[str, dict[str, str]]) -> list[Driver
     return out
 
 
-def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) -> WatchlistRow:
+def watchlist_row(
+    r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool, queued: set[str]
+) -> WatchlistRow:
+    """A ``ROW_SELECT`` row as a ``WatchlistRow``; ``queued`` is the release's review queues."""
     late = r["months_since_last_late"]
     last_late = add_months(r["release_month"], -late).isoformat() if r["ever_late_3y"] else None
     row = WatchlistRow(
@@ -141,6 +149,7 @@ def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) ->
         state=r["property_state"],
         loan_age=r["loan_age"],
         change_since_previous=r["list_change"],
+        in_review_queue=r["loan_id"] in queued,
     )
     if not is_live:  # the live release's 12-month window hasn't started
         row.outcome = Outcome(
@@ -150,10 +159,11 @@ def _row(r: dict[str, Any], labels: dict[str, dict[str, str]], is_live: bool) ->
 
 
 def read_watchlist(
-    cur: Any, release: str, is_live: bool, filters: ListFilters, page: int | None
+    cur: Any, release: str, is_live: bool, filters: ListFilters, page: int | None, queued: set[str]
 ) -> tuple[WatchlistPage, list[WatchlistRow]]:
     """The loans matching ``filters`` in list order: one page of ``PAGE_SIZE``, or all when ``page`` is
-    None (the CSV). Returns the page (``items`` empty when ``page`` is None) and the rows."""
+    None (the CSV). ``queued`` is the loans in the release's review queues. Returns the page (``items``
+    empty when ``page`` is None) and the rows."""
     month = parse_release(release)
     where, params = filters.sql()
     total = cur.execute(
@@ -163,15 +173,12 @@ def read_watchlist(
     limit = "" if page is None else f" LIMIT {PAGE_SIZE} OFFSET {(page - 1) * PAGE_SIZE}"
     found = records(
         cur,
-        f"""SELECT l.*, w.rank AS list_rank, w.tier AS list_tier, w.rank_in_tier AS list_rank_in_tier,
-                   w.order_source AS list_order_source, w.rule_rank_in_tier AS list_rule_rank_in_tier,
-                   w.reason AS list_reason,
-                   w.pd_calibrated AS list_pd_calibrated, w.change_since_previous AS list_change
+        f"""SELECT {ROW_SELECT}
             FROM {LIST_FROM} WHERE w.release_month = ?{where} ORDER BY w.rank{limit}""",  # noqa: S608
         [month, *params],
     )
     labels = code_labels(cur)
-    rows = [_row(r, labels, is_live) for r in found]
+    rows = [watchlist_row(r, labels, is_live, queued) for r in found]
     tier_order = {
         str(tier): source
         for tier, source in cur.execute(

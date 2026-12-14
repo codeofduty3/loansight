@@ -4,7 +4,7 @@
 release the data describes (``as_of_release``). A loan on the list at that release is read from
 ``listed_loans``, ``watchlist`` and ``loan_history``. A loan not on the list gets its snapshot and
 outcome from the full gold tables (:class:`GoldTables`) and its payment history from silver
-(:class:`SilverHistory`).
+(:class:`SilverHistory`). ``latest_review`` and ``in_review_queue`` come from the reviews in SQLite.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any
 from loansight_api.gold import GoldTables
 from loansight_api.lists import CODE_COLUMNS, code_labels, drivers, records
 from loansight_api.models import Flag, HistoryMonth, LoanDetail, Outcome, ReleasePoint, Score
+from loansight_api.reviews import ReviewStore, queued
 from loansight_api.silver import SilverHistory
 from loansight_common.labels import add_months
 from loansight_common.releases import format_release, parse_release
@@ -78,6 +79,7 @@ def read_loan(
     cur: Any,
     gold: GoldTables,
     silver: SilverHistory,
+    reviews: ReviewStore,
     loan_id: str,
     release: str,
     live_release: str,
@@ -102,6 +104,7 @@ def read_loan(
         on_list=False,
         acquisition_quarter=quarter,
         release_history=_release_history(cur, loan_id, served),
+        latest_review=reviews.latest_for_loan(loan_id),
     )
     if month < first:
         detail.status = "not_yet_acquired"
@@ -113,6 +116,7 @@ def read_loan(
     as_of_release = format_release(as_of)
     detail.as_of_release = as_of_release
     detail.data_as_of = as_of_release
+    detail.in_review_queue = False
 
     listed = records(
         cur,
@@ -142,6 +146,7 @@ def read_loan(
     r = listed[0]
     labels = code_labels(cur)
     detail.on_list = True
+    detail.in_review_queue = loan_id in queued(cur, as_of_release, reviews.latest(as_of_release), r["tier"])
     detail.snapshot = _snapshot(r, labels)
     detail.flag = Flag(**{name: r[name] for name in Flag.model_fields})
     if r["pd_calibrated"] is not None:  # a model scored the release
