@@ -380,6 +380,75 @@ def rule0_text(verdict: dict, body: dict) -> str:
     return text
 
 
+def queue_results_frame(body: dict | None) -> pd.DataFrame:
+    """``/model/queue-results`` as a table: one row per release and tier, then the release's total.
+
+    The model's column is None when no model scored the release.
+    """
+    n = (body or {}).get("queue_size", 50)
+    rows = []
+    for r in (body or {}).get("releases", []):
+        label = release_label(r["release"])
+        tiers = r["tiers"]
+        for t in tiers:
+            rows.append(
+                {
+                    "Release": label,
+                    "Tier": f"Tier {t['tier']}",
+                    "Order used": t["order_source"].capitalize(),
+                    "Loans": t["trouble_loans"],
+                    "Defaults": t["defaults"],
+                    f"First {n}: order used": t["defaults_chosen"],
+                    f"First {n}: r2 rule": t["defaults_rule"],
+                    f"First {n}: model": t["defaults_model"],
+                }
+            )
+        model = [t["defaults_model"] for t in tiers]
+        rows.append(
+            {
+                "Release": label,
+                "Tier": "All tiers",
+                "Order used": tier_order_text({str(t["tier"]): t["order_source"] for t in tiers}),
+                "Loans": sum(t["trouble_loans"] for t in tiers),
+                "Defaults": sum(t["defaults"] for t in tiers),
+                f"First {n}: order used": sum(t["defaults_chosen"] for t in tiers),
+                f"First {n}: r2 rule": sum(t["defaults_rule"] for t in tiers),
+                f"First {n}: model": None if None in model else sum(model),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def queue_results_help(n: int = 50) -> dict[str, str]:
+    return {
+        "Release": "A served release whose 12-month outcomes are complete.",
+        "Tier": "The payment-trouble tier; All tiers adds the four.",
+        "Order used": (
+            "What ordered the tier at the release: the rule or the model, as the order check chose."
+        ),
+        "Loans": "Loans in the tier at the release, the development sample included.",
+        "Defaults": "Of those, the loans that defaulted within 12 months.",
+        f"First {n}: order used": f"Defaults among the tier's first {n} loans in the order the list used.",
+        f"First {n}: r2 rule": f"Defaults among the tier's first {n} loans by the r2 rule order.",
+        f"First {n}: model": (
+            f"Defaults among the tier's first {n} loans by the model's probability, highest first. "
+            "Blank when no model scored the release."
+        ),
+    }
+
+
+def queue_results_text(body: dict | None) -> str:
+    """The section's caption: what the counts include, and how they differ from the design check."""
+    n = (body or {}).get("queue_size", 50)
+    return (
+        f"Defaults among each tier's first {n} loans, the size of a review queue, in three orders: the one "
+        "the list used, the r2 rule order and the model's. These count every loan on the list, the 20% "
+        "development sample included, which the model and r2 were tuned on, so they are not the design "
+        "check: rule 0 counts only the loans outside the sample. Releases whose 12-month outcomes are "
+        "not complete are left out."
+    )
+
+
 # Ask LoanSight
 
 ROUTE_LABELS = {

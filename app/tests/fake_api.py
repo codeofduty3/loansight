@@ -32,6 +32,28 @@ REASONS = {
 # /model/design-check as the API answers it on R4's 112 rule-0 rows (api/tests/test_design_check.py
 # checks that this file is the API's response, so its verdicts are computed, not typed in).
 DESIGN_CHECK = json.loads((Path(__file__).parent / "recordings" / "design_check.json").read_text())
+# /model/queue-results: the complete release, which no model scored, so every tier used the rule.
+QUEUE_RESULTS = {
+    "queue_size": 50,
+    "releases": [
+        {
+            "release": COMPLETE,
+            "model_version": None,
+            "tiers": [
+                {
+                    "tier": t,
+                    "order_source": "rule",
+                    "trouble_loans": 10,
+                    "defaults": d,
+                    "defaults_chosen": d,
+                    "defaults_rule": d,
+                    "defaults_model": None,
+                }
+                for t, d in zip((1, 2, 3, 4), (6, 3, 2, 1), strict=True)
+            ],
+        }
+    ],
+}
 GONE = "1000-0000-9000"  # paid off before the live release
 UNLISTED = "1000-0000-8000"  # active, on no list
 
@@ -73,6 +95,8 @@ class FakeClient:
         # Set to {"verdicts": [], "rows": []} for a file without the rows, or None for an API without
         # the endpoint (404).
         self.design_check_body: dict | None = DESIGN_CHECK
+        # None for an API without /model/queue-results (404).
+        self.queue_results_body: dict | None = QUEUE_RESULTS
         self.reviews_made: list[dict] = []
         self.rows = {
             rel: [_row(t, n, rel) for t in (1, 2, 3, 4) for n in range(1, LOANS_PER_TIER + 1)]
@@ -467,6 +491,12 @@ class FakeClient:
         if self.design_check_body is None:
             raise APIError(404, "Not Found")
         return self.design_check_body
+
+    def queue_results(self) -> dict:
+        self._log("queue_results")
+        if self.queue_results_body is None:
+            raise APIError(404, "Not Found")
+        return self.queue_results_body
 
     def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
         self._log("ask", question=question, release=release, confirm_token=confirm_token)

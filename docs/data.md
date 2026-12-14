@@ -218,13 +218,13 @@ Types, and the DuckDB type each is stored as: `string` (`VARCHAR`), `code` (a Fa
 
 | Table | One row per | Built how | App use |
 |---|---|---|---|
-| `watchlist` | payment-trouble loan × release | Copied from gold | The payment-trouble list and each tier's review queue |
+| `watchlist` | payment-trouble loan × release | Copied from gold | The payment-trouble list and each tier's review queue; the Releases and model page's queue results (`/model/queue-results`), with `listed_loans` |
 | `list_movement` | release × status at the previous release × status now | Copied from gold | Movement table on the payment-trouble page |
 | `loan_flags` | loan × release, payment-trouble loans only | Copied from gold (only rows with `payment_trouble` true) | Why a loan is flagged |
 | `fairness_report` | release × scope (the list or the review queues) × group | Copied from gold | Fairness page |
 | `model_registry` | retrain | Copied from gold | Releases and model page |
 | `design_check` | population × model × replayed release × tier | Copied from gold | Releases and model page: the rule-0 card, through `/model/design-check` |
-| `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail |
+| `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail; `default_next_12m` for the queue results on the Releases and model page |
 | `loan_history` | loan × month | Built from silver | 36-month payment chart |
 | `portfolio_summary` | release × acquisition year × state × metro | Built from gold | Portfolio dashboard |
 | `code_labels` | field × code | Built by `export_serving` | Text for every code |
@@ -241,7 +241,7 @@ Changes to the gold tables the serving file copies, and to the tables built for 
 | Proposal | As built | Why |
 |---|---|---|
 | Two lists: `watchlist` keyed by loan × release × `list` (`trouble`, `hidden`); `loan_scores` for loans with a clean payment record, with `scorer`, `risk_points`, `rank_in_clean`, `percentile`; `portfolio_summary.hidden_loans` | One list (`SCHEMA_VERSION` 2). `watchlist` is one row per payment-trouble loan with `rank_in_tier` and `order_source` (`rule` or `model`) for its tier, and `previous_tier` in place of `previous_list`; `change_since_previous` loses `switched_list`. `loan_scores` scores the payment-trouble loans, with `rank_in_tier` by probability. `listed_loans` loses `scorer`. No `hidden_loans`; `pd_p50`–`pd_p99` describe the payment-trouble loans | The design change of Dec 11, 2026 ([model.md Section 1](model.md#1-what-this-spec-covers)): the hidden-risk list is dropped, and a model trained on payment-trouble loans orders a tier when its order check beats the rule order. Kept out: no model means no probability, so `pd_calibrated` is null until a model has scored the release |
-| `watchlist` has one rank within the list | Also `rule_rank_in_tier`, the place in the tier under the r2 rule order in every tier (`SCHEMA_VERSION` 4) | A model-ordered tier's rule queue can't be rebuilt from the served data otherwise; the Releases page counts the rule's and the model's first 50 in every tier (R4, Dec 14, 2026) |
+| `watchlist` has one rank within the list | Also `rule_rank_in_tier`, the place in the tier under the r2 rule order in every tier (`SCHEMA_VERSION` 4) | A model-ordered tier's rule queue can't be rebuilt from the served data otherwise; the Releases and model page counts the rule's and the model's first 50 in every tier (R4, Dec 14, 2026), through `/model/queue-results`. The model's first 50 are ranked from `pd_calibrated` (ties by `loan_id`, as `loan_scores.rank_in_tier`), so no model rank is served |
 | `watchlist` has `in_review_queue` and `queue_rank` | Neither column ([#67](https://github.com/codeofduty3/loansight/pull/67)). The API builds the review queue on each request: in each tier, the 50 loans with the lowest `rank_in_tier` and no review for the release in SQLite | The queue refills as analysts review loans, and the reviews live in SQLite, not in the serving file |
 | Paired columns on one row: `watchlist` `previous_list`, `previous_rank` (now `previous_tier`, `previous_rank`); `model_registry` `train_rows`, `train_loans`, `calib_a`, `calib_b`, `calib_mean_pred`, `calib_actual`; `fairness_report` `release_month`, `list` (now `scope`), `active_loans`, `flagged_loans`, `mean_pd`, `actual_rate`; every table's `loan_id`, `release_month` | One column each, with its own type and meaning | A row holding two names read like one column with two values |
 | `model_registry` has no uncalibrated mean | Adds `calib_mean_pred_raw`, the mean predicted probability on the held-out release before calibration ([#69](https://github.com/codeofduty3/loansight/pull/69)) | Shows how much calibration moved the predictions |
