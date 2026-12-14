@@ -39,7 +39,8 @@ if TYPE_CHECKING:
 
 DRAWS = 2000
 SEED = 0
-MODEL_NAME = m.MODEL_NAME
+BASELINE = m.MODEL_NAME  # the spec L43 has to match (input_decision)
+MODEL_NAME = m.DEFAULT_MODEL  # the spec replayed by default
 PERIODS = ("All releases", "2020 in training", "No 2020 in training")
 
 
@@ -298,11 +299,11 @@ class InputDecision:
 
     @property
     def text(self) -> str:
-        a, b = self.defaults[MODEL_NAME], self.defaults["L43"]
+        a, b = self.defaults[BASELINE], self.defaults["L43"]
         verb = "replaces" if self.keep == "L43" else "does not replace"
         return (
             f"In each tier's first 50 by the model, summed over tiers 1–4 and the releases, L43 held {b} "
-            f"defaults and {MODEL_NAME} {a}: L43 {verb} {MODEL_NAME}."
+            f"defaults and {BASELINE} {a}: L43 {verb} {BASELINE}."
         )
 
 
@@ -310,15 +311,15 @@ def input_decision(rows: pd.DataFrame) -> InputDecision:
     """R4's input decision: ``L43`` is kept if its first 50s hold at least as many defaults (fewer inputs on
     a tie), summed over tiers 1–4 and the releases; ``rows`` holds both specs for one population."""
     names = set(rows["model_name"])
-    if names != {MODEL_NAME, "L43"} or rows["population"].nunique() != 1:
+    if names != {BASELINE, "L43"} or rows["population"].nunique() != 1:
         raise ValueError(
-            f"input_decision needs {MODEL_NAME} and L43 rows of one population, got {sorted(names)}"
+            f"input_decision needs {BASELINE} and L43 rows of one population, got {sorted(names)}"
         )
     per = rows.groupby("model_name")[["release_month", "tier"]].apply(lambda g: set(map(tuple, g.to_numpy())))
-    if per[MODEL_NAME] != per["L43"]:
+    if per[BASELINE] != per["L43"]:
         raise ValueError("the two specs cover different releases or tiers")
     d = {k: int(v) for k, v in rows.groupby("model_name")["defaults_model"].sum().items()}
-    return InputDecision(keep="L43" if d["L43"] >= d[MODEL_NAME] else MODEL_NAME, defaults=d)
+    return InputDecision(keep="L43" if d["L43"] >= d[BASELINE] else BASELINE, defaults=d)
 
 
 # ------------------------------------------------------------------------------------ report

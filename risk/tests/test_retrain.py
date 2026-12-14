@@ -224,5 +224,6 @@ def test_next_version_counts_the_release():
 
 def test_retrain_refuses_a_model_of_another_spec(gold, first):
     snaps, outs = gold
-    with pytest.raises(ValueError, match="model in use is L_trouble_v2"):
-        rt.retrain(RELEASE, snaps, outs, first.in_use, model_name="L43")
+    assert first.in_use.name == "L43"  # the default spec
+    with pytest.raises(ValueError, match="model in use is L43"):
+        rt.retrain(RELEASE, snaps, outs, first.in_use, model_name="L_trouble_v2")

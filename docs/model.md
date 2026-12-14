@@ -1,6 +1,6 @@
 # Model and the payment-trouble list
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the confirmation (rule 0) ran on Dec 14 and confirmed the design, with `L43` as the model (Section 8, issue #23); the review queue and fairness are **planned** (Sections 6.3 and 8). The pipeline does not call the model yet (D7). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the confirmation (rule 0) ran on Dec 14 and confirmed the design, with `L43` as the model, now the default in `fit` and `retrain` (Sections 4.2.2 and 8, issue #23); the review queue and fairness are **planned** (Sections 6.3 and 8). The pipeline does not call the model yet (D7). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 2). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
@@ -12,7 +12,7 @@ LoanSight takes in each new Fannie Mae release and flags active loans that are l
 |---|---|---|
 | **Which loans** | Every loan with payment trouble (rule R9): late now, late in the last 12 months, or in forbearance now or in the last 6 months | 6.1 |
 | **Tiers** | Each loan gets a severity tier, 1 (60+ days late) to 4 (current, late in the last 12 months). The list is always in tier order | 6.1 |
-| **Order inside a tier** | Either the rule order (r2) or a model's probability of default (`L_trouble_v2`), chosen for each tier at each release by the order check | 6.2, 7 |
+| **Order inside a tier** | Either the rule order (r2) or a model's probability of default (`L43`, Section 4.2.2), chosen for each tier at each release by the order check | 6.2, 7 |
 | **Review queue** | The 50 highest-ranked loans with no review yet, in each tier | 6.3 |
 
 Loans with a clean payment record are not listed.
@@ -47,7 +47,7 @@ Loans with a clean payment record are not listed.
 
 ## 4. Inputs (independent variables)
 
-The model is **`L_trouble_v2`** (issue #22, round 2): the notebook 08–09 model **L** without `units` (Section 4.7), trained only on payment-trouble loans, with six changes (Section 4.2.1). Field numbers refer to the Fannie Mae file layout; the gold column names are in [`common/loansight_common/schemas.py`](../common/loansight_common/schemas.py).
+The model is **`L43`** (R4, decided 2026-12-14): **`L_trouble_v2`** cut to the 43 design columns a lasso stability check kept (Section 4.2.2). `L_trouble_v2` (issue #22, round 2) is the notebook 08–09 model **L** without `units` (Section 4.7), trained only on payment-trouble loans, with six changes (Section 4.2.1); Sections 4.1–4.2.1 define its inputs, and `L43` uses a subset of them. Field numbers refer to the Fannie Mae file layout; the gold column names are in [`common/loansight_common/schemas.py`](../common/loansight_common/schemas.py).
 
 ### 4.1 Origination (fixed per loan)
 
@@ -102,6 +102,22 @@ The five new columns are in `gold.loan_snapshots` (`consec_late`, `worst_dq_12m`
 
 **Preprocessing (scikit-learn pipeline):** median imputation → standardization → logistic regression.
 
+#### 4.2.2 `L43`: the 43 columns kept
+
+`L43` keeps the design columns that an L1 (lasso) fit kept in at least 80% of 50 half-samples of the 20% sample's payment-trouble loans, March 2021 – June 2025 ([`risk/analysis/lasso_stability/`](../risk/analysis/lasso_stability/README.md), run 2026-12-13). The list is `model.L43_COLUMNS`. Everything else is as in `L_trouble_v2`: the same transforms, L2 logistic regression, `C` chosen on the held-out release, and the champion and order checks.
+
+| Input | Kept in `L43` | Gold column |
+|---|---|---|
+| Origination numerics | `min_score`, `has_cob`, `n_borrowers`, `dti`, `cltv`, `orig_rate`, `log_upb`, `term`, `mi_pct` | `credit_score`, `has_co_borrower`, `num_borrowers`, `dti`, `orig_cltv`, `orig_interest_rate`, `orig_upb`, `orig_loan_term`, `mi_pct` |
+| Behavior numerics | `dq2`, `forb_now`, `age`, `rate_change`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `t1_forb`, `t1_score` | `months_delinquent_now`, `in_forbearance_now`, `loan_age`, `rate_change`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `in_forbearance_now` × tier, `credit_score` × tier |
+| Bands | Late months in the last 12: 0, 1, 4+. Last 6: 0, 2, 3+. Months since the last late payment: 0, 4–6, 7–12 | `late_months_12m`, `late_months_6m`, `months_since_last_late` |
+| Tier | Tier 1 | `loan_flags.tier` |
+| Categories | `loan_purpose` C and R; `occupancy_status` P; `first_time_homebuyer` N and Y; `property_state` VA; nine servicers: CrossCountry Mortgage, JPMorgan Chase Bank, Matrix Financial Services, Nationstar Mortgage, PennyMac Corp., Pingora Loan Servicing, Rocket Mortgage, United Wholesale Mortgage, Wells Fargo Bank | `loan_purpose`, `occupancy_status`, `first_time_homebuyer`, `property_state`, `servicer` |
+
+**Dropped** (the lasso kept them in 20% or fewer of the half-samples, or in between): `ltv` and `ltv_now` (the same signal as `cltv`), `dq1`, `forb_6m`, `ever_forb`, `months_since_forb`, `modified`, `ever_late`, `consec_late` (its sign changes between years), `high_balance`, and the `property_type`, `channel` and `special_eligibility` categories. A band, tier or category level not in the list is part of the intercept. A kept level not seen in a training window, such as a servicer with no loans in it, is a column of zeros with no weight.
+
+**Why:** on the loans outside the sample, each tier's first 50 by `L43` held 1,481 defaults over the 14 releases, against 1,468 for `L_trouble_v2`, and the rule fixed before the run keeps fewer inputs when they do at least as well ([`evaluation.md`](evaluation.md#design-check-14-releases)).
+
 ### 4.3 Not used: not available in our files
 
 Checked against the 2020 Q1 sample: credit score at issuance and current (fields 69–72: 0% filled); delinquent accrued interest (85: 0%); classic FICO, Vantage and Fannie scores (glossary positions above 114; the files stop at 114); income (not published); high-LTV refinance indicator (103: every row `N`).
@@ -129,7 +145,7 @@ These stay in `loan_snapshots` and appear in the API's loan detail, but are not 
 
 **One row per eligible loan per release** (`gold.loan_snapshots`), with its target in `gold.loan_outcomes`.
 
-**Data loaded:** every loan Fannie Mae acquired from 2019 Q1 onward, with each new acquisition quarter added as it is published, and their monthly history through the latest release (June 2026 today). The prototype figures below were measured on a 20% sample of the 2019 Q1 – 2024 Q4 quarters (2,930,847 loans); the confirmation (Section 8, rule 0) is run on the loans outside that sample.
+**Data loaded:** every loan Fannie Mae acquired from 2019 Q1 onward, with each new acquisition quarter added as it is published, and their monthly history through the latest release (June 2026 today). The prototype figures below were measured on a 20% sample of the 2019 Q1 – 2024 Q4 quarters (3,130,847 loans, counted from the 24 sample files on 2026-12-14); the confirmation (Section 8, rule 0) is run on the loans outside that sample.
 
 **2024 test (notebook 09):** 8,964,520 loan-releases, 66,327 defaults, a 0.74% base rate. Loans with clean payment records are 96.3% of loan-releases and hold 31.2% of defaults, at a 0.24% base rate.
 
@@ -303,7 +319,7 @@ In each tier, the **50 highest-ranked loans with no review yet**, in the tier's 
 
 1. **Training rows:** every payment-trouble (R9) loan-release in the 8 training releases, with its `y` (`loan_outcomes.default_next_12m`). No sampling: R9 loans are about 4% of loan-releases. `retrain.trouble_rows` selects them with the R9 and tier SQL of `rules.py`, and refuses a row whose outcome is not `complete`.
 2. **Inputs:** `model.design_matrix` builds Sections 4.1, 4.2 and 4.2.1 from `gold.loan_snapshots` columns and the tier. Category levels are those seen in the training rows, compared as text; a level not seen in training is all zeros. A missing credit score is left to the imputer in `min_score` and counts as 700 in `t1_score`.
-   **Specs.** `fit(..., name=...)` takes a name from `model.SPECS`. `L_trouble_v2` (the default) uses every design column; `L43` keeps the 43 the lasso check kept (`model.L43_COLUMNS`; Section 10, open item 4). A kept category level not seen in training becomes a column of zeros with no weight. The model file records the name and its columns, so scoring uses the same subset.
+   **Specs.** `fit(..., name=...)` takes a name from `model.SPECS`; `retrain(..., model_name=...)` passes it on. The default, `model.DEFAULT_MODEL`, is `L43`, which keeps the 43 columns in `model.L43_COLUMNS` (Section 4.2.2). `L_trouble_v2` uses every design column. A kept category level not seen in training becomes a column of zeros with no weight. The model file records the name and its columns, so scoring uses the same subset, and older `L_trouble_v2` files still load and score.
 3. **Fit:** `SimpleImputer(median)` → `StandardScaler` → `LogisticRegression(max_iter=3000)` for each `C` in {0.01, 0.1, 1.0}. The imputer keeps a column that is empty in training (`keep_empty_features`), so the columns never shift.
 4. **Choose `C`:** the one with the best PR-AUC on the held-out release's loans in tiers 1, 2 and 4, as tested; on a tie, the smaller `C`.
 5. **Calibrate:** Platt scaling, `pd_calibrated = 1 / (1 + exp(−(calib_a × log-odds + calib_b)))`, fit by maximum likelihood (Newton's method) on every R9 loan of the held-out release. It does not change the order; the app shows the calibrated probability. `fit` also returns the held-out release's mean probability before and after calibration, its default rate, and the Brier score before and after ([`evaluation.md` Calibration](evaluation.md#calibration)).
@@ -317,6 +333,7 @@ In each tier, the **50 highest-ranked loans with no review yet**, in the tier's 
 |---|---|---|
 | Train on every eligible loan (1-in-8 sample); use only the ranking of clean-record loans | Train on payment-trouble loans only; score them | The model now orders loans inside the tiers. A model trained on every loan with origination inputs (`O_all`) held fewer defaults than the r2 order in the top 10% of every tier (tier 1: 5,846 against 6,210; tier 2: 6,140 against 6,637; tier 4: 6,867 against 11,488; [`within_tier_v2_r2_results.txt`](../risk/analysis/queue_v2_r2/within_tier_v2_r2_results.txt)) |
 | Inputs 4.1–4.2 | Plus the six changes in 4.2.1 | Round 2: `L_trouble_v2`'s top 10% held more defaults than `L_trouble`'s (the same model without them) in every tier (tier 2: 8,214 against 6,598) |
+| Every input | `L43`: the 43 columns of 4.2.2 | R4 on the loans outside the sample: as many defaults with fewer inputs (1,481 against 1,468) |
 | Platt scaling on half of the test vintages, evaluated on the other half (AI spec 4.1) | Fit on every R9 loan of the held-out release, which also chooses `C` and runs both checks | One held-out release per retrain; Section 10, "Still open" 1 |
 | Drivers per one-hot column | Summed per `gold.loan_snapshots` column, three largest first | One driver per fact the analyst can see on the loan (AI spec 4.1 sums one-hot columns the same way) |
 
@@ -459,7 +476,7 @@ Every comparison gives the model and the rule the **same number of loans** from 
 | Add repayment and trial plans (field 102 `R`, `T`) or older payment trouble to R9? | No | Section 6.1.1: a plan now is too rare to matter; the older trouble defaults at 0.9–2.3% and the model already uses it |
 | Newer vintages? Sample? | Every loan from 2019 Q1 onward, with new acquisition quarters added as published; no sampling | Team decision, December 2026; the 20% sample was a prototype budget choice |
 | One model or rules? | Rules choose the loans and tiers; the rule or the model orders each tier | Section 6.2 (decided 2026-12-11); confirmed by rule 0 on loans outside the sample, 2026-12-14 ([`evaluation.md`](evaluation.md#design-check-14-releases)) |
-| Which inputs? | `L43`: `L_trouble_v2` cut to the 43 design columns the lasso check kept (`model.L43_COLUMNS`) | On loans outside the sample its first 50s held 1,481 defaults against 1,468 for `L_trouble_v2`, under a rule fixed before the run: fewer inputs if at least as good (R4, 2026-12-14) |
+| Which inputs? | `L43`: `L_trouble_v2` cut to the 43 design columns the lasso check kept (`model.L43_COLUMNS`, the default in `fit` and `retrain`; Section 4.2.2) | On loans outside the sample its first 50s held 1,481 defaults against 1,468 for `L_trouble_v2`, under a rule fixed before the run: fewer inputs if at least as good (R4, 2026-12-14) |
 | Training window? | Rolling 8 releases, not growing | Finding 2: an unusual period carried into later years |
 | Retrain cadence? | Every release | Logistic regression is cheap to refit; the champion check guards against a worse refit |
 | Logistic or XGBoost? | Logistic; XGBoost is a stretch goal under rule 3 | Notebook 05; coefficients explain the flags |
@@ -470,7 +487,6 @@ Every comparison gives the model and the rule the **same number of loans** from 
 1. **Held-out release used four times.** The same held-out release chooses `C`, calibrates, decides the champion check and feeds the order check. Results on it are slightly optimistic; the confirmation (rule 0), on loans outside the sample, is the honest measure.
 2. **Review queue across releases.** Whether a loan dismissed in one release comes back to the queue if it moves up a tier or stays on the list a year later.
 3. **Which tiers judge the C choice and champion check.** Tiers 1, 2 and 4, as tested. Judging tier 3 too changed nothing on the sample (Section 7.3); it may matter once training windows hold no pandemic-era forbearance.
-4. **Switching the pipeline to `L43`.** R4 chose `L43` (Section 10 above), but `retrain` and `fit` still default to `L_trouble_v2`, and Sections 4 and 7 still describe `L_trouble_v2`'s inputs. The switch is the default `model_name` and these sections.
 
 ## 11. Minimum version (if time is short)
 

@@ -1,6 +1,6 @@
 # Decision rule 0, dry run on the 20% sample
 
-**Population:** sample · **Model:** L_trouble_v2 · **Queue:** first 10 per tier · **Run:** 2026-12-14 17:16 UTC · **Commit:** `ba99784`
+**Population:** sample · **Model:** L_trouble_v2 · **Queue:** first 10 per tier · **Run:** 2026-12-14 17:16 UTC · **Commit:** `a565276`
 
 **Verdict: confirmed.** Over 14 releases, the chosen orders' review queues held 298 defaults against 249 for the r2 rule order (+49, 95% interval +28 to +70). The interval is above zero: the design is confirmed.
 

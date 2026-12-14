@@ -20,7 +20,7 @@ The confirmation, [`model.md` decision rule 0](model.md#8-evaluation-and-decisio
 4. **Inputs.** The replay runs twice, with `L_trouble_v2` and with `L43`. `L43` is kept if its first 50 by the model hold at least as many defaults, summed over tiers 1–4 and the 14 releases (fewer inputs on a tie).
 5. **Decision.** Rule 0 is judged on the spec kept: confirmed if the chosen orders hold more defaults than the r2 order with the interval above zero. If it failed, every tier would use the rule.
 
-Run on 2026-12-14 on this Mac (16 cores, 64 GB): the pull took 18 minutes; the replays 60 minutes (`L43`) and 100 minutes (`L_trouble_v2`), in parallel.
+Run on 2026-12-14 on a 16-core, 64 GB Mac, with the package code of commit `a565276` (the rows' `code_commit`; the code was uncommitted when it ran, so the rows first recorded the base commit `ba99784`, and the field was corrected after checking that `a565276` holds the same package code): the pull took 18 minutes; the replays 60 minutes (`L43`) and 100 minutes (`L_trouble_v2`), in parallel.
 
 **Results.** Defaults in each tier's first 50, summed over the 14 releases (700 loans a tier), with `L43`:
 

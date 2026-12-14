@@ -1,8 +1,9 @@
-"""The payment-trouble model `L_trouble_v2`: inputs, one fit, calibration, the JSON file and scoring.
+"""The payment-trouble model: inputs, one fit, calibration, the JSON file and scoring.
 
-A model can also be fit on a subset of the design columns (:data:`SPECS`): ``L43`` is `L_trouble_v2`
-cut to the 43 columns the lasso stability check kept on the 20% sample
-(``risk/analysis/lasso_stability/``). R4 replays both on the loans outside the sample.
+The design is `L_trouble_v2`'s inputs (docs/model.md 4). A model is fit on all of them or on a subset
+(:data:`SPECS`). The default, :data:`DEFAULT_MODEL`, is ``L43``: `L_trouble_v2` cut to the 43 columns the
+lasso stability check kept on the 20% sample (``risk/analysis/lasso_stability/``), chosen by R4 on the
+loans outside the sample (docs/evaluation.md, "Design check").
 
 docs/model.md Sections 4 and 7.1. The inputs are built from ``gold.loan_snapshots`` columns plus the
 loan's ``tier`` (``rules.py``), so the same code runs on the gold Parquet files in the pipeline and on
@@ -127,6 +128,10 @@ L43_COLUMNS: tuple[str, ...] = (
 
 # Model specifications: name -> the design columns it keeps (None: all of them).
 SPECS: dict[str, tuple[str, ...] | None] = {MODEL_NAME: None, "L43": L43_COLUMNS}
+
+# The spec the pipeline fits: R4 (2026-12-14) kept L43, whose first 50s held 1,481 defaults against
+# 1,468 for L_trouble_v2 on the loans outside the sample.
+DEFAULT_MODEL = "L43"
 
 # Columns the model reads: gold.loan_snapshots columns plus tier from loan_flags.
 INPUT_COLUMNS = tuple(dict.fromkeys([*_NUMERIC.values(), *(b[0] for b in _BANDS.values()), *CATEGORICAL]))
@@ -401,12 +406,13 @@ def fit(
     holdout_release: str,
     train_releases: list[str],
     c_values: tuple[float, ...] = C_VALUES,
-    name: str = MODEL_NAME,
+    name: str = DEFAULT_MODEL,
 ) -> tuple[Model, dict[str, Any]]:
     """Fit on ``train``, choose C and calibrate on ``holdout`` (docs/model.md 7.1, steps 1-4).
 
-    ``name`` picks the spec in :data:`SPECS`: `L_trouble_v2` uses every design column, ``L43`` the 43
-    the lasso check kept (a kept category level not seen in training is a column of zeros).
+    ``name`` picks the spec in :data:`SPECS`: ``L43`` (the default) uses the 43 design columns the lasso
+    check kept, `L_trouble_v2` every design column. A kept category level not seen in training is a
+    column of zeros.
 
     Both frames are payment-trouble loan-releases with gold columns, ``tier`` and ``y`` (0/1). C is
     chosen by PR-AUC on the held-out loans in tiers 1, 2 and 4; Platt scaling is fit on every

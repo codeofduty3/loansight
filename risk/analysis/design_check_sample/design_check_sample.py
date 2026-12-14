@@ -32,8 +32,8 @@ import retrain_walk_forward as wf  # noqa: E402
 
 from loansight_risk import design_check as dc  # noqa: E402
 
-MODEL = os.environ.get("MODEL", dc.MODEL_NAME)
-SUFFIX = "" if MODEL == dc.MODEL_NAME else f"_{MODEL}"
+MODEL = os.environ.get("MODEL", dc.BASELINE)
+SUFFIX = "" if MODEL == dc.BASELINE else f"_{MODEL}"
 
 t0 = time.time()
 

@@ -73,7 +73,7 @@ def rows_with(only_loans, chosen_only, rule_only, *, months=None):
     return dc.frame(
         {
             "population": "outside_sample",
-            "model_name": dc.MODEL_NAME,
+            "model_name": dc.BASELINE,
             "release_month": months[i],
             "tier": (i % 4) + 1,
             "model_version": "x",
@@ -242,7 +242,7 @@ def test_input_decision_keeps_l43_only_if_at_least_as_good():
     assert tie.keep == "L43"  # a tie keeps the smaller model
     worse = pd.concat([base, l43.assign(defaults_model=l43.defaults_model - 1)], ignore_index=True)
     d = dc.input_decision(worse)
-    assert d.keep == dc.MODEL_NAME
+    assert d.keep == dc.BASELINE
     assert "does not replace" in d.text
     with pytest.raises(ValueError, match="different releases"):
         dc.input_decision(pd.concat([base, l43.head(1)], ignore_index=True))

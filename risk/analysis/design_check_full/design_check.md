@@ -6,7 +6,7 @@
 
 ## Rule 0 with L43
 
-**Population:** outside_sample · **Model:** L43 · **Queue:** first 50 per tier · **Run:** 2026-12-14 18:14 UTC · **Commit:** `ba99784`
+**Population:** outside_sample · **Model:** L43 · **Queue:** first 50 per tier · **Run:** 2026-12-14 18:14 UTC · **Commit:** `a565276`
 
 **Verdict: confirmed.** Over 14 releases, the chosen orders' review queues held 1514 defaults against 1174 for the r2 rule order (+340, 95% interval +285 to +396). The interval is above zero: the design is confirmed.
 
@@ -53,7 +53,7 @@ The interval resamples, within each release and tier, the loans in one queue but
 
 ## The other spec, for comparison
 
-**Population:** outside_sample · **Model:** L_trouble_v2 · **Queue:** first 50 per tier · **Run:** 2026-12-14 18:14 UTC · **Commit:** `ba99784`
+**Population:** outside_sample · **Model:** L_trouble_v2 · **Queue:** first 50 per tier · **Run:** 2026-12-14 18:14 UTC · **Commit:** `a565276`
 
 **Verdict: confirmed.** Over 14 releases, the chosen orders' review queues held 1512 defaults against 1174 for the r2 rule order (+338, 95% interval +282 to +395). The interval is above zero: the design is confirmed.
 

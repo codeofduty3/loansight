@@ -25,11 +25,11 @@ def load(name: str) -> pd.DataFrame:
 
 
 def main() -> None:
-    v2, l43 = load(dc.MODEL_NAME), load("L43")
+    v2, l43 = load(dc.BASELINE), load("L43")
     both = pd.concat([v2, l43], ignore_index=True)
     both.to_csv(HERE / "design_check.csv", index=False)
     decision = dc.input_decision(both)
-    kept = v2 if decision.keep == dc.MODEL_NAME else l43
+    kept = v2 if decision.keep == dc.BASELINE else l43
     v = dc.verdict(kept)
     parts = [
         "# R4: decision rule 0 on the loans outside the 20% sample",
@@ -40,7 +40,7 @@ def main() -> None:
         "",
         dc.report_markdown(kept, title=f"Rule 0 with {decision.keep}").replace("# ", "## ", 1),
         dc.report_markdown(
-            l43 if decision.keep == dc.MODEL_NAME else v2, title="The other spec, for comparison"
+            l43 if decision.keep == dc.BASELINE else v2, title="The other spec, for comparison"
         ).replace("# ", "## ", 1),
     ]
     text = "\n".join(parts)

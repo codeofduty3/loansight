@@ -1,4 +1,6 @@
-"""The `L_trouble_v2` model: inputs, fit, calibration, the JSON file and drivers (docs/model.md 4, 7.1)."""
+"""The model: inputs, fit, calibration, the JSON file and drivers (docs/model.md 4, 7.1).
+
+Most tests fit `L_trouble_v2`, the full design; the L43 tests at the end cover the default spec."""
 
 import json
 from datetime import date
@@ -22,6 +24,7 @@ def fitted():
         release="2024-03",
         holdout_release="2023-03",
         train_releases=["2021-03"],
+        name="L_trouble_v2",
     )
     return model, metrics, train, held
 
@@ -188,9 +191,13 @@ def fitted_l43(fitted):
         release="2024-03",
         holdout_release="2023-03",
         train_releases=["2021-03"],
-        name="L43",
     )
     return model, train, held
+
+
+def test_l43_is_the_default():
+    assert m.DEFAULT_MODEL == "L43"
+    assert m.SPECS[m.DEFAULT_MODEL] == m.L43_COLUMNS
 
 
 def test_l43_has_43_package_columns():

@@ -28,7 +28,7 @@ from loansight_risk import retrain as rt
 
 HERE = Path(__file__).resolve().parent
 WORK = Path(os.path.expanduser(os.environ.get("LOANSIGHT_WORK", "~/fannie_raw/analysis/r4")))
-MODEL = os.environ.get("MODEL", dc.MODEL_NAME)
+MODEL = os.environ.get("MODEL", dc.BASELINE)
 RELEASES = [f"{y}-{m:02d}" for y in range(2022, 2026) for m in (3, 6, 9, 12) if f"{y}-{m:02d}" <= "2025-06"]
 RELEASES = RELEASES[: int(os.environ.get("N_RELEASES", len(RELEASES)))]
 

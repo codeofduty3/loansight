@@ -69,7 +69,7 @@ Duration: 3:00
 | Fannie Mae Selling Guide, Servicing Guide and data glossary | Guidance passages for the Risk Explainer |
 | FHFA house prices, BLS unemployment, FRED mortgage rates | Stretch goal: candidate model inputs, kept only if they pass a decision rule |
 
-**All loans, no sampling.** The pipeline loads every loan. The prototype notebooks and the design checks of December 10–11 used a 20% sample (2,930,847 loans); the confirmation before the live release uses the loans outside it.
+**All loans, no sampling.** The pipeline loads every loan. The prototype notebooks and the design checks of December 10–11 used a 20% sample (3,130,847 loans, counted from the 24 sample files on 2026-12-14); the confirmation before the live release uses the loans outside it.
 
 **Access pattern:** the Fannie Mae API uses OAuth client credentials and returns signed S3 links that expire in about an hour, so each download requests its link right before fetching. Each release re-delivers every acquisition quarter with its full history; the pipeline writes only the new months.
 
@@ -138,7 +138,7 @@ Duration: 3:00
 | 3 | Most recent late payment, then lowest credit score |
 | 4 | Most late months in the last 12, then most recent late payment, then lowest credit score |
 
-**Model order.** A logistic regression (`L_trouble_v2`) trained only on payment-trouble loans, on origination details, payment history, loan age and rate change, gives each payment-trouble loan a calibrated probability of default. A tier ordered by the model lists its loans by that probability, highest first.
+**Model order.** A logistic regression (`L43`) trained only on payment-trouble loans, on 43 inputs from origination details, payment history, loan age, rate change and servicer, gives each payment-trouble loan a calibrated probability of default. The 43 are the inputs a lasso check kept out of `L_trouble_v2`'s; on the loans outside the development sample they caught as many defaults as the full set. A tier ordered by the model lists its loans by that probability, highest first.
 
 **Retraining each release:** train on every payment-trouble loan in the 8 most recent releases with complete 12-month outcomes, hold out the most recent complete release to calibrate and compare, and replace the current model only if the refit's top 10% of tiers 1, 2 and 4 holds at least as many defaults. Every score is stored with its model version.
 
