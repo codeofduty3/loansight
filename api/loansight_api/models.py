@@ -114,6 +114,29 @@ class DesignCheck(BaseModel):
     rows: list[DesignCheckRow]
 
 
+class TierQueueResult(BaseModel):
+    """A tier at one release: defaults in its first ``queue_size`` loans by each order."""
+
+    tier: int
+    order_source: OrderSource
+    trouble_loans: int
+    defaults: int
+    defaults_chosen: int
+    defaults_rule: int
+    defaults_model: int | None
+
+
+class ReleaseQueueResults(BaseModel):
+    release: str
+    model_version: str | None
+    tiers: list[TierQueueResult]
+
+
+class QueueResults(BaseModel):
+    queue_size: int
+    releases: list[ReleaseQueueResults]
+
+
 # ---------------------------------------------------------------- the payment-trouble list (P2)
 Change = Literal["new", "moved_up", "moved_down", "same"]
 FromStatus = Literal["not_listed", "tier_1", "tier_2", "tier_3", "tier_4"]

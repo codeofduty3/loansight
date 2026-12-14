@@ -439,6 +439,29 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '503': {$ref: '#/components/responses/ServingUnavailable'}
 
+  /model/queue-results:
+    get:
+      tags: [Releases and model]
+      operationId: queueResults
+      summary: Defaults in each tier's first 50 by the chosen order, the r2 rule order and the model, per release
+      description: |
+        For each served release whose 12-month outcomes are complete (every `listed_loans` row of the
+        release `complete`, with `default_next_12m` set), and each tier: the defaults among the tier's
+        first `queue_size` loans by `rank_in_tier` (the order the tier used), by `rule_rank_in_tier`
+        (the r2 rule order) and by the model (`pd_calibrated` highest first, ties by `loan_id`), from
+        `watchlist` and `listed_loans`. These count every loan on the list, the 20% development sample
+        included, which the model and r2 were tuned on: they are not the design check (`/model/design-check`),
+        which replays the releases on the loans outside the sample. Releases still in their outcome window,
+        and the live release, are left out, so the list is empty until a served release is 12 months old.
+      responses:
+        '200':
+          description: Newest release first, tiers 1–4 in order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueResults'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ServingUnavailable'}
+
   /health:
     get:
       tags: [Service]
@@ -1111,6 +1134,39 @@ components:
         only_rule_defaults: {type: integer, description: "Defaults among the loans in the rule's queue only"}
         run_at: {type: string, format: date-time}
         code_commit: {type: string}
+
+    QueueResults:
+      type: object
+      required: [queue_size, releases]
+      properties:
+        queue_size: {type: integer, description: "Loans counted in each tier: `review_queue_size`", examples: [50]}
+        releases:
+          type: array
+          description: One per served release with complete outcomes, newest first
+          items: {$ref: '#/components/schemas/ReleaseQueueResults'}
+
+    ReleaseQueueResults:
+      type: object
+      required: [release, model_version, tiers]
+      properties:
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        model_version: {type: [string, 'null'], description: "Model that scored the release (as in `/releases`); null when none did", examples: [2025-06_r1]}
+        tiers:
+          type: array
+          description: Tiers 1–4 in order (a tier with no loans at the release is left out)
+          items: {$ref: '#/components/schemas/TierQueueResult'}
+
+    TierQueueResult:
+      type: object
+      required: [tier, order_source, trouble_loans, defaults, defaults_chosen, defaults_rule, defaults_model]
+      properties:
+        tier: {type: integer, minimum: 1, maximum: 4}
+        order_source: {type: string, enum: [rule, model], description: What ordered the tier at the release}
+        trouble_loans: {type: integer, description: Loans in the tier}
+        defaults: {type: integer, description: Of those, defaulted in the next 12 months}
+        defaults_chosen: {type: integer, description: "Defaults in the tier's first `queue_size` by `rank_in_tier`, the order the tier used"}
+        defaults_rule: {type: integer, description: "The same by `rule_rank_in_tier`, the r2 rule order"}
+        defaults_model: {type: [integer, 'null'], description: "The same by the model (`pd_calibrated` highest first, ties by `loan_id`); null when no model scored the release"}
 
     Health:
       type: object

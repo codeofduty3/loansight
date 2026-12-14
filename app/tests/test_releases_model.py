@@ -47,3 +47,84 @@ def test_order_check_caption(fake):
     caption = next(c.value for c in at.caption if "first 50 loans of each tier" in c.value)
     assert "Tier 1: rule ahead, 22 to 20" in caption
     assert "Tier 3: a tie (9 each)" in caption
+
+
+def queue_table(at):
+    return next(df.value for df in at.dataframe if "First 50: r2 rule" in df.value.columns)
+
+
+def test_queue_results_without_a_model(fake):
+    """The fake's complete release had no model: every tier used the rule, and the model column is blank."""
+    at = open_app(fake, page=PAGE)
+    assert not at.exception
+    table = queue_table(at)
+    assert list(table["Tier"]) == ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "All tiers"]
+    assert set(table["Release"]) == {"June 2025"}
+    total = table.iloc[-1]
+    assert (total["Loans"], total["Defaults"], total["First 50: order used"], total["First 50: r2 rule"]) == (
+        40,
+        12,
+        12,
+        12,
+    )
+    assert table["First 50: model"].isna().all()
+    assert total["Order used"] == "rule · rule · rule · rule"
+
+
+def test_queue_results_by_each_order(fake):
+    fake.queue_results_body = {
+        "queue_size": 50,
+        "releases": [
+            {
+                "release": "2025-06",
+                "model_version": "2025-06_r1",
+                "tiers": [
+                    {
+                        "tier": t,
+                        "order_source": "rule" if t == 1 else "model",
+                        "trouble_loans": 100,
+                        "defaults": 30,
+                        "defaults_chosen": chosen,
+                        "defaults_rule": rule,
+                        "defaults_model": model,
+                    }
+                    for t, chosen, rule, model in (
+                        (1, 20, 20, 18),
+                        (2, 12, 9, 12),
+                        (3, 5, 6, 5),
+                        (4, 4, 4, 4),
+                    )
+                ],
+            }
+        ],
+    }
+    at = open_app(fake, page=PAGE)
+    total = queue_table(at).iloc[-1]
+    assert (total["First 50: order used"], total["First 50: r2 rule"], total["First 50: model"]) == (
+        41,
+        39,
+        39,
+    )
+    assert total["Order used"] == "rule · model · model · model"
+
+
+def test_queue_results_labelled_apart_from_the_design_check(fake):
+    at = open_app(fake, page=PAGE)
+    assert any(
+        "Not the design check: these include the 20% development sample" in c.value for c in at.caption
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"queue_size": 50, "releases": []}, "No served release has complete 12-month outcomes yet."),
+        (None, "This API has no queue results yet (`/model/queue-results`)."),
+    ],
+    ids=["no-complete-release", "no-endpoint"],
+)
+def test_queue_results_empty(fake, body, message):
+    fake.queue_results_body = body
+    at = open_app(fake, page=PAGE)
+    assert not at.exception
+    assert message in [i.value for i in at.info]

@@ -32,10 +32,12 @@ from loansight_api.models import (
     ModelVersion,
     Movement,
     PortfolioSummary,
+    QueueResults,
     Release,
     WatchlistPage,
     WatchlistSummary,
 )
+from loansight_api.queue_results import read_queue_results
 from loansight_api.releases import read_registry
 from loansight_api.reports import read_fairness, read_portfolio
 from loansight_api.security import require_api_key
@@ -170,6 +172,16 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     )
     def design_check(live: Annotated[ServingRelease, Depends(get_live)]) -> DesignCheck:
         return read_design_check(live.cursor())
+
+    @protected.get(
+        "/model/queue-results",
+        tags=["Releases and model"],
+        operation_id="queueResults",
+        response_model=QueueResults,
+        responses=SERVING_UNAVAILABLE,
+    )
+    def queue_results(live: Annotated[ServingRelease, Depends(get_live)]) -> QueueResults:
+        return read_queue_results(live.cursor(), {r.release: r.model_version for r in live.releases})
 
     @protected.get(
         "/loans/{loan_id}",
