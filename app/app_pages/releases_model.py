@@ -5,12 +5,20 @@ import altair as alt
 import streamlit as st
 
 from loansight_app import fmt, reports, ui
+from loansight_app.api_client import APIError
 
 release = ui.require_release()
 c = ui.client()
 all_releases = ui.releases()
 live = next((r["release"] for r in all_releases if r.get("is_live")), release["release"])
 models = ui.fetch(c.model_registry)
+try:
+    design_check = ui.fetch(c.design_check)
+except APIError as exc:  # an API from before /model/design-check
+    if exc.status != 404:
+        raise
+    design_check = None
+rule0 = reports.rule0_verdict(design_check)
 
 st.title("Releases and model")
 st.caption(
@@ -20,11 +28,19 @@ st.caption(
 
 k1, k2, k3 = st.columns(3)
 with k1.container(border=True):
-    st.metric("Design check (rule 0)", "Not published")
-    st.caption(
-        "The 14-release confirmation on loans outside the development sample (R4, #23). "
-        "The API has no endpoint for its result yet."
-    )
+    if rule0 is None:
+        st.metric("Design check (rule 0)", "Not published")
+        st.caption(
+            "The confirmation on loans outside the development sample (R4): does ordering each tier "
+            "as the order check chooses beat the r2 rule order? The serving file has no result yet."
+        )
+    else:
+        st.metric(
+            "Design check (rule 0)",
+            "Confirmed" if rule0["confirmed"] else "Not confirmed",
+            f"{rule0['difference']:+,} defaults over the r2 order",
+        )
+        st.caption(reports.rule0_text(rule0, design_check))
 with k2.container(border=True):
     newest = models[0] if models else None
     st.metric(
