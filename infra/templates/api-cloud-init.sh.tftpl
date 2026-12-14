@@ -354,10 +354,13 @@ for svc in $services; do
   # A tag given here wins over .env for this run; it is saved to .env only once its container is healthy.
   if [ -n "$tag" ]; then export "$var=$tag"; fi
 
-  # Both need the API's settings: the API its secrets file, the app its api_key.
+  # Both need the API's settings: the API its secrets file, the app its api_key. Captured through a
+  # pipe and written by bash: run through SSM, the aws snap writes nothing to a file it is
+  # redirected to (exit 0, 0 bytes), though it writes to a pipe.
   status=0
-  aws ssm get-parameters-by-path --path "/loansight/api/$env/" --recursive --with-decryption --output json \
-    > "$tmp/api-$env.json" || status=$?
+  api_json=$(aws ssm get-parameters-by-path --path "/loansight/api/$env/" --recursive --with-decryption --output json) \
+    || status=$?
+  if [ "$status" = 0 ]; then printf '%s\n' "$api_json" > "$tmp/api-$env.json"; fi
   if [ "$status" = 0 ] && [ "$kind" = api ]; then
     python3 write_secrets.py "$env.secrets.env" < "$tmp/api-$env.json" || status=$?
   elif [ "$status" = 0 ]; then
