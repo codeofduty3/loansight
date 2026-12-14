@@ -931,7 +931,9 @@ components:
       type: object
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        totals: {$ref: '#/components/schemas/PortfolioRow'}
+        totals:
+          description: Every group added up, with `group` `All`
+          allOf: [{$ref: '#/components/schemas/PortfolioRow'}]
         groups:
           type: array
           items: {$ref: '#/components/schemas/PortfolioRow'}
@@ -961,7 +963,7 @@ components:
       type: object
       properties:
         release: {$ref: '#/components/schemas/ReleaseMonth'}
-        hmda_year: {type: integer}
+        hmda_year: {type: integer, description: HMDA year of the release's metro bands; left out when the release has none}
         rows:
           type: array
           items:

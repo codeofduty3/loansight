@@ -196,3 +196,43 @@ class Movement(BaseModel):
     release: str
     previous_release: str
     cells: list[MovementCell]
+
+
+class PortfolioRow(BaseModel):
+    group: str
+    active_loans: int
+    total_upb: float
+    trouble_loans: int
+    loans_by_tier: dict[TierKey, int]
+    defaults_next_12m: int | None
+    default_rate: float | None
+    outcome_status: OutcomeStatus
+    pd_p50: float | None
+    pd_p90: float | None
+    pd_p99: float | None
+
+
+class PortfolioSummary(BaseModel):
+    release: str
+    totals: PortfolioRow
+    groups: list[PortfolioRow]
+
+
+class FairnessRow(BaseModel):
+    scope: Literal["list", "queue"]
+    group_type: Literal["state", "hmda_minority", "hmda_age62"]
+    group_value: str
+    active_loans: int
+    flagged_loans: int
+    flag_rate: float
+    precision: float | None
+    recall: float | None
+    mean_pd: float | None
+    actual_rate: float | None
+    outcome_status: OutcomeStatus
+
+
+class FairnessReport(BaseModel):
+    release: str
+    hmda_year: int | None = None
+    rows: list[FairnessRow]
