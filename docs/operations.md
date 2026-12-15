@@ -709,6 +709,12 @@ For the app, the summary shows the image tag, the health answer and the 401. Fro
 
 **If the API or app job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which means `/health` didn't answer 200 or 503 within 3 minutes: the API crashed on startup or hangs. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging`, `api-production`, `app-staging` or `app-production`; [Read the logs](#read-the-logs)). An app job that fails with `usage: start.sh` ran on an instance that hasn't been rebuilt since the app moved there ([Set up deploys](#set-up-deploys-once), step 1).
 
+**A shell on the API instance**, to look around when the logs aren't enough: anyone in `loansight-developers` can open one with Session Manager. The shell can use `sudo`, and production runs there, so use it to look and debug; change what runs there with a PR and a deploy, not by hand.
+
+```bash
+aws ssm start-session --target "$(aws ec2 describe-instances --filters Name=tag:Name,Values=loansight-api Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId' --output text)"
+```
+
 ### Set up deploys (once)
 
 An admin does this once, and step 1 again for any change to the instance's files (`infra/templates/api-cloud-init.sh.tftpl`): the instance writes them on its first boot only. You need admin credentials (`aws login`) and admin rights on the GitHub repository. An instance set up before the Streamlit app moved there needs steps 1, 3 (`APP_URL`), 5, 6 and the checks; the rest is already done.
