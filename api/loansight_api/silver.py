@@ -30,8 +30,9 @@ HISTORY_COLUMNS = {
 
 
 class SilverHistory:
-    def __init__(self, root: str | None) -> None:
+    def __init__(self, root: str | None, memory_limit: str = "256MB", threads: int = 2) -> None:
         self.root = root.rstrip("/") if root else None
+        self.memory_limit, self.threads = memory_limit, threads
 
     def months(self, loan_id: str, quarter: str, after: date, through: date) -> list[dict[str, Any]] | None:
         """The loan's months in (``after``, ``through``], oldest first, with ``loan_history``'s columns.
@@ -41,7 +42,7 @@ class SilverHistory:
         files = quote(f"{self.root}/{PERFORMANCE}/acq_quarter={quarter}/*.parquet")
         columns = ", ".join(f"{expr} AS {name}" for name, expr in HISTORY_COLUMNS.items())
         try:
-            con = connect(self.root)
+            con = connect(self.root, self.memory_limit, self.threads)
             try:
                 result = con.execute(
                     f"""SELECT {columns} FROM read_parquet({files}, hive_partitioning = false)

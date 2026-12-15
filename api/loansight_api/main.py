@@ -125,8 +125,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     backups = Backups(settings.backup_root, settings.sqlite_path, state.s3)
     await asyncio.to_thread(backups.restore)
     app.state.backups = backups
-    app.state.gold = GoldTables(settings.gold_root)
-    app.state.silver = SilverHistory(settings.silver_root)
+    lake = (settings.lake_duckdb_memory_limit, settings.duckdb_threads)
+    app.state.gold = GoldTables(settings.gold_root, *lake)
+    app.state.silver = SilverHistory(settings.silver_root, *lake)
     app.state.reviews = ReviewStore(settings.sqlite_path)
     guidance = GuidanceState(settings, state.s3)
     app.state.guidance = guidance

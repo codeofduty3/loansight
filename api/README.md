@@ -234,6 +234,9 @@ On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the AP
 | `LOANSIGHT_SERVING_POINTER` | `../tests/fixtures/serving/current.json` | The fixture, relative to `api/`, where `make api` starts. Production uses `s3://…/serving/current.json` |
 | `LOANSIGHT_SERVING_REFRESH_SECONDS` | `900` | 15 minutes, as in the design; a new release is live within one refresh |
 | `LOANSIGHT_SERVING_CACHE_DIR` | `data/serving` | Downloaded serving files, named by SHA-256 so a download is never repeated |
+| `LOANSIGHT_DUCKDB_MEMORY_LIMIT` | `512MB` | DuckDB's memory cap on the serving file's connection. Unset, DuckDB sizes its cache from the machine, not the container ([API instance memory](../docs/operations.md#api-instance-memory)) |
+| `LOANSIGHT_LAKE_DUCKDB_MEMORY_LIMIT` | `256MB` | The same cap for each read of the gold and silver tables in S3 (a loan off the list) |
+| `LOANSIGHT_DUCKDB_THREADS` | `2` | DuckDB threads per connection (the API instance has 2 vCPUs) |
 | `LOANSIGHT_RAG_POINTER` | `../ai/var/rag/current.json` | The guidance index `ai/` builds locally. On AWS, `s3://…/loansight/rag/current.json`, set in `infra/templates/api-cloud-init.sh.tftpl` |
 | `LOANSIGHT_GOLD_ROOT` | unset | The gold tables, for `/loans/{loan_id}` on a loan not on the list. On AWS `s3://…/loansight/gold`, set in `infra/templates/api-cloud-init.sh.tftpl`; locally a folder of `{table}/release=YYYY-MM/*.parquet`. Unset, such a loan has no snapshot or outcome |
 | `LOANSIGHT_SILVER_ROOT` | unset | The silver tables, for the payment history of a loan not on the list. On AWS `s3://…/loansight/silver`, set in the same template; locally a folder of `fannie_performance/acq_quarter=YYYYQn/*.parquet`. Unset, such a loan has no `payment_history` |

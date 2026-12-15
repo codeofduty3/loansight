@@ -39,10 +39,11 @@ def _s3_secret() -> str:
     )
 
 
-def connect(root: str) -> duckdb.DuckDBPyConnection:
+def connect(root: str, memory_limit: str = "256MB", threads: int = 2) -> duckdb.DuckDBPyConnection:
     """An in-memory DuckDB connection that can read ``root``: with ``httpfs`` and the AWS credentials
-    when it is an ``s3://`` URI. Also used for silver (``silver.py``)."""
-    con = duckdb.connect()
+    when it is an ``s3://`` URI, and DuckDB's memory and threads capped (Settings.lake_duckdb_memory_limit,
+    duckdb_threads). Also used for silver (``silver.py``)."""
+    con = duckdb.connect(config={"memory_limit": memory_limit, "threads": threads})
     if root.startswith("s3://"):
         con.execute("LOAD httpfs")  # installed in the image (api/Dockerfile)
         con.execute(_s3_secret())
@@ -50,8 +51,9 @@ def connect(root: str) -> duckdb.DuckDBPyConnection:
 
 
 class GoldTables:
-    def __init__(self, root: str | None) -> None:
+    def __init__(self, root: str | None, memory_limit: str = "256MB", threads: int = 2) -> None:
         self.root = root.rstrip("/") if root else None
+        self.memory_limit, self.threads = memory_limit, threads
 
     def _row(
         self, con: duckdb.DuckDBPyConnection, table: str, loan_id: str, release: str
@@ -71,7 +73,7 @@ class GoldTables:
         if not self.root:
             return None, None
         try:
-            con = connect(self.root)
+            con = connect(self.root, self.memory_limit, self.threads)
             try:
                 snapshot = self._row(con, SNAPSHOTS, loan_id, release)
                 outcome = self._row(con, OUTCOMES, loan_id, release) if with_outcome else None
