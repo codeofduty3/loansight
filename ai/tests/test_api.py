@@ -198,9 +198,10 @@ def test_explain_that_times_out_returns_the_template(settings):
 def test_repeated_explain_is_served_from_the_cache(settings, tmp_path):
     """Issue A5, done when: the second /explain for the same loan makes no LLM call."""
     reply = '{"narrative": "The loan is on the payment-trouble list.", "confidence": "high"}'
+    # /explain calls llm-small (gpt-6-luna, #164); the mock answers that alias.
     cfg = {
         "model_list": [
-            {"model_name": "llm-large", "litellm_params": {"model": "groq/m", "mock_response": reply}}
+            {"model_name": "llm-small", "litellm_params": {"model": "groq/m", "mock_response": reply}}
         ]
     }
     s = settings.model_copy(update={"var_dir": tmp_path, "llm_cache_enabled": True, "groq_api_key": "test"})
