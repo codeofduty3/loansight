@@ -298,8 +298,8 @@ One row per loan on the payment-trouble list at each served release: everything 
 | `pd_calibrated` | decimal | Probability of default in the next 12 months; null when no model scored the release |
 | `top_drivers` | list of (feature, contribution) | The three largest coefficient × standardized value terms; positive raises the probability. Null when no model scored the release |
 | `default_next_12m` | bool | Defaulted within 12 months of the release; null for the live release |
-| `outcome` | string | `defaulted`, `prepaid`, `other_exit` or `active` (from `loan_outcomes`) |
-| `outcome_status` | string | `so_far` while the 12-month window is open, `complete` after |
+| `outcome` | string | `defaulted`, `prepaid`, `other_exit` or `active` (from `loan_outcomes`); `active` for the live release, which has no `loan_outcomes` partition |
+| `outcome_status` | string | `so_far` while the 12-month window is open, `complete` after; `so_far` for the live release |
 
 ### `loan_history`
 
@@ -310,7 +310,7 @@ The monthly payment record behind the loan page's chart, which shows the 36 mont
 | `loan_id` | string | Fannie Mae loan identifier |
 | `month` | date | Reporting month |
 | `months_delinquent` | int | Payments behind that month (0 = current), field 40; null in the month the loan leaves the book |
-| `in_forbearance` | bool | In forbearance that month (field 102 = `F`) |
+| `in_forbearance` | bool | In forbearance that month (field 102 = `F`); false when field 102 is empty (2019 to early 2020), as gold reads it |
 | `modified` | bool | Loan modified as of that month (field 42 = `Y`) |
 | `current_upb` | decimal | Unpaid balance that month, $ |
 | `current_interest_rate` | decimal | Interest rate that month, %; null in the month the loan leaves the book |
@@ -331,7 +331,7 @@ Pre-computed counts for the portfolio dashboard, so it never adds up millions of
 | `loans_by_tier` | list of 4 ints | Payment-trouble loans in tiers 1, 2, 3 and 4, in that order |
 | `defaults_next_12m` | int | Loans that defaulted within 12 months of the release; so far for open windows, null for the live release |
 | `default_rate` | decimal | `defaults_next_12m` / `active_loans`; null for the live release |
-| `outcome_status` | string | `so_far` or `complete` |
+| `outcome_status` | string | `so_far` or `complete`; `so_far` for the live release |
 | `pd_p50` | decimal | Median `pd_calibrated` of the group's payment-trouble loans; null when there are none or no model scored the release |
 | `pd_p90` | decimal | 90th percentile of the same |
 | `pd_p99` | decimal | 99th percentile of the same |

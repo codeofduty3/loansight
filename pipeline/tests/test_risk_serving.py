@@ -258,3 +258,34 @@ def test_registry_reads_an_old_untyped_file_first(local_lake):
     )
     view = risk_tasks.registry_view(con, None, "_t_reg2")
     assert con.execute(f"SELECT max(holdout_top_defaults_current) FROM {view}").fetchone()[0] == 7
+
+
+def test_performance_view_reads_an_empty_code_as_false(local_lake, tmp_path, monkeypatch):
+    """Field 102 is empty before 2020 and field 42 on some rows; loan_history.in_forbearance is
+    NOT NULL. The rehearsal (scripts/rehearse_risk.py, Dec 15 2026) failed the export on it."""
+    from loansight import risk_tasks
+
+    con, write = local_lake
+    monkeypatch.setattr(
+        risk_tasks, "_silver_glob", lambda _cfg, table: str(tmp_path / "silver" / table / "*" / "*.parquet")
+    )
+    # acq_quarter is only in the folder name, as Spark writes silver.
+    write(
+        "silver/fannie_performance/acq_quarter=2019Q1/part-00000.parquet",
+        """SELECT loan_id, period, 0 AS months_delinquent, borrower_assistance, modified,
+                  100.0 AS current_upb, 4.5 AS current_interest_rate,
+                  NULL::VARCHAR AS zero_balance_code, NULL::DATE AS zero_balance_date
+           FROM (VALUES ('a', DATE '2019-06-01', NULL, NULL),
+                        ('a', DATE '2020-06-01', 'F', 'N'),
+                        ('a', DATE '2020-07-01', '7', 'Y'))
+                AS t(loan_id, period, borrower_assistance, modified)""",
+    )
+    view = risk_tasks.performance_view(con, None, "_t_perf")
+    rows = con.execute(
+        f"SELECT month, in_forbearance, modified, acquisition_quarter FROM {view} ORDER BY 1"
+    ).fetchall()
+    assert [r[1:] for r in rows] == [
+        (False, False, "2019Q1"),
+        (True, False, "2019Q1"),
+        (False, True, "2019Q1"),
+    ]

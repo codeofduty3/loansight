@@ -140,12 +140,18 @@ def registry_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> s
 
 
 def performance_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
-    """Silver fannie_performance in the shape loansight_common.serving_sql expects."""
+    """Silver fannie_performance in the shape loansight_common.serving_sql expects.
+
+    Field 102 (borrower_assistance) is empty in the months before Fannie Mae filled it (2019 to
+    early 2020) and field 42 (modified) is empty on some rows: an empty code is not in forbearance
+    and not modified, as gold reads it (in_forbearance_now in gold_fannie_mae.py). loan_history's
+    in_forbearance is NOT NULL in the contract.
+    """
     con.execute(
         f"""CREATE OR REPLACE TEMP VIEW {name} AS
         SELECT loan_id, period AS month, months_delinquent,
-               borrower_assistance = 'F' AS in_forbearance,
-               modified = 'Y' AS modified,
+               coalesce(borrower_assistance = 'F', false) AS in_forbearance,
+               coalesce(modified = 'Y', false) AS modified,
                current_upb, current_interest_rate, zero_balance_code, zero_balance_date,
                acq_quarter AS acquisition_quarter
         FROM read_parquet('{_silver_glob(cfg, "fannie_performance")}', hive_partitioning = true)"""  # noqa: S608
