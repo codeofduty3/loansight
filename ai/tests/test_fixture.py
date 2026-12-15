@@ -13,6 +13,7 @@ import pytest
 from loansight_ai.agents.data_client import LocalDataClient
 from loansight_ai.agents.graph import LoanSightAgents
 from loansight_ai.config import Settings
+from loansight_ai.eval.sets import GOLDEN
 from loansight_ai.mcp_server.service import HISTORY_MONTHS, DataService
 from loansight_ai.schemas import SQLPlan
 from loansight_common.schemas import SERVING_TABLES, ServingPointer
@@ -79,3 +80,12 @@ async def test_analyst_answers_on_the_fixture(service):
     s = await agents.ask("How many loans are in each tier?", "t-fixture")
     assert s["status"] == "answered"
     assert [r[0] for r in s["sql_result"]["rows"]] == [1, 2, 3, 4]
+
+
+def test_every_golden_reference_answer_is_whole_on_the_fixture(service):
+    for g in (g for g in GOLDEN if "sql" in g):
+        r = service.run_sql(g["sql"])
+        assert r["ok"], (g["id"], r["error"])
+        assert r["rows"], g["id"]
+        assert not r["truncated"], g["id"]
+        assert all(v is not None for row in r["rows"] for v in row), g["id"]

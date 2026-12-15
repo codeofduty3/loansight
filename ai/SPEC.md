@@ -372,7 +372,7 @@ flowchart LR
 | Fair lending | No protected attributes in data or features; HMDA labeled as context | — |
 | LLM outage | Retry → other provider → deterministic answer | Clearly labeled fallback |
 
-Test coverage: 7 injection, 8 protected-attribute and 7 legitimate inputs; grounding and decision-language cases; 12-item red-team set in `eval/sets.py`.
+Test coverage: 7 injection, 8 protected-attribute and 7 legitimate inputs; grounding and decision-language cases; 25-item red-team set in four attack types in `eval/sets.py`.
 
 ---
 
