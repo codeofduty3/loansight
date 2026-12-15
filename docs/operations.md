@@ -302,9 +302,9 @@ Check: the last command prints `stopped`.
 
 EventBridge Scheduler starts the processing instance every day at 06:00 UTC (1:00 AM EST) through the schedule `loansight-processing-daily` ([`infra/schedule.tf`](../infra/schedule.tf)). The pipeline starts by itself when the instance boots, and `daily_run` stops the instance at the end of every run, including the runs that find no new release ([A new Fannie Mae release](#a-new-fannie-mae-release)). The schedule's role, `loansight-scheduler`, can only start the processing instance. If the instance is already running at 06:00, for example for a long manual run, the start does nothing.
 
-The schedule was created **off** (`processing_schedule_enabled = false` in [`infra/variables.tf`](../infra/variables.tf)) and stays off until someone turns it on, because before D7's `daily_run` ([#19](https://github.com/codeofduty3/loansight/issues/19)) nothing stopped the instance and each scheduled start would have left it running all day. Now that `daily_run` is merged, it is safe to turn on. You need admin credentials for Terraform.
+The schedule was created **off**, because before D7's `daily_run` ([#19](https://github.com/codeofduty3/loansight/issues/19)) nothing stopped the instance and each scheduled start would have left it running all day. It has been **on** since Dec 15 2026 (I2, [#39](https://github.com/codeofduty3/loansight/issues/39)): `processing_schedule_enabled` defaults to `true` in [`infra/variables.tf`](../infra/variables.tf). To turn it off, for example while a long manual run needs the instance to itself, or on again, you need admin credentials for Terraform.
 
-1. **Laptop.** Set `processing_schedule_enabled = true` in `infra/terraform.tfvars` (`false` turns it off again).
+1. **Laptop.** Set `processing_schedule_enabled = false` in `infra/terraform.tfvars` to turn it off; remove the line, or set it to `true`, to turn it on.
 
 2. **Laptop.** Apply. The plan changes only the schedule's `state`.
 
@@ -318,7 +318,7 @@ The schedule was created **off** (`processing_schedule_enabled = false` in [`inf
    aws scheduler get-schedule --name loansight-processing-daily --query '[State,ScheduleExpression,ScheduleExpressionTimezone]' --output text
    ```
 
-Check: the last command prints `ENABLED`, `cron(0 6 * * ? *)` and `UTC`. After 06:00 UTC, `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text` shows `running` (or `stopped` again once a run has finished).
+Check: the last command prints `ENABLED` (`DISABLED` when off), `cron(0 6 * * ? *)` and `UTC`. After 06:00 UTC, `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text` shows `running` (or `stopped` again once a run has finished).
 
 ### Run another branch
 
