@@ -513,7 +513,7 @@ class LoanSightAgents:
         fl = state["flag"]
         try:
             ex = await self.llm.complete_json(
-                "llm-large",
+                "llm-small",
                 prompts.EXPLAIN_SYSTEM,
                 prompts.explain_user(
                     state["facts"],
