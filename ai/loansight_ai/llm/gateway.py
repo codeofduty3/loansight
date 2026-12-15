@@ -71,6 +71,25 @@ class LLMClient(Protocol):
     ) -> T: ...
 
 
+def _is_invalid_json_reply(message: str) -> bool:
+    """True when Groq's own JSON check refused the reply ("Failed to validate JSON" in its error)."""
+    return "failed to validate json" in message.lower()
+
+
+def _failed_generation(message: str) -> str | None:
+    """The reply Groq rejected, from its error body (``error.failed_generation``), or None if it has none."""
+    start = message.find("{")
+    if start < 0:
+        return None
+    try:
+        body, _ = json.JSONDecoder().raw_decode(message[start:])
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    text = error.get("failed_generation") if isinstance(error, dict) else None
+    return text if isinstance(text, str) and text.strip() else None
+
+
 def extract_json(text: str) -> str:
     """Pull the first balanced JSON object out of a model reply (handles ```json fences, prose)."""
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.MULTILINE)
@@ -440,7 +459,7 @@ class LLMGateway:
             raise LLMUnavailable("no LLM deployment available")
         metadata = {"loansight_gateway": self.id, "agent": agent, "node": node, "trace_id": trace_id}
         response_format: Any = schema
-        for _ in range(2):
+        for attempt in range(2):
             try:
                 resp = await self.router.acompletion(
                     model=target,
@@ -458,6 +477,19 @@ class LLMGateway:
                 if response_format is schema and schema_rejected:
                     response_format = {"type": "json_object"}
                     continue
+                if _is_invalid_json_reply(str(e)):
+                    # Groq checked the reply's JSON itself and rejected it, but it returns the reply it
+                    # rejected as failed_generation: validate that text like any reply (complete_json
+                    # repairs it once if it is still invalid). Without it, retry the same call once.
+                    failed = _failed_generation(str(e))
+                    if failed is not None:
+                        log.warning("recovered a reply Groq rejected as invalid JSON (%d chars)", len(failed))
+                        return failed
+                    log.warning(
+                        "Groq rejected a reply as invalid JSON with no failed_generation; retrying once"
+                    )
+                    if attempt == 0:
+                        continue
                 raise LLMUnavailable(f"BadRequestError: {str(e)[:300]}") from e
             except Exception as e:  # LiteLLM maps provider errors to its own types; all mean "unavailable"
                 raise LLMUnavailable(f"{type(e).__name__}: {str(e)[:300]}") from e
