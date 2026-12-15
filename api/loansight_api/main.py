@@ -5,15 +5,28 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import JSONResponse
 
 from loansight_ai.api.routes import router as agent_router
 from loansight_ai.llm.gateway import LLMClient
 from loansight_api import __version__
 from loansight_api.agents import build_agents
+from loansight_api.backup import Backups, seconds_to_nightly
 from loansight_api.config import Settings, get_settings
 from loansight_api.design_check import read_design_check
 from loansight_api.gold import GoldTables
@@ -90,6 +103,12 @@ def get_release(
     return release
 
 
+async def _backup_nightly(backups: Backups) -> None:
+    while True:
+        await asyncio.sleep(seconds_to_nightly(datetime.now(UTC)))
+        await asyncio.to_thread(backups.backup)
+
+
 async def _refresh_forever(state: ServingState, guidance: GuidanceState, every: float) -> None:
     while True:
         await asyncio.sleep(every)
@@ -102,6 +121,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     state = ServingState(settings, **app.state.serving_options)
     app.state.serving = state
+    # Before anything opens the SQLite file: a new instance gets the newest copy from S3.
+    backups = Backups(settings.backup_root, settings.sqlite_path, state.s3)
+    await asyncio.to_thread(backups.restore)
+    app.state.backups = backups
     app.state.gold = GoldTables(settings.gold_root)
     app.state.silver = SilverHistory(settings.silver_root)
     app.state.reviews = ReviewStore(settings.sqlite_path)
@@ -111,13 +134,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.ai = build_agents(settings, state.agents_pointer, guidance.agents_dir, llm=app.state.agents_llm)
     await asyncio.to_thread(state.refresh)
     await asyncio.to_thread(guidance.refresh)
-    task = asyncio.create_task(_refresh_forever(state, guidance, settings.serving_refresh_seconds))
+    tasks = [
+        asyncio.create_task(_refresh_forever(state, guidance, settings.serving_refresh_seconds)),
+        asyncio.create_task(_backup_nightly(backups)),
+    ]
     try:
         yield
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         await app.state.ai.close()
         state.close()
 
@@ -138,10 +165,11 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         responses={503: {"model": Health, "description": "The serving file cannot be read"}},
     )
     def health(
+        request: Request,
         state: Annotated[ServingState, Depends(get_state)],
         settings: Annotated[Settings, Depends(get_settings)],
     ):
-        result = run_health(state, settings)
+        result = run_health(state, settings, request.app.state.backups)
         if result.status == "down":
             return JSONResponse(result.model_dump(exclude_none=True), status_code=503)
         return result
@@ -336,6 +364,7 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         loan_id: str,
         body: ReviewRequest,
         request: Request,
+        background: BackgroundTasks,
         live: Annotated[ServingRelease, Depends(get_live)],
         x_analyst: Annotated[
             str, Header(pattern=EMAIL, description="Email of the signed-in analyst, set by the Streamlit app")
@@ -354,7 +383,9 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
                 "and has no review for that release",
             )
         reason = (body.reason or "").strip() or None  # a blank note is no note
-        return store.add(loan_id, body.release, body.decision, reason, x_analyst)
+        saved = store.add(loan_id, body.release, body.decision, reason, x_analyst)
+        background.add_task(request.app.state.backups.backup)  # to S3 right after the response
+        return saved
 
     @protected.get(
         "/reviews",

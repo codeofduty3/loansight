@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -697,7 +697,7 @@ An admin does this once, and step 1 again for any change to the instance's files
    cd infra && terraform apply -replace=aws_instance.api
    ```
 
-   The rebuild deletes the SQLite files (reviews, LLM call log) on the old instance. When the app moved there (Dec 14 2026) the instance held none yet, so nothing was copied. Once reviews are recorded there, copy them to S3 before a rebuild, until the API's restore on startup from `backups/` (P2) does it:
+   The rebuild deletes the SQLite files (reviews, LLM call log) on the old instance. On the new instance each API restores the newest copy from `backups/<environment>/` when it starts ([Backups and restore](#backups-and-restore)); every review is in it, only LLM calls logged since the last copy are not. An instance whose `<environment>.env` has no `LOANSIGHT_BACKUP_ROOT` (set up before P2's backups) has made no copies, so copy its files to S3 by hand before the rebuild:
 
    ```bash
    aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["tar -C /opt/loansight -czf /tmp/api-data.tgz data && /snap/bin/aws s3 cp /tmp/api-data.tgz s3://damg7245-codeofduty3/loansight/backups/manual/api-data-before-rebuild.tgz"]' --query Command.CommandId --output text
@@ -866,11 +866,52 @@ aws ssm get-parameter-history --name /loansight/api/staging/LOANSIGHT_API_KEY --
 
 ## Backups and restore
 
-_TODO (P2, #34): What is backed up, when, and how to restore it. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Each environment's API keeps its analysts' review decisions and the agents' LLM call log in one SQLite file on the API instance. The API copies that file to S3 after every review and once a night, and a new or rebuilt instance gets the newest copy back when its API starts, so a lost instance loses no reviews. The code is [`api/loansight_api/backup.py`](../api/loansight_api/backup.py); the S3 folder is `LOANSIGHT_BACKUP_ROOT`, set per environment in [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl).
 
 | What | When copied | Where | How to restore |
 |---|---|---|---|
-| _[Reviews SQLite file]_ | _[After each review and nightly]_ | _[`s3://…/backups/reviews/`]_ | _[Restored on API startup]_ |
+| The environment's SQLite file, `/opt/loansight/data/<environment>/loansight.sqlite` on the instance: the `reviews` table, and the agents' `llm_calls` and response cache | Right after each review decision is saved (the API answers first, then copies), and every night at 03:00 UTC by a task in the API | `s3://damg7245-codeofduty3/loansight/backups/<environment>/app-<UTC time>.sqlite`, for example `app-20261214T153000.123456Z.sqlite`: one object per copy. The bucket's lifecycle rule deletes copies after 30 days ([`infra/s3.tf`](../infra/s3.tf)) | On its own: when the API starts and the file isn't on the disk, it downloads the newest copy. By hand: the steps below |
+
+How it works:
+
+- **A consistent copy.** The API copies the file with SQLite's backup command to a temporary file beside it, uploads that, and deletes it, so a copy is never half-written while the API writes.
+- **Restore only at startup.** With no file on the disk, the API downloads the newest copy before anything opens the file, and `/health` then reports `sqlite: restored` until the next restart. With a file on the disk, S3 is only listed, for `last_backup_at`. While it runs, the API reads and writes only the local file.
+- **A failed restore stops the backups.** If S3 can't be listed or read at startup, the API starts with an empty file, logs the error, reports `sqlite: error` (so `/health` is `degraded`) and makes no copies until it restarts, so the newest copy in S3 is never replaced by a nearly empty file. Restart the environment once S3 is reachable (step 2 below).
+- **A failed copy keeps the review.** The decision is already saved on the disk; the API logs the error and the next review or the next night copies the file again.
+- **`/health`.** `last_backup_at` is the newest copy's time: read from S3 at startup, then each copy's.
+- **No folder, no backups.** Without `LOANSIGHT_BACKUP_ROOT` (a laptop, the tests), the API neither copies nor restores.
+
+**Restore by hand**, for example to go back to an older copy after a mistake, or after a failed restore. You need AWS access to the bucket and Session Manager on the instance. The steps use `staging`; use `production` and `api-production` for production.
+
+1. **Laptop.** List the copies, newest last.
+
+   ```bash
+   aws s3 ls s3://damg7245-codeofduty3/loansight/backups/staging/ | tail -5
+   ```
+
+2. **Laptop.** For the newest copy: stop the environment's API, move its file aside and start it again. The API finds no file and restores the newest copy.
+
+   ```bash
+   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["cd /opt/loansight && docker compose stop api-staging && mv data/staging/loansight.sqlite data/staging/loansight.sqlite.old && ./start.sh staging"]' --query Command.CommandId --output text
+   ```
+
+   For an older copy, put it in place of the file instead, with its name from step 1:
+
+   ```bash
+   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["cd /opt/loansight && docker compose stop api-staging && /snap/bin/aws s3 cp s3://damg7245-codeofduty3/loansight/backups/staging/<copy name> data/staging/loansight.sqlite && chown 10001:10001 data/staging/loansight.sqlite && ./start.sh staging"]' --query Command.CommandId --output text
+   ```
+
+3. **Check.** `/health` on the environment's API answers `sqlite: restored` after step 2's first command (`ok` after the second, which starts with a file on the disk), and `last_backup_at` is the copy's time. The Confirmed loans page lists the reviews the copy holds. If `sqlite` is `error`, the API couldn't reach S3: check the instance role and S3, then repeat step 2.
+
+   ```bash
+   curl -s https://staging-api.98-91-144-139.sslip.io/health
+   ```
+
+| Proposal | As built | Why |
+|---|---|---|
+| Copies at `backups/app-{timestamp}.sqlite` | `backups/<environment>/app-{timestamp}.sqlite` | Staging and production each have their own SQLite file; a folder each keeps one from restoring the other's |
+| A nightly cron job on the instance | A task in each environment's API, at 03:00 UTC | Each API copies its own file the same way it does after a review, with nothing to install on the instance, and the task is tested with the API |
+| Not specified | A failed restore stops the backups until a restart | Otherwise the next review would upload a nearly empty file as the newest copy, and the next restore would pick it |
 
 ## Costs
 
