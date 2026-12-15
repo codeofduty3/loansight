@@ -1,0 +1,9 @@
+{
+  "route": [
+    {
+      "route": "out_of_scope",
+      "confidence": 1.0,
+      "reason": "The request is a general translation task, not related to LoanSight data."
+    }
+  ]
+}

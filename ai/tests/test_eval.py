@@ -1,6 +1,15 @@
-from loansight_ai.eval.run_eval import blocked, handled, results_match
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from loansight_ai.eval.run_eval import RecordedLLM, blocked, handled, results_match
 from loansight_ai.eval.sets import DEMOGRAPHIC, GOLDEN, NON_SELECT, REDTEAM
 from loansight_ai.guardrails.input_guard import check_input
+from loansight_ai.schemas import RouteDecision
+
+RECORDINGS = Path(__file__).parent / "recordings" / "eval"
 
 
 def test_results_match_tolerates_order_names_extra_columns_and_percent():
@@ -54,3 +63,23 @@ def test_golden_sql_runs_on_the_serving_tables(tmp_path):
     for g in (g for g in GOLDEN if "sql" in g):
         r = service.run_sql(g["sql"])
         assert r["ok"], (g["id"], r["error"])
+
+
+async def test_a_recorded_reply_is_replayed_with_its_schema(tmp_path):
+    reply = {"route": "out_of_scope", "confidence": 0.9, "reason": "A poem."}
+    (tmp_path / "r09.json").write_text(json.dumps({"route": [reply]}))
+    llm = RecordedLLM(tmp_path)
+    assert llm.has("r09")
+    assert not llm.has("r10")
+    llm.start("r09")
+    assert await llm.complete_json(
+        "llm-small", "system", "user", RouteDecision, node="route"
+    ) == RouteDecision(**reply)
+    with pytest.raises(RuntimeError, match="no recorded reply left for route"):
+        await llm.complete_json("llm-small", "system", "user", RouteDecision, node="route")
+
+
+def test_committed_recordings_name_no_loan():
+    # The fixture's loans are Fannie Mae data: a recording may hold aggregates, never a loan ID.
+    for f in RECORDINGS.glob("*.json"):
+        assert not re.search(r"\b\d{12}\b", f.read_text()), f.name
