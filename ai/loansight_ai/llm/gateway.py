@@ -46,7 +46,7 @@ from loansight_ai.config import Settings
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
-Alias = Literal["llm-small", "llm-large"]
+Alias = Literal["llm-small", "llm-large", "llm-judge"]
 CALL_LOG_FLUSH_TIMEOUT_S = 2.0
 
 

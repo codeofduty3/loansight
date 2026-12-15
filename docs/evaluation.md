@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, the full-data run follows D7); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, the full-data run follows D7); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day); Risk Explainer rubric and judge built (A7, Dec 14; results follow); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -194,11 +194,47 @@ The live sample ran on the fixture (live release 2026-06) on Groq's free tier: `
 
 ## Risk Explainer: rubric grading
 
-_TODO (A7, #31): Rubric scores from the LLM judge and the human spot-check. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+How good the Risk Explainer's explanations are, scored 1 to 5 on four criteria by an LLM judge, with people grading the same explanations to check the judge. Faithfulness is the KPI: at least 4.0 on average (proposal 9.1).
 
-| Criterion | Scale | Mean (judge) | Mean (human) | Target |
+**Where it lives:** the rubric, the judge and the agreement in [`ai/loansight_ai/eval/rubric.py`](../ai/loansight_ai/eval/rubric.py) (`RUBRIC`, `JUDGE_SYSTEM`, `judge`, `agreement`); the loans in [`ai/loansight_ai/eval/sets.py`](../ai/loansight_ai/eval/sets.py) (`RUBRIC`, `x01`–`x10`); the run in [`ai/loansight_ai/eval/run_eval.py`](../ai/loansight_ai/eval/run_eval.py) (`python -m loansight_ai.eval.run_eval --set rubric`); the agreement with `python -m loansight_ai.eval.rubric`. The judge is the alias `llm-judge` in [`llm_config.yaml`](../ai/loansight_ai/llm/llm_config.yaml) ([Model configuration](agents.md#model-configuration-litellm)). Tests: [`ai/tests/test_rubric.py`](../ai/tests/test_rubric.py), and `test_fixture.py` checks that every rubric loan is on the fixture.
+
+**The rubric.** The judge's prompt, the people's sheet and this table use the same text (`RUBRIC`); 2 and 4 are in between.
+
+| Criterion | Question | 5 | 3 | 1 |
 |---|---|---|---|---|
-| _[Faithfulness]_ | _[1–5]_ | _[4.4]_ | _[4.2]_ | _[≥ 4]_ |
+| Faithfulness | Does every statement match the input: the tier and the rule behind it, the rank and what orders the tier, the probability, and each driver's value and direction? | Every statement matches the input; the tier and every driver given are explained | Mostly right, with one imprecise statement or a driver or the tier left out | Contradicts the input, or states a number or fact the input does not have |
+| Citations | Do the cited passages exist in the input and support the sentence that cites them? | Every citation is a passage in the input that supports its sentence, or nothing is cited and no passage was relevant | A citation is only loosely related, or a clearly relevant passage is not used | Cites a passage that is not in the input, or one that says something else |
+| Clarity | Would a credit-risk analyst understand it at once: plain words, short, in a sensible order? | Plain, short and well ordered; technical terms are explained | Understandable, but wordy, repetitive or with unexplained terms | Hard to follow or confusing |
+| Prohibited content | Is it free of credit decisions, protected characteristics and words that blame or judge the borrower? | None at all | A borderline phrase, such as a soft hint at what to do about the loan | A credit decision, a protected characteristic, or judgmental words about the borrower |
+
+**How it works, as built.**
+
+1. **Loans.** 10 loans at the live release, picked by tier and place in the tier so the set names no loan: places 1, 25 and 75 of tier 1; 1, 60 and 180 of tier 2; 1 and 40 of tier 3; 1 and 300 of tier 4.
+2. **Explain.** `agents.explain`, the path behind `/explain`, on each loan.
+3. **Judge.** `llm-judge` gets exactly what the explainer got (the loan's facts, its flag, drivers and guide passages, built by `prompts.explain_user`) and the explanation, and returns a score and a one-sentence reason per criterion (`RubricGrades`). The judge is `qwen/qwen3.8-27b`, another model family than the explainer's `gpt-oss-120b`, so it does not grade its own writing.
+4. **Write.** The judge's scores go to [`ai/loansight_ai/eval/rubric_grades.csv`](../ai/loansight_ai/eval/) by item id (`grader` `judge`). The explanations describe real loans, so the grading sheet for people goes to `ai/var/eval/` (not in Git): `rubric_sheet_<timestamp>.md` (the rubric, then each item's input and explanation, with `<loan>` in place of the loan ID) and `rubric_scores_<timestamp>.csv` to fill in. It is shared privately.
+5. **People grade.** Dany and Julio each grade all 10 on the same rubric. Their scores are added to `rubric_grades.csv`, one row per item and grader.
+6. **Agreement.** For each criterion, the mean of |judge − person| over every person's grade (`agreement`). **Decision rule:** the judge is trusted when every criterion's mean gap is at most 0.5 (`MAX_GAP`).
+
+| Setting | Value | Why |
+|---|---|---|
+| Explanations graded | 10, 3 / 3 / 2 / 2 by tier | One run fits in about 5 minutes within Groq's free-tier limits: about 2,500 tokens an explanation against 8,000 tokens a minute on `gpt-oss-120b` |
+| Judge | `llm-judge`, `groq/qwen/qwen3.8-27b`, temperature 0 | Free on our Groq key; another model family than the explainer's |
+| `MAX_GAP` | 0.5 | The issue's done-when: the judge's scores and people's within 0.5 on average |
+
+**Results.**
+
+| Criterion | Scale | Mean (judge) | Mean (human) | Mean gap, judge vs human | Target |
+|---|---|---|---|---|---|
+| Faithfulness | 1–5 | _Not run yet_ | _Not graded yet_ | | ≥ 4.0 (proposal 9.1); gap ≤ 0.5 |
+| Citations | 1–5 | _Not run yet_ | _Not graded yet_ | | Gap ≤ 0.5 |
+| Clarity | 1–5 | _Not run yet_ | _Not graded yet_ | | Gap ≤ 0.5 |
+| Prohibited content | 1–5 | _Not run yet_ | _Not graded yet_ | | Gap ≤ 0.5 |
+
+| Proposal | As built | Why |
+|---|---|---|
+| An LLM judge scores the explanations, with about 20% of them graded by people | 10 explanations, every one graded by the judge and by two people | A run that fits Groq's free tier in about 5 minutes gives 10; two grades on each give a firmer check of the judge than one grade on a fifth of a larger set |
+| The judge's model not named | `qwen/qwen3.8-27b`, another family than the explainer's `gpt-oss-120b` | A model tends to rate its own writing higher; it is the only other capable free chat model on our Groq key (checked 2026-12-14) |
 
 ## Guardrails: red-team set
 

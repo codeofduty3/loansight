@@ -368,6 +368,7 @@ provider SDK; a test checks this.
 |---|---|---|---|
 | `llm-small` | Router | `groq/openai/gpt-oss-20b` | `openrouter/google/gemma-4-26b-a4b-it:free` |
 | `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `groq/openai/gpt-oss-120b` | `openrouter/google/gemma-4-31b-it:free` |
+| `llm-judge` | The Risk Explainer's rubric judge, in the eval only ([evaluation](evaluation.md#risk-explainer-rubric-grading)); no agent calls it | `groq/qwen/qwen3.8-27b` | None: a judge that changed model mid-run would grade on another scale |
 
 - **Timeout, retries, fallback:** 30 s per call, 2 retries with backoff, then the alias's fallback
   (`router_settings` in the file). A call refused at a rate limit is not retried
@@ -393,6 +394,7 @@ provider SDK; a test checks this.
   |---|---|---|---|
   | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
   | `llm-small-fallback`, `llm-large-fallback` (OpenRouter `:free`) | 10 each | none | [OpenRouter limits](https://openrouter.ai/docs/api-reference/limits): 20 requests per minute for all free models on an account, so half each |
+  | `llm-judge` (Groq `qwen3.8-27b`) | 10 | 8,000 | Read 2026-12-14: [Groq rate limits](https://console.groq.com/docs/rate-limits) lists 10 requests a minute, 100 a day and 8,000 tokens a minute; our key's response headers showed the 100 a day and 8,000 tokens a minute |
 - **Response cache:** the `cache` table, in the API's SQLite file (`LOANSIGHT_SQLITE_PATH`) beside
   `llm_calls`; in `ai/`'s own service, `var/logs/llm.sqlite`. A reply is keyed by the alias, the models
   behind it (its deployment, then its fallbacks), the system and user prompts, the output schema, and the

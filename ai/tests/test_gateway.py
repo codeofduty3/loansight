@@ -64,9 +64,12 @@ async def route(g: LLMGateway, trace_id: str, user: str = "default rate by state
 def test_shipped_config_matches_the_design():
     cfg = load_llm_config(PACKAGE_ROOT / "llm" / "llm_config.yaml")
     models = {d["model_name"]: d["litellm_params"]["model"] for d in cfg["model_list"]}
-    assert set(models) == {"llm-small", "llm-large", "llm-small-fallback", "llm-large-fallback"}
+    assert set(models) == {"llm-small", "llm-large", "llm-small-fallback", "llm-large-fallback", "llm-judge"}
     assert models["llm-small"].startswith("groq/")
     assert models["llm-large"].startswith("groq/")
+    # The eval's judge: free, and another model family than the explainer's, so it doesn't grade itself.
+    assert models["llm-judge"].startswith("groq/")
+    assert "gpt-oss" not in models["llm-judge"]
     assert all(models[f"{a}-fallback"].startswith("openrouter/") for a in ("llm-small", "llm-large"))
     assert all(m.endswith(":free") for name, m in models.items() if name.endswith("-fallback"))
     assert all("api_key" not in d["litellm_params"] for d in cfg["model_list"])  # keys come from the env
@@ -86,7 +89,7 @@ def test_deployments_without_a_key_are_skipped():
     assert {"llm-large": ["llm-large-fallback"]} in fallbacks
 
     model_list, fallbacks, targets = build_router_spec(cfg, {"groq": "k"}.get)
-    assert {d["model_name"] for d in model_list} == {"llm-small", "llm-large"}
+    assert {d["model_name"] for d in model_list} == {"llm-small", "llm-large", "llm-judge"}
     assert not fallbacks
     assert all(d["litellm_params"]["api_key"] == "k" for d in model_list)
 

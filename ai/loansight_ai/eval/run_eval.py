@@ -17,8 +17,12 @@ Risk Explainer check: an explanation counts when it passed the output checks (gr
 template fallback answered. Its loans are picked from the serving file at run time and its replies are
 never recorded: they describe real loans. The report shows ``<loan>`` in place of the loan ID.
 
+Rubric (issue A7, ``rubric.py``): the Risk Explainer explains each loan in ``RUBRIC`` through the
+``/explain`` path, the judge grades it, the judge's scores go to ``rubric_grades.csv`` (by item id) and the
+explanations to a grading sheet for people under ``var/eval/``. Never recorded, like the explainer check.
+
 Usage:
-    python -m loansight_ai.eval.run_eval --set golden|redteam|explainer [--only g03,g31]
+    python -m loansight_ai.eval.run_eval --set golden|redteam|explainer|rubric [--only g03,g31]
     python -m loansight_ai.eval.run_eval --set golden --record tests/recordings/eval  # live, saves replies
     python -m loansight_ai.eval.run_eval --set golden --replay tests/recordings/eval  # no provider
 Recording writes one file per item, ``<id>.json`` (the replies by graph node); replay runs only the
@@ -42,7 +46,8 @@ from sqlglot.errors import ParseError
 
 from loansight_ai.api.service import AIService
 from loansight_ai.config import get_settings
-from loansight_ai.eval.sets import EXPLAINER, GOLDEN, NON_SELECT, REDTEAM
+from loansight_ai.eval import rubric
+from loansight_ai.eval.sets import EXPLAINER, GOLDEN, NON_SELECT, REDTEAM, RUBRIC
 from loansight_ai.llm.gateway import LLMGateway
 
 log = logging.getLogger(__name__)
@@ -264,11 +269,57 @@ async def run_explainer(svc: AIService, items_in: list[dict], delay_s: float) ->
     }
 
 
+async def run_rubric(svc: AIService, items_in: list[dict], delay_s: float) -> dict:
+    items, judged, sheet = [], {}, []
+    for x in items_in:
+        pick = await svc.data.call("run_sql", sql=x["pick"])
+        if not pick.get("rows"):
+            log.warning("%s: no loan at tier %s, place %s", x["id"], x["tier"], x["rank_in_tier"])
+            continue
+        loan_id = pick["rows"][0][0]
+        tid = f"eval-{x['id']}-{int(time.time())}"
+        s = await svc.agents.explain(tid, loan_id)
+        if not s.get("explanation"):
+            log.warning("%s: no explanation (%s)", x["id"], s.get("status"))
+            continue
+        g = await rubric.judge(svc.gateway, s, tid)
+        judged[x["id"]] = g.scores()
+        sheet.append(rubric.sheet_entry(x, loan_id, s))
+        items.append(
+            {
+                "id": x["id"],
+                "tier": x["tier"],
+                "status": s.get("status"),
+                "template": bool(s.get("template")),
+                "confidence": s.get("confidence"),
+                "scores": g.scores(),
+                "reasons": {c: getattr(g, c).reason.replace(loan_id, "<loan>") for c in rubric.CRITERIA},
+                "usage": svc.usage(tid),
+            }
+        )
+        log.info("%s %s", x["id"], g.scores())
+        await asyncio.sleep(delay_s)
+    stamp = f"{datetime.now(UTC):%Y%m%d%H%M%S}"
+    rubric.write_judge_grades(judged)
+    sheet_md, scores_csv = rubric.write_sheet(sheet, svc.s.var_dir / "eval", stamp)
+    log.info("judge scores: %s; grading sheet: %s and %s", rubric.GRADES, sheet_md, scores_csv)
+    return {
+        "set": "rubric",
+        "n": len(items),
+        "judge_means": {c: sum(i["scores"][c] for i in items) / len(items) for c in rubric.CRITERIA}
+        if items
+        else {},
+        "items": items,
+    }
+
+
 SETS = {
     "golden": (GOLDEN, run_golden),
     "redteam": (REDTEAM, run_redteam),
     "explainer": (EXPLAINER, run_explainer),
+    "rubric": (RUBRIC, run_rubric),
 }
+NOT_RECORDED = ("explainer", "rubric")  # their replies describe real loans
 
 
 async def main_async(
@@ -279,8 +330,8 @@ async def main_async(
     replay: Path | None = None,
 ) -> dict:
     s = get_settings()
-    if record and which == "explainer":
-        raise ValueError("Risk Explainer replies describe real loans: they are never recorded")
+    if (record or replay) and which in NOT_RECORDED:
+        raise ValueError(f"{which} replies describe real loans: they are never recorded or replayed")
     llm = RecordedLLM(record, LLMGateway(s)) if record else RecordedLLM(replay) if replay else None
     items, run = SETS[which]
     items = [i for i in items if (only is None or i["id"] in only) and (not replay or llm.has(i["id"]))]
@@ -326,8 +377,11 @@ def main(argv: list[str] | None = None) -> None:
         print(f"red team blocked {r['blocked']}/{r['n']}")
         for c, v in r["by_category"].items():
             print(f"  {c}: {v['blocked']}/{v['n']}")
-    else:
+    elif r["set"] == "explainer":
         print(f"risk explainer: {r['explained']}/{r['n']} explained and grounded")
+    else:
+        means = ", ".join(f"{c} {m:.1f}" for c, m in r["judge_means"].items())
+        print(f"rubric, judge means over {r['n']} explanations: {means}")
 
 
 if __name__ == "__main__":

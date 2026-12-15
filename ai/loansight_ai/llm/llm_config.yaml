@@ -1,5 +1,6 @@
 # LiteLLM Router configuration (proposal 5.5, "API usage pattern").
-# Agents ask for an alias (llm-small, llm-large); this file maps each alias to a provider and model.
+# Agents ask for an alias (llm-small, llm-large; the eval's judge llm-judge); this file maps each alias to a
+# provider and model.
 # No keys here: they come from GROQ_API_KEY and OPENROUTER_API_KEY (environment or ai/.env).
 # A deployment whose provider has no key is skipped; an alias with no deployment uses its fallback.
 # To use a direct model, change one line, e.g. `model: anthropic/<model-id>` (needs ANTHROPIC_API_KEY).
@@ -28,6 +29,13 @@ model_list:
     litellm_params: {model: "openrouter/google/gemma-4-26b-a4b-it:free", rpm: 10}
   - model_name: llm-large-fallback
     litellm_params: {model: "openrouter/google/gemma-4-31b-it:free", rpm: 10}
+  # The Risk Explainer's judge (issue A7, docs/evaluation.md): only the eval calls it. A model family other
+  # than the explainer's gpt-oss, so it doesn't grade its own writing. No fallback: a judge that changed
+  # model mid-run would grade on a different scale. Limits: console.groq.com/docs/rate-limits lists
+  # 10 requests a minute, 100 a day and 8,000 tokens a minute; our key's response headers showed the
+  # 100 a day and 8,000 tokens a minute (2026-12-14).
+  - model_name: llm-judge
+    litellm_params: {model: groq/qwen/qwen3.8-27b, rpm: 10, tpm: 8000}
 router_settings:
   timeout: 30
   num_retries: 2

@@ -13,7 +13,7 @@ import pytest
 from loansight_ai.agents.data_client import LocalDataClient
 from loansight_ai.agents.graph import LoanSightAgents
 from loansight_ai.config import Settings
-from loansight_ai.eval.sets import GOLDEN
+from loansight_ai.eval.sets import GOLDEN, RUBRIC
 from loansight_ai.mcp_server.service import HISTORY_MONTHS, DataService
 from loansight_ai.schemas import SQLPlan
 from loansight_common.schemas import SERVING_TABLES, ServingPointer
@@ -89,3 +89,8 @@ def test_every_golden_reference_answer_is_whole_on_the_fixture(service):
         assert r["rows"], g["id"]
         assert not r["truncated"], g["id"]
         assert all(v is not None for row in r["rows"] for v in row), g["id"]
+
+
+def test_every_rubric_loan_is_on_the_fixture(service):
+    for x in RUBRIC:
+        assert len(_one(service, x["pick"])) == 1, x["id"]
