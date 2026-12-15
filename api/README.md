@@ -9,7 +9,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | U2 | `/model/queue-results`: defaults in each tier's first 50 by the order used, the r2 rule order and the model, per release with complete outcomes ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec. The SQLite file is copied to S3 after each review and nightly, and restored at startup ([Backups and restore](../docs/operations.md#backups-and-restore)); the p95 check on the fixture to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec. The SQLite file is copied to S3 after each review and nightly, and restored at startup ([Backups and restore](../docs/operations.md#backups-and-restore)). Every read endpoint has p95 under 1 s on the fixture ([Latency](#latency)) |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -247,7 +247,31 @@ On AWS the settings that aren't secret are in `/opt/loansight/<environment>.env`
 
 ## Latency
 
-Issue P3's target is a p95 under 10 seconds for `/ask` and `/explain`. [`scripts/latency.py`](scripts/latency.py) sends requests to a running API one at a time and paces them under Groq's free-tier tokens a minute, from the `usage` each response reports:
+Proposal 9.1 and issue P2 set a p95 under 1 second for the read endpoints (3 seconds for a loan not on the list), and issue P3 one under 10 seconds for `/ask` and `/explain`.
+
+**Read endpoints.** `test_fixture_read_endpoints_p95_under_a_second` in [`tests/test_fixture_file.py`](tests/test_fixture_file.py) calls every read endpoint in the spec 20 times on the fixture, one at a time, and fails if any p95 (nearest rank: the 19th slowest of 20) reaches 1 s; it also fails if the spec gains a read endpoint the test doesn't call. It runs in `make test-api` once the fixture is pulled. The same requests, timed on 2026-12-15 01:13 UTC (the API in process on a laptop, S2 fixture with live release 2026-06, after one review):
+
+| Request | p50 (ms) | p95 (ms) | Max (ms) |
+|---|---|---|---|
+| `/health` | 1 | 1 | 2 |
+| `/releases` | 1 | 1 | 1 |
+| `/model/registry` | 2 | 2 | 3 |
+| `/model/design-check` | 31 | 38 | 48 |
+| `/model/queue-results` | 4 | 7 | 7 |
+| `/loans/{loan_id}`, a listed loan | 9 | 10 | 12 |
+| `/watchlist` | 8 | 9 | 10 |
+| `/watchlist?format=csv` | 28 | 33 | 201 |
+| `/watchlist/summary?group_by=state` | 4 | 5 | 5 |
+| `/watchlist/movement` | 2 | 2 | 2 |
+| `/review-queue` | 12 | 13 | 14 |
+| `/reviews?decision=all` | 4 | 4 | 5 |
+| `/reviews?decision=all&format=csv` | 4 | 4 | 4 |
+| `/portfolio/summary?group_by=state` | 7 | 10 | 11 |
+| `/fairness?group_type=state` | 2 | 2 | 3 |
+
+A loan not on the list reads gold and silver in S3, so the test leaves it out: 7 such loans took 1.6–2.6 s each from a laptop on 2026-12-14 ([`/loans/{loan_id}`](#loansloan_id)), under its 3-second target. Neither is measured on the staging instance yet.
+
+**Agents.** [`scripts/latency.py`](scripts/latency.py) sends requests to a running API one at a time and paces them under Groq's free-tier tokens a minute, from the `usage` each response reports:
 
 ```bash
 LOANSIGHT_API_KEY=… api/.venv/bin/python api/scripts/latency.py --url http://localhost:8000 --ask 3 --loan-id <id> --loan-id <id>
