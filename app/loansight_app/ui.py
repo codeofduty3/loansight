@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import Any
-
 from urllib.parse import quote, unquote
 
 import httpx
@@ -146,9 +145,7 @@ def _login_page(team: dict[str, str]) -> None:
             name = st.selectbox(
                 "Your name", sorted(team), index=None, placeholder="Choose your name", key="login_name"
             )
-            if st.form_submit_button(
-                "Continue", type="primary", icon=":material/login:", width="stretch"
-            ):
+            if st.form_submit_button("Continue", type="primary", icon=":material/login:", width="stretch"):
                 if name:
                     _set_reviewer(name, team, remember=True)
                     st.rerun()

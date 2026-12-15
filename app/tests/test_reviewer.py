@@ -3,8 +3,9 @@
 import pytest
 from conftest import HOME
 from fake_api import FakeClient
-from loansight_app import ui
 from streamlit.testing.v1 import AppTest
+
+from loansight_app import ui
 
 TEAM = "Dany Sigha=Dany@Example.edu, Julio Sepulveda=sepulveda.ju@example.edu"
 
@@ -30,7 +31,7 @@ def gate_shown(at: AppTest) -> bool:
 
 
 def continue_button(at: AppTest):
-    return [b for b in at.button if b.label == "Continue"][0]
+    return next(b for b in at.button if b.label == "Continue")
 
 
 def pick(at: AppTest, name: str) -> AppTest:
@@ -72,7 +73,7 @@ def test_switch_reviewer_asks_again_even_though_the_cookie_is_still_there(monkey
     monkeypatch.setattr(ui, "_remembered_name", lambda: "Julio Sepulveda")
     at = run_app()
     assert "Reviewing as sepulveda.ju@example.edu" in captions(at)
-    switch = [b for b in at.sidebar.button if b.label == "Switch reviewer"][0]
+    switch = next(b for b in at.sidebar.button if b.label == "Switch reviewer")
     switch.click().run()
     assert at.selectbox(key="login_name").options == ["Dany Sigha", "Julio Sepulveda"]
     assert "reviewer" not in at.session_state
