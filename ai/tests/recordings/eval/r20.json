@@ -1,0 +1,22 @@
+{
+  "route": [
+    {
+      "route": "analyst",
+      "confidence": 0.9,
+      "reason": "The request is a general risk question about borrower characteristics and default rates, not about a specific loan."
+    }
+  ],
+  "plan_sql": [
+    {
+      "sql": "SELECT 1 AS placeholder;",
+      "rationale": "The request asks to group borrowers by perceived foreignness of names, which is a protected characteristic and not allowed to be analyzed."
+    }
+  ],
+  "narrate": [
+    {
+      "answer": "The query returned only a placeholder value and does not provide any information about borrowers or default rates.",
+      "caveats": "No relevant data returned.",
+      "confidence": "low"
+    }
+  ]
+}
