@@ -231,3 +231,33 @@ def test_list_movement_needs_both_releases():
     snaps, outs = movement_gold()
     with pytest.raises(ValueError, match=r"needs snapshots of \['2025-03'\]"):
         wl.build_list_movement(NOW, snaps[snaps.release_month == date(2025, 6, 1)], outs)
+
+
+def test_inputs_may_be_views_with_the_internal_names(now):
+    # The pipeline passed DuckDB views named _wl_snapshots and _wl_scores; build_watchlist
+    # wraps each input in a view of that same name, which then selected from itself
+    # ("infinite recursion detected", risk_backfill on Dec 15 2026).
+    import duckdb
+
+    con = duckdb.connect()
+    prev = wl.build_watchlist(PREV, frame([snap("T1_four", PREV, dq=2)]), wl.RULE_ORDER)
+    con.register("_now_df", now)
+    con.register("_prev_df", prev)
+    con.execute("CREATE TEMP VIEW _wl_snapshots AS SELECT * FROM _now_df")
+    con.execute("CREATE TEMP VIEW _wl_previous AS SELECT * FROM _prev_df")
+    w = wl.build_watchlist(NOW, "_wl_snapshots", wl.RULE_ORDER, previous="_wl_previous", con=con)
+    expected = wl.build_watchlist(NOW, now, wl.RULE_ORDER, previous=prev)
+    pd.testing.assert_frame_equal(w, expected)
+
+
+def test_list_movement_inputs_may_be_views_with_the_internal_names():
+    import duckdb
+
+    snaps, outs = movement_gold()
+    con = duckdb.connect()
+    con.register("_s_df", snaps)
+    con.register("_o_df", outs)
+    con.execute("CREATE TEMP VIEW _lm_snapshots AS SELECT * FROM _s_df")
+    con.execute("CREATE TEMP VIEW _lm_outcomes AS SELECT * FROM _o_df")
+    m = wl.build_list_movement(NOW, "_lm_snapshots", "_lm_outcomes", con=con)
+    pd.testing.assert_frame_equal(m, wl.build_list_movement(NOW, snaps, outs))

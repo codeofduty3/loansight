@@ -128,9 +128,15 @@ def watchlist_sql(now: str, previous: str | None) -> str:
 
 
 def _view(con: duckdb.DuckDBPyConnection, name: str, obj: pd.DataFrame | str, where: str | None) -> str:
-    """A temp view ``name`` over a DataFrame or a selectable, filtered by ``where``."""
+    """A temp view over a DataFrame or a selectable, filtered by ``where``; returns its name.
+
+    The view is ``name``, or ``name_in`` when the input is itself a view called ``name``: a view
+    selecting from itself fails ("infinite recursion detected").
+    """
     if isinstance(obj, str):
         src = obj
+        if src == name:
+            name = f"{name}_in"
     else:
         con.register(f"{name}_df", obj)
         src = f"{name}_df"
