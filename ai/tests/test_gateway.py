@@ -81,6 +81,12 @@ def test_shipped_config_matches_the_design():
     efforts = {d["model_name"]: d["litellm_params"].get("reasoning_effort") for d in cfg["model_list"]}
     assert efforts["llm-small"] == "medium"
     assert efforts["llm-large"] == "medium"
+    # OpenAI rejects temperature=0.0 while a reasoning model reasons (the gateway sends 0.0 by default), so
+    # drop_params removes that one parameter for these two deployments. The Groq models accept it.
+    reasoning = [d for d in cfg["model_list"] if d["litellm_params"].get("reasoning_effort") == "medium"]
+    assert {d["model_name"] for d in reasoning} == {"llm-small", "llm-large"}
+    assert all(d["litellm_params"].get("drop_params") is True for d in reasoning)
+    assert not any("drop_params" in d["litellm_params"] for d in cfg["model_list"] if d not in reasoning)
     # Alternative: Groq gpt-oss, kept as the first fallback.
     assert models["llm-small-groq"] == "groq/openai/gpt-oss-20b"
     assert models["llm-large-groq"] == "groq/openai/gpt-oss-120b"
@@ -381,3 +387,25 @@ def test_no_code_calls_a_provider_sdk_directly():
     sdk = re.compile(r"^\s*(import|from)\s+(openai|anthropic|groq|cohere|mistralai|google\.genai)\b", re.M)
     offenders = [str(p) for p in PACKAGE_ROOT.rglob("*.py") if sdk.search(p.read_text())]
     assert offenders == []
+
+
+def test_openai_reasoning_models_take_the_gateways_temperature_with_drop_params():
+    # The request the gateway makes (temperature=0.0) must reach each OpenAI reasoning model without
+    # UnsupportedParamsError, and the temperature is dropped, not sent.
+    from litellm.utils import get_optional_params
+
+    cfg = load_llm_config(PACKAGE_ROOT / "llm" / "llm_config.yaml")
+    for d in cfg["model_list"]:
+        p = d["litellm_params"]
+        if p.get("reasoning_effort") != "medium":
+            continue
+        model = p["model"].split("/", 1)[1]
+        out = get_optional_params(
+            model=model,
+            custom_llm_provider="openai",
+            temperature=0.0,
+            reasoning_effort="medium",
+            drop_params=p["drop_params"],
+        )
+        assert "temperature" not in out
+        assert out["reasoning_effort"] == "medium"
