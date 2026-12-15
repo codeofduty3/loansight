@@ -70,6 +70,19 @@ def _sql_list(values: tuple[str, ...]) -> str:
     return "(" + ", ".join(f"'{v}'" for v in values) + ")"
 
 
+def _live_outcome(snap: str, out: str, live: str) -> str:
+    """``outcome`` and ``outcome_status``. Gold has no loan_outcomes partition for the live release
+    (gold_fannie_mae.py writes outcomes for the four releases before t), so outcomes are a LEFT JOIN
+    and the live release's window, not yet begun, reads ``active`` / ``so_far``. At any other
+    release a missing outcome stays null, and check_duckdb fails the file on it."""
+    return (
+        f"CASE WHEN {snap}.release_month = {live} THEN coalesce({out}.outcome, 'active') "
+        f"ELSE {out}.outcome END AS outcome, "
+        f"CASE WHEN {snap}.release_month = {live} THEN coalesce({out}.outcome_status, 'so_far') "
+        f"ELSE {out}.outcome_status END AS outcome_status"
+    )
+
+
 def listed_loans_sql(
     watchlist: str, snapshots: str, flags: str, outcomes: str, scores: str, served: str, live: str
 ) -> str:
@@ -79,11 +92,11 @@ def listed_loans_sql(
                f.tier, f.tier_reason,
                sc.pd_calibrated, sc.top_drivers,
                CASE WHEN s.release_month = {live} THEN NULL ELSE o.default_next_12m END AS default_next_12m,
-               o.outcome, o.outcome_status
+               {_live_outcome("s", "o", live)}
         FROM {watchlist} w
         JOIN {snapshots} s USING (loan_id, release_month)
         JOIN {flags} f USING (loan_id, release_month)
-        JOIN {outcomes} o USING (loan_id, release_month)
+        LEFT JOIN {outcomes} o USING (loan_id, release_month)
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         WHERE w.release_month IN (SELECT release_month FROM {served})"""  # noqa: S608 - table names, not user input
 
@@ -117,13 +130,14 @@ def portfolio_summary_sql(
                     ELSE count(*) FILTER (WHERE o.default_next_12m) END AS defaults_next_12m,
                CASE WHEN s.release_month = {live} THEN NULL
                     ELSE count(*) FILTER (WHERE o.default_next_12m) / count(*) END AS default_rate,
-               min(o.outcome_status) AS outcome_status,
+               CASE WHEN s.release_month = {live} THEN 'so_far' ELSE min(o.outcome_status) END
+                   AS outcome_status,
                quantile_cont(sc.pd_calibrated, 0.5) AS pd_p50,
                quantile_cont(sc.pd_calibrated, 0.9) AS pd_p90,
                quantile_cont(sc.pd_calibrated, 0.99) AS pd_p99
         FROM {snapshots} s
         JOIN {flags} f USING (loan_id, release_month)
-        JOIN {outcomes} o USING (loan_id, release_month)
+        LEFT JOIN {outcomes} o USING (loan_id, release_month)
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         LEFT JOIN {watchlist} w USING (loan_id, release_month)
         WHERE s.release_month IN (SELECT release_month FROM {served})

@@ -514,6 +514,22 @@ last task: one `export_serving` for the newest release, which serves every
 release at once. It has not run yet; its durations land here after the first
 run.
 
+0. **Laptop, before any AWS run.** Rehearse the chain on a 1% sample of the real lake. [`scripts/rehearse_risk.py`](../scripts/rehearse_risk.py) copies 1 loan in 100 of `loan_snapshots`, `loan_outcomes` and `silver/fannie_performance` (same folders, same files as Spark writes them), plus `hmda_context`, `design_check` and `model_registry` byte for byte, under `loansight/_rehearsal/`. It then runs `risk_backfill`'s five steps for every release and `export_serving`, with the same code and `S3_ROOT=loansight/_rehearsal`, so nothing outside that prefix is written. Unit tests use in-memory frames and miss layout and type problems: the first three AWS runs failed on one each, and the rehearsal found two more (a null `in_forbearance` in `loan_history`, and the live release missing from `listed_loans`, since gold has no `loan_outcomes` for it).
+
+   ```bash
+   eval "$(aws configure export-credentials --format env)"
+   ```
+
+   ```bash
+   PYTHONPATH=pipeline/src:common:risk python scripts/rehearse_risk.py sample
+   ```
+
+   ```bash
+   PYTHONPATH=pipeline/src:common:risk python scripts/rehearse_risk.py run --fresh
+   ```
+
+   Use a Python with `pipeline/requirements.txt` installed under the image's Airflow constraints (the image's package versions). On Dec 15 2026 the sample was 107 files, 132 MB. The 18 releases took about 14 minutes and the export 27 s. To check the API against the result, point `LOANSIGHT_SERVING_POINTER` at `s3://damg7245-codeofduty3/loansight/_rehearsal/serving/current.json`.
+
 1. **Instance.** By hand only (a `fannie_backfill` run does this for you). With `af` set up ([First run on AWS](#first-run-on-aws), step 9):
 
    ```bash
