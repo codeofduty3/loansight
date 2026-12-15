@@ -100,6 +100,10 @@ def test_three_release_replay(lake):
     assert m["snapshot_rows"] == 37
     assert m["outcome_releases"] == ["2019-03", "2019-06"]
     assert m["dq"]["sample_size"] == 37  # every snapshot loan recomputed with common/
+    # The cache holds the window only: t-36 is before the fixture's first month,
+    # so every fixture row up to t is in it (months 2019-01 .. 2019-09).
+    assert m["window_start"] == "2016-09-01"
+    assert m["window_rows"] > 0
 
     snaps = read(lake, "loan_snapshots")
     assert {r["release"] for r in snaps.select("release").distinct().collect()} == {
@@ -187,3 +191,14 @@ def test_dag_wires_the_gold_branch():
     assert {t.task_id for t in gold.upstream_list} == {"choose_mode"}
     assert {t.task_id for t in gold.downstream_list} == {"record_gold"}
     assert "choose_mode" in {t.task_id for t in dag.get_task("detect_release").upstream_list}
+
+
+def test_window_start_is_the_snapshot_reach_or_an_older_outcome_window():
+    from datetime import date
+
+    t = date(2026, 6, 1)
+    four_back = gold_fannie_mae.outcome_releases(t, [])
+    assert gold_fannie_mae.window_start(t, four_back) == date(2023, 6, 1)  # t-36
+    # A corrected release far back reaches past the snapshot's 36 months.
+    corrected = gold_fannie_mae.outcome_releases(t, ["2021-03"])
+    assert gold_fannie_mae.window_start(t, corrected) == date(2021, 4, 1)

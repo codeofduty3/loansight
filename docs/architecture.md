@@ -1,6 +1,6 @@
 # Architecture
 
-**Owner:** Dany · **Written in issues:** D7, I1, I2, I3, I4 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through the serving export (D7, Dec 14 2026); environments as built (I3, Dec 13 2026), with the Streamlit app on the API instance (I4, Dec 14 2026); the other sections are filled in as their issues land
+**Owner:** Dany · **Written in issues:** D7, I1, I2, I3, I4 · **Status:** AWS resources written (I1), with the daily schedule and Airflow remote logging (I2); data flow and pipeline orchestration as built through the serving export, with the backfill controller `fannie_backfill` (D7, Dec 14 2026); environments as built (I3, Dec 13 2026), with the Streamlit app on the API instance (I4, Dec 14 2026); the other sections are filled in as their issues land
 
 How the parts of LoanSight fit together and where each one runs.
 
@@ -31,7 +31,7 @@ reading gold and silver parquet straight from S3).
 | 4 | `write_manifest` | Each quarter's silver metrics | `manifests/{release}.json`, then `manifests/latest.json` |
 | 5 | `build_gold_auto` (after the manifest; `build_gold` on a param run) | Silver performance once, cached for every pass (snapshot, outcome refreshes, `dq_gold`); `silver/fannie_origination` | `gold/loan_snapshots/release={t}/`; refreshed `gold/loan_outcomes/release={t'}/` for the four releases before `t` |
 | 6 | `rules_and_tiers` → `retrain_model` → `score_trouble_loans` | The release's snapshots; the training and held-out releases' snapshots and outcomes; the registry and the model in use | `gold/loan_flags/release={t}/`, a `gold/model_registry` row and `models/{version}/model.json`, `gold/loan_scores/release={t}/` |
-| 7 | `build_watchlist` → `fairness_report` | The flags, scores and previous release's list; `gold/hmda_context` bands (old metro codes mapped) | `gold/watchlist/`, `gold/list_movement/`, `gold/fairness_report/` for the release |
+| 7 | `build_watchlist` → `fairness_report` | The flags, scores and previous release's list; `gold/hmda_context` bands (old metro codes mapped) | `gold/watchlist/`, `gold/list_movement/`, `gold/fairness_report/` for the release; `fairness_report` again for the four releases before it, whose outcomes gold just refreshed |
 | 8 | `export_serving` | Every served release's gold tables; silver performance for the listed loans' history and the loan index | `serving/{release}/loansight.duckdb` (checked against `SERVING_TABLES` first), then `serving/current.json` last; the record under `bronze/_manifests/serving/` |
 | 9 | `rag_refresh` (in `daily_run`, beside the release run) | The Fannie Mae guide pages; `rag/raw/glossary.pdf` and `rag/current.json` in S3 | `rag/{corpus_version}/`, then `rag/current.json` |
 
@@ -43,12 +43,15 @@ HMDA flows in its own DAG: `bronze/hmda/` → `silver/hmda_clean/` →
 Six DAGs ([`pipeline/dags/`](../pipeline/dags/)). `daily_run` is the
 controller (D7, #19): the instance is only on for the daily window it drives,
 so it ends by stopping the instance, whatever happened before.
+`fannie_backfill` is the backfill's controller: one trigger replays the whole
+history and stops the instance at the end.
 
 | DAG | Trigger | Tasks, in order | Runs on |
 |---|---|---|---|
 | `daily_run` | `@daily`; runs when the instance wakes (EventBridge daily at 06:00 UTC once `processing_schedule_enabled` is turned on; [operations: Daily schedule](operations.md#daily-schedule)) | `run_fannie_release` (trigger and wait) and `rag_refresh` side by side → `stop_instance` (`all_done`; waits for other work to go quiet, idle sensors don't count; off AWS it does nothing) | Processing instance |
-| `fannie_release` | Triggered by `daily_run`; by hand with the `release` param for the backfill and reruns | `choose_mode` → `detect_release` → `list_quarters` → `download_zip` → `gate_layout` → `spark_to_silver` → `write_manifest` → `gold_release_month` → `build_gold_auto` → `record_gold_auto` → `rules_and_tiers` → `retrain_model` → `score_trouble_loans` → `build_watchlist` → `fairness_report` → `export_serving` (and `cleanup_local`); the param path still ends at `record_gold`: risk reruns go through `risk_backfill` | Processing instance |
-| `risk_backfill` | By hand, with `start_release` / `end_release` params | `list_releases` → `run_risk_steps` (the five risk tasks per release, oldest first, skipping a release whose fairness report exists) → `export_serving` (the last release only) | Processing instance |
+| `fannie_backfill` | By hand, once per full load ([operations: Backfill](operations.md#backfill)); params `load_silver`, `from_month`, `to_month`, `risk_steps` | `load_silver` (triggers `fannie_release` with no param and waits) → `plan_months` → `release_2019_03` → `release_2019_06` → … one task per quarter-end, each triggering `fannie_release` with `{"release": t}` and waiting; a month outside the plan is skipped, a failed month stops the chain → `risk_steps` (triggers `risk_backfill` from 2022-03 to the last month and waits) → `stop_instance` (`all_done`) | Processing instance |
+| `fannie_release` | Triggered by `daily_run`; by `fannie_backfill` with the `release` param for the backfill; by hand with the param for reruns | `choose_mode` → `detect_release` → `list_quarters` → `download_zip` → `gate_layout` → `spark_to_silver` → `write_manifest` → `gold_release_month` → `build_gold_auto` → `record_gold_auto` → `rules_and_tiers` → `retrain_model` → `score_trouble_loans` → `build_watchlist` → `fairness_report` → `export_serving` (and `cleanup_local`); the param path still ends at `record_gold`: risk reruns go through `risk_backfill` | Processing instance |
+| `risk_backfill` | By `fannie_backfill` after the gold replay; by hand for reruns. Params `start_release`, `end_release`, `stop_instance` | `list_releases` → `run_risk_steps` (the five risk tasks per release, oldest first, skipping a release whose fairness report exists) → `export_serving` (the last release only) → `stop_instance` (`all_done`; skipped when `fannie_backfill` triggered the run) | Processing instance |
 | `hmda_bronze` | `@daily`, on its own: an hourly sensor inside the run checks the CFPB API, and the DAG retriggers itself after a load | `wait_for_new_hmda` → `download_state` → `spark_bronze` → `write_manifests` → `spark_silver` → `spark_gold` → `write_context_manifests` → `resume_watching` | Processing instance |
 | `train_stack` | By hand | `sample_quarters` → `fetch_hmda_rates` → `spark_train_stack` → `report` → `publish_to_s3` | Dev stack |
 | `gold_marts` | The `train_stack` asset | `spark_gold_marts` → `report` → `publish_to_s3` | Dev stack |
@@ -58,6 +61,7 @@ so it ends by stopping the instance, whatever happened before.
 | A `weekly_run` controller | `daily_run` | The team moved to a daily check for a new Fannie Mae release (PR #99) |
 | The controller includes `watch_glossary` | Not built: a new glossary edition is uploaded to S3 by hand and `rag_refresh` picks it up | The glossary's site answers scripts with HTTP 403 ([agents.md](agents.md#guidance-index-rag)) |
 | `rules_and_tiers` … `export_serving` in the release run | As planned, behind `record_gold_auto` in `fannie_release`; a separate `risk_backfill` DAG replays them over past releases | The risk chain sits inside `fannie_release` so `daily_run`'s wait covers it before `stop_instance`; the backfill is its own DAG because model versions must be built oldest release first, which the param path can't order |
+| The backfill replays history one release at a time, by hand | One trigger of `fannie_backfill` runs silver, one `fannie_release` param run per release month oldest first, then `risk_backfill`, then stops the instance | The by-hand replay left the instance idle 4 h 26 min on Dec 13 2026 ([run report](backfill-aws-report.md)); each step now starts the moment the one before succeeds |
 
 ## AWS resources (Terraform)
 

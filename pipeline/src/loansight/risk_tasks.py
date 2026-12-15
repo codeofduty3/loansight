@@ -379,6 +379,45 @@ def run_fairness(release: str, cfg: Settings | None = None) -> dict[str, Any]:
     return {"rows": rows, "hmda_year": fr.hmda_year_for(release)}
 
 
+# The releases whose fairness_report each run rebuilds: the same four whose
+# loan_outcomes gold refreshes (OUTCOME_RELEASES_BACK in gold_fannie_mae.py).
+FAIRNESS_RELEASES_BACK = 4
+
+
+def fairness_refresh_releases(release: str) -> list[str]:
+    """The four releases before ``release`` that can have a fairness report, oldest first."""
+    from loansight_common.releases import parse_release, previous_release
+    from loansight_common.schemas import FIRST_SERVED_RELEASE
+
+    out: list[str] = []
+    r = release
+    for _ in range(FAIRNESS_RELEASES_BACK):
+        r = previous_release(r)
+        if parse_release(r) < parse_release(FIRST_SERVED_RELEASE):
+            break
+        out.append(r)
+    return out[::-1]
+
+
+def refresh_previous_fairness(release: str, cfg: Settings | None = None) -> dict[str, Any]:
+    """Rebuild gold/fairness_report for the four releases before ``release``.
+
+    Their loan_outcomes were just refreshed by gold, so precision, recall and
+    actual_rate fill in as each outcome window completes, and the HMDA year
+    moves to a newer one once it is loaded. Written once at their own run,
+    they would stay null for good (#19). A release with no watchlist yet has
+    nothing to report on and is skipped.
+    """
+    cfg = cfg or get_settings()
+    refreshed: dict[str, Any] = {}
+    for r in fairness_refresh_releases(release):
+        if not any(True for _ in storage.list_keys(cfg, f"{_gold_key(cfg, 'watchlist')}/release={r}/")):
+            log.info("fairness refresh: %s has no watchlist; skipping", r)
+            continue
+        refreshed[r] = run_fairness(r, cfg)
+    return refreshed
+
+
 # ------------------------------------------------------------------------------------- export
 
 

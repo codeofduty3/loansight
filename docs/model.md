@@ -471,7 +471,7 @@ Every comparison gives the model and the rule the **same number of loans** from 
 | `retrain_model`, `champion_check`, `order_check` | `retrain.retrain`: one call, because the three share the held-out release's rows and the models; then `Model.save` for the refit | `gold/model_registry` (one row), `models/{model_version}/model.json` |
 | `score_trouble_loans` | `retrain.score_trouble_loans` with the model in use (`Model.load`) | `gold/loan_scores/release={R}` |
 | `build_watchlist` | `watchlist.build_watchlist` with `retrain.order_sources` for each tier's order, the release's `loan_scores` and the previous release's `watchlist`; then `watchlist.build_list_movement` | `gold/watchlist`, `gold/list_movement` |
-| `fairness_report` | `fairness.build_fairness_report` with `gold/hmda_context` bands ([`evaluation.md`](evaluation.md#fairness)) | `gold/fairness_report` |
+| `fairness_report` | `fairness.build_fairness_report` with `gold/hmda_context` bands ([`evaluation.md`](evaluation.md#fairness)), for R and again for the four releases before it: gold has just refreshed their `loan_outcomes`, so `precision`, `recall` and `actual_rate` fill in as each window completes (`risk_tasks.refresh_previous_fairness`; `risk_backfill` builds each release once, after gold is complete) | `gold/fairness_report` |
 
 **Shared code.** The target, eligibility, features, R9, tiers and their order, and the model pipeline are in `common/` and `risk/`, used by both the pipeline and the analyses. The pipeline never re-implements them.
 
