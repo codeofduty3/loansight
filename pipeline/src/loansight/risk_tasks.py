@@ -112,7 +112,7 @@ def gold_view(
     where = f"WHERE release_month IN ({_dates(releases)})" if releases else ""
     con.execute(
         f"CREATE OR REPLACE TEMP VIEW {name} AS "  # noqa: S608 - internal table names, no user input
-        f"SELECT * FROM read_parquet('{_gold_glob(cfg, table)}') {where}"
+        f"SELECT * FROM read_parquet('{_gold_glob(cfg, table)}', union_by_name = true) {where}"
     )
     return name
 
@@ -134,7 +134,7 @@ def registry_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> s
     model_registry/<version>.parquet), not release partitions."""
     con.execute(
         f"CREATE OR REPLACE TEMP VIEW {name} AS "  # noqa: S608 - internal names, no user input
-        f"SELECT * FROM read_parquet('{_gold_uri(cfg, 'model_registry')}/*.parquet')"
+        f"SELECT * FROM read_parquet('{_gold_uri(cfg, 'model_registry')}/*.parquet', union_by_name = true)"
     )
     return name
 
@@ -153,6 +153,21 @@ def performance_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -
     return name
 
 
+def typed_select(table: str, source_sql: str) -> str:
+    """``source_sql`` with every column cast to its type in GOLD_TABLES[table], in schema order.
+
+    Written from a DataFrame, a column that is null on every row of one release has no type,
+    and Parquet stores it as NULL. Reading several releases then fails when such a file comes
+    first ("failed to cast column ... from BIGINT to NULL": the 2022-03_r1 registry row's
+    champion columns, risk-backfill-3, Dec 15 2026). Casting to the contract types makes every
+    file of a table agree.
+    """
+    from loansight_common.schemas import GOLD_TABLES
+
+    cols = ", ".join(f'CAST("{c.name}" AS {c.type.duckdb}) AS "{c.name}"' for c in GOLD_TABLES[table].columns)
+    return f"SELECT {cols} FROM ({source_sql})"  # noqa: S608 - schema names, no user input
+
+
 def _write_release_parquet(
     con: duckdb.DuckDBPyConnection, cfg: Settings, table: str, release: str, source_sql: str
 ) -> int:
@@ -161,7 +176,7 @@ def _write_release_parquet(
 
     month = parse_release(release).isoformat()[:7]
     local = _tmp_dir(cfg) / f"{table}_{month}.parquet"
-    con.execute(f"COPY ({source_sql}) TO '{local}' (FORMAT PARQUET, COMPRESSION ZSTD)")
+    con.execute(f"COPY ({typed_select(table, source_sql)}) TO '{local}' (FORMAT PARQUET, COMPRESSION ZSTD)")
     rows = con.execute(f"SELECT count(*) FROM read_parquet('{local}')").fetchone()[0]  # noqa: S608
     prefix = f"{_gold_key(cfg, table)}/release={month}/"
     storage.delete_prefix(cfg, prefix)
@@ -194,7 +209,11 @@ def registry_df(con: duckdb.DuckDBPyConnection, cfg: Settings) -> pd.DataFrame |
     if not keys:
         return None
     uris = ", ".join(f"'s3://{cfg.s3_bucket}/{k}'" for k in keys)
-    return con.execute(f"SELECT * FROM read_parquet([{uris}]) ORDER BY trained_at").df()  # noqa: S608
+    # union_by_name: rows written before every file was typed (typed_select) may hold a NULL-typed
+    # column; matching by name lets the typed files set the type.
+    return con.execute(
+        f"SELECT * FROM read_parquet([{uris}], union_by_name = true) ORDER BY trained_at"  # noqa: S608
+    ).df()
 
 
 def model_in_use(registry: pd.DataFrame | None) -> tuple[str, str] | None:
@@ -273,7 +292,8 @@ def run_retrain(release: str, cfg: Settings | None = None, *, force: bool = Fals
     row = rt.registry_frame([result.registry_row])
     con.register("_rt_registry_row", row)
     local = _tmp_dir(cfg) / f"registry_{version}.parquet"
-    con.execute(f"COPY _rt_registry_row TO '{local}' (FORMAT PARQUET)")
+    typed = typed_select("model_registry", "SELECT * FROM _rt_registry_row")
+    con.execute(f"COPY ({typed}) TO '{local}' (FORMAT PARQUET)")
     storage.upload_file(cfg, str(local), _gold_key(cfg, "model_registry", f"{version}.parquet"))
     local.unlink(missing_ok=True)
     return {

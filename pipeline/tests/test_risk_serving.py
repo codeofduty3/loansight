@@ -213,3 +213,48 @@ def test_bands_view_maps_an_old_metro_code(local_lake):
     rows = dict(con.execute(f"SELECT msa, minority_band FROM {view} WHERE hmda_year = 2024").fetchall())
     assert rows["17460"] == "low"  # the old Cleveland code, banded through its new code
     assert rows["17410"] == "low"
+
+
+def test_typed_select_gives_an_all_null_column_its_type(local_lake):
+    from loansight import risk_tasks
+    from loansight_common.schemas import MODEL_REGISTRY
+
+    con, write = local_lake
+    # The first retrain has no champion to compare with: its champion columns are null.
+    first = dict.fromkeys(MODEL_REGISTRY.names)
+    first["model_version"] = "2022-03_r1"
+    con.register("_first", pd.DataFrame([first]))
+    later = con.execute(risk_tasks.typed_select("model_registry", "SELECT * FROM _first")).df()
+    later["model_version"] = "2022-06_r1"
+    later["holdout_top_defaults_current"] = 7
+    con.register("_later", later)
+    for name, view in (("2022-03_r1", "_first"), ("2022-06_r1", "_later")):
+        write(
+            f"model_registry/{name}.parquet",
+            risk_tasks.typed_select("model_registry", f"SELECT * FROM {view}"),
+        )
+    first_file = f"{risk_tasks._gold_uri(None, 'model_registry')}/2022-03_r1.parquet"
+    types = {
+        r[0]: r[1] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{first_file}')").fetchall()
+    }
+    assert types["holdout_top_defaults_current"] == "BIGINT"  # not NULL
+    view = risk_tasks.registry_view(con, None, "_t_reg")
+    assert con.execute(f"SELECT max(holdout_top_defaults_current) FROM {view}").fetchone()[0] == 7
+
+
+def test_registry_reads_an_old_untyped_file_first(local_lake):
+    # 2022-03_r1 was written untyped on Dec 15 2026, before typed_select: its null column
+    # is NULL-typed in S3. Reading it with a typed file after it must still work.
+    from loansight import risk_tasks
+
+    con, write = local_lake
+    write(
+        "model_registry/2022-03_r1.parquet",
+        "SELECT '2022-03_r1' AS model_version, NULL AS holdout_top_defaults_current",
+    )
+    write(
+        "model_registry/2022-06_r1.parquet",
+        "SELECT '2022-06_r1' AS model_version, 7::BIGINT AS holdout_top_defaults_current",
+    )
+    view = risk_tasks.registry_view(con, None, "_t_reg2")
+    assert con.execute(f"SELECT max(holdout_top_defaults_current) FROM {view}").fetchone()[0] == 7
