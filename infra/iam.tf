@@ -103,12 +103,15 @@ data "aws_iam_policy_document" "developers" {
     actions   = ["ec2:StartInstances", "ec2:StopInstances"]
     resources = [aws_instance.processing.arn]
   }
-  # A shell on the processing instance, or a port forward to the Airflow (8080) and Spark (8081) UIs.
+  # A shell on either instance, or a port forward: on the processing instance to the Airflow (8080)
+  # and Spark (8081) UIs. A shell on the API instance can sudo, so it can change production outside
+  # deploy.yml: use it to look and debug, and change what runs there through a PR and a deploy.
   statement {
-    sid     = "SessionOnProcessing"
+    sid     = "SessionOnInstances"
     actions = ["ssm:StartSession"]
     resources = [
       aws_instance.processing.arn,
+      aws_instance.api.arn,
       "arn:aws:ssm:${var.region}::document/AWS-StartPortForwardingSession",
       "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:document/SSM-SessionManagerRunShell",
     ]
@@ -120,6 +123,7 @@ data "aws_iam_policy_document" "developers" {
   }
 }
 
+# Session Manager now covers the API instance too. The description is left as it was: changing it replaces the policy.
 resource "aws_iam_policy" "developers" {
   name        = "LoansightDevelopers"
   description = "LoanSight data under loansight/ (read and write), the processing instance (start, stop, Session Manager), push loansight-pipeline"
