@@ -221,7 +221,14 @@ class ServingState:
             raise ServingError(f"{path.name}: {size} bytes, current.json says {pointer.size_bytes}")
         if sha256_of(path) != pointer.sha256:
             raise ServingError(f"{path.name}: SHA-256 does not match current.json")
-        con = duckdb.connect(str(path), read_only=True)
+        con = duckdb.connect(
+            str(path),
+            read_only=True,
+            config={
+                "memory_limit": self.settings.duckdb_memory_limit,
+                "threads": self.settings.duckdb_threads,
+            },
+        )
         try:
             found = {
                 r[0].strftime("%Y-%m")

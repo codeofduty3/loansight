@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, first complete run Dec 15 2026 with its durations); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle, then on Dec 15 2026 with the first real serving file loaded, and DuckDB's memory capped in the API); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -511,8 +511,26 @@ the five risk tasks of [A new Fannie Mae release](#a-new-fannie-mae-release)
 step 6, skipping any release whose `gold/fairness_report/release=<t>/` already
 exists — so after a failure, trigger it again and it resumes. Step 4 is its
 last task: one `export_serving` for the newest release, which serves every
-release at once. It has not run yet; its durations land here after the first
-run.
+release at once.
+
+First complete run: `risk-backfill-4`, Dec 15 2026, image `c344c1f`, 2022-03 to
+2026-06. Times are from its task logs in CloudWatch (`/loansight/airflow-tasks`).
+2022-03 and 2022-06 kept retrains an earlier failed run had written, so their
+retrain step was skipped; every other release retrained.
+
+| Step | Per release | All 18 releases |
+|---|---|---|
+| `rules_and_tiers` | 4–7 s | 2.0 min |
+| `retrain_model` | 83 s (2022-09) rising to 142 s (2025-09), as the training window grows; 0–1 s when skipped | 32.5 min |
+| `score_trouble_loans` | 14–20 s | 5.6 min |
+| `build_watchlist` | 14–18 s | 5.1 min |
+| `fairness_report` | 11–13 s | 3.8 min |
+| One release, all five steps | 46–47 s with the retrain skipped, 136–199 s with it | 49.0 min (`run_risk_steps`, 04:58:18–05:47:18 UTC) |
+| `export_serving` | — | 2.4 min (05:47:18–05:49:40); file 1.52 GB, 18 releases, model `2026-06_r1` |
+
+The whole run took 51 minutes, and the instance stopped itself two seconds after
+the export. A new release's run adds one release's five steps, about 3.3 minutes
+at the 2026-06 times, plus the export.
 
 0. **Laptop, before any AWS run.** Rehearse the chain on a 1% sample of the real lake. [`scripts/rehearse_risk.py`](../scripts/rehearse_risk.py) copies 1 loan in 100 of `loan_snapshots`, `loan_outcomes` and `silver/fannie_performance` (same folders, same files as Spark writes them), plus `hmda_context`, `design_check` and `model_registry` byte for byte, under `loansight/_rehearsal/`. It then runs `risk_backfill`'s five steps for every release and `export_serving`, with the same code and `S3_ROOT=loansight/_rehearsal`, so nothing outside that prefix is written. Unit tests use in-memory frames and miss layout and type problems: the first three AWS runs failed on one each, and the rehearsal found two more (a null `in_forbearance` in `loan_history`, and the live release missing from `listed_loans`, since gold has no `loan_outcomes` for it).
 
@@ -684,9 +702,20 @@ The API instance is a t3.medium with 4 GiB. Each container has a Compose memory 
 | One app container, after one session on each of the 8 pages in turn | 512 MiB | 145 MiB | The same | Dec 14 2026 |
 | One app container, 10 sessions at once (headless Chrome on 8 pages), peak | 512 MiB | 166 MiB, not killed | The same | Dec 14 2026 |
 | On the instance, staging only and idle: `app-staging`, `api-staging`, `caddy`; the instance | 512 MiB / 1536 MiB / none; 3,832 MiB total | 52 MiB / 404 MiB / 18 MiB; 1,130 MiB used, 2,701 MiB available; nothing killed | `loansight-api` (`i-0586651d0bee8982f`), `docker stats` and `free -m` through SSM. No production containers yet (no production images), and the API had no serving file loaded (`/health` `down`) | Dec 14 2026 |
-| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed and the pipeline has written `serving/current.json`_ | `loansight-api` | _[pending]_ |
+| On the instance, staging only and idle, with the first real serving file loaded (1.52 GB, 18 releases, from `risk-backfill-4`): `api-staging`, `app-staging`, `caddy`; the instance; its disk | 1536 MiB / 512 MiB / none; 3,832 MiB total; 29 GB | 561 MiB / 52 MiB / 54 MiB; 1,208 MiB used, 2,623 MiB available; 12 GB used (43%) | `loansight-api`, the same commands plus `df -h /`, after `/health` turned `ok` for 2026-06 at 05:57 UTC. Before the DuckDB caps below: opening the file added about 160 MiB, because DuckDB reads the file's pages from disk as queries need them, not all at once | Dec 15 2026 |
+| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed (the pipeline has written `serving/current.json` since Dec 15 2026)_ | `loansight-api` | _[pending]_ |
 
-The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.1 GiB of 3.7 GiB with the API idle and no serving file, leaving 2.7 GiB; whether all four fit once the API holds a serving file and production runs too is still to be measured. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
+The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.2 GiB of 3.7 GiB with the API idle and the real serving file loaded, leaving 2.6 GiB; whether all four fit once production runs too and the app is in use is still to be measured.
+
+**The serving file doesn't have to fit in memory.** The API downloads it to disk and opens it read-only, and DuckDB brings in only the pages a query reads. What has to fit is DuckDB's cache, which DuckDB sizes from the machine's memory, not the container's, unless it is told otherwise. So every DuckDB connection in the API container is capped (settings in [`api/README.md`](../api/README.md#settings)):
+
+| Connection | Cap | Threads |
+|---|---|---|
+| The serving file (`serving.py`) | `LOANSIGHT_DUCKDB_MEMORY_LIMIT`, 512 MB | `LOANSIGHT_DUCKDB_THREADS`, 2 |
+| Each read of gold or silver in S3, for a loan off the list (`gold.py`, `silver.py`) | `LOANSIGHT_LAKE_DUCKDB_MEMORY_LIMIT`, 256 MB | 2 |
+| The agents' MCP server (`ai/loansight_ai/mcp_server/engine.py`) | `duckdb_memory_limit` in `ai/`, 256 MB | 2 |
+
+With the 404 MiB the API used before any file was loaded, the caps add up to about 1.4 GiB, under the container's 1536 MiB. During a refresh the old and the new file are both open for a moment, but the new one runs only the small checks before the switch. The file grows by about 85 MB a release (1.52 GB over 18 releases); that takes disk, not memory, and the cache directory keeps only the live file and the one being loaded. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
 
 1. **Laptop.** After the rebuild and the first app deploy, open a few app pages and ask one question on Ask LoanSight, then read the use of each container and the instance's free memory.
 

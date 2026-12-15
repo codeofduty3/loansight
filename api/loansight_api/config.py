@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     serving_refresh_seconds: float = Field(900, gt=0)
     # Where a serving file downloaded from S3 is kept, one file per SHA-256.
     serving_cache_dir: str = "data/serving"
+    # DuckDB's own memory cap and threads, per connection. Left unset, DuckDB sizes its cache from the
+    # machine's memory, not the container's (1536 MiB on the API instance), and a heavy query can
+    # pass the container's limit and get it killed. The serving file's connection gets the larger
+    # cap; each per-request read of the gold and silver tables in S3 (a loan off the list) the
+    # smaller. The agents' connection has its own cap in ai/ (duckdb_memory_limit, 256MB).
+    # Budget: docs/operations.md#api-instance-memory.
+    duckdb_memory_limit: str = "512MB"
+    lake_duckdb_memory_limit: str = "256MB"
+    duckdb_threads: int = Field(2, ge=1)
     # rag/current.json, the guidance index the agents cite (issue P3): a local path, relative to api/,
     # or an s3:// URI. The default is the index `ai/` builds locally. An s3:// index is downloaded
     # beside the SQLite file, in ai/rag/, and read again with the serving pointer.
