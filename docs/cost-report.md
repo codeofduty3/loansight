@@ -20,10 +20,10 @@ a query on that table.
 | `agent` | `router`, `portfolio_analyst` or `risk_explainer` |
 | `node` | Graph step: `route`, `plan_sql`, `narrate`, `explain`; `:repair` marks the one validation retry |
 | `alias` | `llm-small`, `llm-large`, or the `-fallback` alias that served the call |
-| `provider`, `model` | For example `groq` and `groq/openai/gpt-oss-120b` |
+| `provider`, `model` | For example `openai` and `openai/gpt-6-luna`, or `groq` and `groq/openai/gpt-oss-120b` |
 | `input_tokens`, `cached_tokens`, `output_tokens` | From the provider's usage block (`cached_tokens` is empty when the provider doesn't report it) |
 | `latency_ms` | Call time, including retries inside LiteLLM's client |
-| `cost_usd` | `completion_cost()` from LiteLLM's price table: list price. Groq's free tier bills nothing, so this is what the same calls would cost on the paid tier; free OpenRouter models are $0 |
+| `cost_usd` | `completion_cost()` from LiteLLM's price table: list price. OpenAI calls are billed at this price; Groq's free tier bills nothing, so for Groq this is what the same calls would cost on the paid tier; free OpenRouter models are $0 |
 | `status`, `error` | `ok` or `error`, with the error for failed attempts |
 | `cache_hit` | 1 when the response cache answered (no tokens, no cost) |
 
