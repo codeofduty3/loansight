@@ -9,7 +9,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 | P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
 | U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | U2 | `/model/queue-results`: defaults in each tier's first 50 by the order used, the r2 rule order and the model, per release with complete outcomes ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built |
-| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec; the S3 backups and restore to come |
+| P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec. The SQLite file is copied to S3 after each review and nightly, and restored at startup ([Backups and restore](../docs/operations.md#backups-and-restore)); the p95 check on the fixture to come |
 | P3 | `/ask` and `/explain`, from `ai/` | Built: both endpoints run the agents, with the guidance index from S3; a query on the full gold tables waits for confirmation; a low-confidence answer has `needs_review: true`. On AWS once `GROQ_API_KEY` is set in Parameter Store and the pipeline's `rag_refresh` has written `rag/current.json` ([Secrets](../docs/operations.md#secrets)) |
 
 Every endpoint except `/health` goes on the `protected` router in `main.py`, so it requires `X-API-Key`.
@@ -40,6 +40,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | `silver.py` | `SilverHistory`: one loan's months from `silver/fannie_performance`, for the payment history of a loan not on the list |
 | `health.py` | The four `/health` checks |
 | `models.py` | Response bodies, one per schema in the spec |
+| `backup.py` | `Backups`: copies the SQLite file to S3 after each review and nightly, and restores the newest copy at startup when there is no file |
 | `agents.py` | Builds the agents (`AIService` from `ai/`) from the API's settings: the serving pointer and guidance index they read, the LLM keys, `llm_calls` in the API's SQLite file |
 | `guidance.py` | `GuidanceState`: downloads a new guidance index from `rag/` in S3 for the agents |
 | `config.py`, `security.py` | Settings from `LOANSIGHT_*` variables; the `X-API-Key` check |
@@ -72,7 +73,8 @@ The agents cite passages from the guidance index ([docs/agents.md](../docs/agent
 | `serving_file` | A file is loaded and answers `SELECT 1` | `ok`, `missing` |
 | `live_release` | `live_release` of the loaded pointer | `YYYY-MM` |
 | `s3` | `HeadBucket` on `LOANSIGHT_S3_BUCKET`, else the pointer's bucket; left out with a local pointer and no bucket | `ok`, `unreachable` |
-| `sqlite` | The database at `LOANSIGHT_SQLITE_PATH` opens and answers a query | `ok`, `error` (P2 adds `restored` and `last_backup_at`) |
+| `sqlite` | The database at `LOANSIGHT_SQLITE_PATH` opens and answers a query; `restored` when the API rebuilt it from S3 at startup; `error` also when that restore failed | `ok`, `restored`, `error` |
+| `last_backup_at` | The newest copy in S3: read at startup, then each copy's time; left out with no copy or no `LOANSIGHT_BACKUP_ROOT` | ISO time |
 | `llm` | Which provider keys are set; no model is called, so the check costs nothing | `ok` (Groq), `fallback` (OpenRouter only), `unavailable` |
 | `status` | `down` (HTTP 503) without a serving file; `degraded` if S3, SQLite or the LLM check fails; else `ok` | |
 
@@ -175,7 +177,7 @@ Each `/reviews` row has:
 
 The CSV has one line per row: `loan_id`, `release`, `decision`, `reason`, `reviewer`, `decided_at`, then `at_review_*` (`at_review_top_drivers` as the labels joined with `; `), `live_*`, `final_outcome` and `outcome_month`.
 
-On the S2 fixture (2026-12-14, laptop, 20 calls each), after 20 reviews `/review-queue` took 14 ms at p95, `/watchlist` 13 ms and `/loans/{loan_id}` 12 ms, and a review took 3 ms; after 600 reviews (every queue of the three served releases), `/reviews` took 12 ms, page 3 of `decision=all` 15 ms, and the full CSV 135 ms. The backup to S3 after each review comes with the backups.
+On the S2 fixture (2026-12-14, laptop, 20 calls each), after 20 reviews `/review-queue` took 14 ms at p95, `/watchlist` 13 ms and `/loans/{loan_id}` 12 ms, and a review took 3 ms; after 600 reviews (every queue of the three served releases), `/reviews` took 12 ms, page 3 of `decision=all` 15 ms, and the full CSV 135 ms. After each review the API copies the SQLite file to S3 ([Backups and restore](../docs/operations.md#backups-and-restore)).
 
 ## `/portfolio/summary` and `/fairness`
 
@@ -236,6 +238,7 @@ On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the AP
 | `LOANSIGHT_GOLD_ROOT` | unset | The gold tables, for `/loans/{loan_id}` on a loan not on the list. On AWS `s3://…/loansight/gold`, set in `infra/templates/api-cloud-init.sh.tftpl`; locally a folder of `{table}/release=YYYY-MM/*.parquet`. Unset, such a loan has no snapshot or outcome |
 | `LOANSIGHT_SILVER_ROOT` | unset | The silver tables, for the payment history of a loan not on the list. On AWS `s3://…/loansight/silver`, set in the same template; locally a folder of `fannie_performance/acq_quarter=YYYYQn/*.parquet`. Unset, such a loan has no `payment_history` |
 | `LOANSIGHT_S3_BUCKET` | unset | Bucket `/health` checks when the pointer is local |
+| `LOANSIGHT_BACKUP_ROOT` | unset | Where the SQLite file is copied after each review and nightly (03:00 UTC), and restored from at startup when there is no file. On AWS `s3://…/loansight/backups/<environment>`, set in the same template. Unset: no copies and no restore |
 | `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews (P2), and the agents' `llm_calls` and response cache. Its folder also holds `ai/`: the agents' tool-call log (`ai/logs/tool_calls.jsonl`) and, with an `s3://` `LOANSIGHT_RAG_POINTER`, the downloaded guidance index (`ai/rag/`). If the file can't be opened, the agents log their calls in memory until a restart and `/health` reports `sqlite: error` |
 | `LOANSIGHT_API_KEY` | none: required | The key every endpoint but `/health` checks in `X-API-Key` |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`. The agents use them, and `/health` reports which are set |

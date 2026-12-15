@@ -3,8 +3,8 @@
 - ``serving_file``: a release is loaded and answers a query. If not, ``status`` is ``down`` (HTTP 503).
 - ``s3``: ``HeadBucket`` on the bucket (``LOANSIGHT_S3_BUCKET``, else the pointer's). Left out when
   neither is set, as in dev and tests with the fixture.
-- ``sqlite``: the database opens and answers a query. Issue P2 adds ``restored`` (rebuilt from the S3
-  backup at startup) and ``last_backup_at``.
+- ``sqlite``: the database opens and answers a query; ``restored`` when it was rebuilt from the S3
+  backup at startup, ``error`` also when that restore failed. ``last_backup_at``: the newest copy in S3.
 - ``llm``: which provider keys are set, without calling a model: Groq -> ``ok``, OpenRouter only ->
   ``fallback``, neither -> ``unavailable`` (the agents then return their template answers).
 
@@ -17,6 +17,7 @@ import logging
 import sqlite3
 from pathlib import Path
 
+from loansight_api.backup import Backups
 from loansight_api.config import Settings
 from loansight_api.models import Health
 from loansight_api.serving import ServingState
@@ -74,10 +75,14 @@ def check_llm(settings: Settings) -> str:
     return "unavailable"
 
 
-def health(state: ServingState, settings: Settings) -> Health:
+def health(state: ServingState, settings: Settings, backups: Backups) -> Health:
     serving_file, live_release = check_serving(state)
     s3 = check_s3(state)
     sqlite = check_sqlite(settings)
+    if backups.restore_failed:
+        sqlite = "error"
+    elif sqlite == "ok" and backups.restored:
+        sqlite = "restored"
     llm = check_llm(settings)
     if serving_file != "ok":
         status = "down"
@@ -91,5 +96,6 @@ def health(state: ServingState, settings: Settings) -> Health:
         serving_file=serving_file,
         s3=s3,
         sqlite=sqlite,
+        last_backup_at=backups.last_backup_at.isoformat() if backups.last_backup_at else None,
         llm=llm,
     )

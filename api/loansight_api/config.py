@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     s3_bucket: str | None = None
     # Review decisions and LLM call logs (issue P2 adds the tables, the S3 backup and the restore).
     sqlite_path: str = "data/loansight.sqlite"
+    # Where the SQLite file is copied after each review and nightly, and restored from at startup when
+    # there is no file (issue P2): s3://…/loansight/backups/<environment> on AWS. Unset: no backups.
+    backup_root: str | None = None
     # LLM providers, the same variables as ai/.env: Groq is the default, OpenRouter the fallback.
     groq_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("GROQ_API_KEY"))
     openrouter_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
