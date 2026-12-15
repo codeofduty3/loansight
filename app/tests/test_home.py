@@ -20,7 +20,7 @@ def test_sidebar_has_the_release_selector_and_find_a_loan(fake):
     assert release.value == "2026-06"
     assert release.format_func("2026-06") == "June 2026 · live"
     assert at.sidebar.text_input[0].label.startswith("Find a loan")
-    assert "Signed in as analyst@example.com" in at.sidebar.caption[-1].value
+    assert "Reviewing as analyst@example.com" in at.sidebar.caption[-1].value
 
 
 def test_find_a_loan_opens_loan_detail(fake):

@@ -5,8 +5,8 @@
 # - /loansight/api/<environment>/<VAR> for the API, environment staging or production (for example
 #   /loansight/api/staging/LOANSIGHT_API_KEY). On every start, and on every deploy, the API instance
 #   writes <environment>.secrets.env from them (templates/api-cloud-init.sh.tftpl).
-# - /loansight/app/<environment>/<NAME> for the Streamlit app on the same instance: the gate's
-#   password hash for Caddy, and later Streamlit's sign-in settings ([auth] in its secrets.toml).
+# - /loansight/app/<environment>/<NAME> for the Streamlit app on the same instance: the team's
+#   reviewer list ([access] in its secrets.toml).
 #   The app's api_key is the API's LOANSIGHT_API_KEY, read from /loansight/api/<environment>/.
 # Terraform holds only the permissions, not the secrets: values written here would sit in plain
 # text in the state file. The team sets them with `aws ssm put-parameter` (docs/operations.md). The
@@ -128,8 +128,9 @@ locals {
   }
 
   # Set for each environment, under /loansight/app/staging/ and /loansight/app/production/.
+  # Without the list, the app shows reviews as off.
   app_parameters = {
-    GATE_PASSWORD_HASH = { type = "SecureString", required = true, purpose = "bcrypt hash of the app's password (Caddy basic auth); without it the app opens to no password" }
+    "access/reviewers" = { type = "String", required = true, purpose = "Team reviewers, Name=email pairs separated by commas; the sidebar's Reviewing as list" }
   }
 
   expected_parameters = merge(

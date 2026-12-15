@@ -19,7 +19,7 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 | Make room when the instance's disk is nearly full | [Grow the disk](#grow-the-disk) |
 | Know how long the backfill takes, or rerun quarters that failed | [Backfill](#backfill) |
 | Deploy, roll back or manage secrets for the API or the Streamlit app | [Deploy](#deploy), [Rollback](#rollback), [Secrets](#secrets) |
-| Set or change the API key, an LLM key or the app's password | [Secrets](#secrets) |
+| Set or change the API key, an LLM key or the team's reviewer list | [Secrets](#secrets) |
 | Check the API instance has the memory for its four containers | [API instance memory](#api-instance-memory) |
 
 ## Processing instance
@@ -683,7 +683,7 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 
 ## Environments
 
-Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and asks for a password (Caddy basic auth, user `loansight`) until Streamlit's own sign-in replaces it. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
+Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. The apps have no password: anyone with the link can open them, and a reviewer picks their name in the sidebar (`[access] reviewers`, below). Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and has no password and no sign-in; a reviewer picks their name from the team list. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
@@ -738,7 +738,7 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
 | Part | When it deploys | How |
 |---|---|---|
 | API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:<environment>-<commit>` (for example `staging-<full commit SHA>`) and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check ([`api/scripts/healthcheck.py`](../api/scripts/healthcheck.py)): the container is healthy when `/health` answers 200 or 503. If it doesn't become healthy, `start.sh` starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS and puts the answer in its summary; `down` (503, no serving file yet) passes with a warning, any other answer or none fails the job |
-| Streamlit app | `app/`, `.dockerignore` or `deploy.yml` changed | The `app` job builds [`app/Dockerfile`](../app/Dockerfile), pushes `loansight-app:<environment>-<commit>` and `loansight-app:<environment>` to ECR, then runs `/opt/loansight/start.sh app-<environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the app's `secrets.toml` from Parameter Store ([Secrets](#secrets)), pulls the image, starts a new container and waits up to 3 minutes for its health check (`/_stcore/health`); if it doesn't become healthy, the previous image starts again and the job fails. Last, the job calls `/_stcore/health` over HTTPS, which must answer 200, and `/` with no password, which must answer 401: an app open to anyone fails the job |
+| Streamlit app | `app/`, `.dockerignore` or `deploy.yml` changed | The `app` job builds [`app/Dockerfile`](../app/Dockerfile), pushes `loansight-app:<environment>-<commit>` and `loansight-app:<environment>` to ECR, then runs `/opt/loansight/start.sh app-<environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the app's `secrets.toml` from Parameter Store ([Secrets](#secrets)), pulls the image, starts a new container and waits up to 3 minutes for its health check (`/_stcore/health`); if it doesn't become healthy, the previous image starts again and the job fails. Last, the job calls `/_stcore/health` over HTTPS, which must answer 200 |
 | API spec site | `docs/api/**` changed | The `api-docs` job deploys to Vercel |
 | Codelab | `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changed | The `codelab` job builds with claat and deploys to Vercel |
 
@@ -750,7 +750,7 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
    curl -s https://staging-api.98-91-144-139.sslip.io/health
    ```
 
-For the app, the summary shows the image tag, the health answer and the 401. From a laptop, `curl -s https://staging-app.98-91-144-139.sslip.io/_stcore/health` prints `ok`; the app itself asks for the password in the browser.
+For the app, the summary shows the image tag and the health answer. From a laptop, `curl -s https://staging-app.98-91-144-139.sslip.io/_stcore/health` prints `ok`; the app opens with no password.
 
 **If the API or app job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which means `/health` didn't answer 200 or 503 within 3 minutes: the API crashed on startup or hangs. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging`, `api-production`, `app-staging` or `app-production`; [Read the logs](#read-the-logs)). An app job that fails with `usage: start.sh` ran on an instance that hasn't been rebuilt since the app moved there ([Set up deploys](#set-up-deploys-once), step 1).
 
@@ -810,7 +810,7 @@ An admin does this once, and step 1 again for any change to the instance's files
    gh variable set API_URL --env production --body "$(terraform -chdir=infra output -json api_urls | jq -r .production)"
    ```
 
-   And each one's `APP_URL`, which the app job uses to check `/_stcore/health` and the password:
+   And each one's `APP_URL`, which the app job uses to check `/_stcore/health`:
 
    ```bash
    gh variable set APP_URL --env staging --body "$(terraform -chdir=infra output -json app_urls | jq -r .staging)"
@@ -821,9 +821,9 @@ An admin does this once, and step 1 again for any change to the instance's files
    ```
 
 4. **Laptop.** Set each environment's API secrets in Parameter Store ([Secrets](#secrets)).
-5. **Laptop.** Set each app's password ([Secrets](#secrets), "The app's password"). Until it is set, the app asks for a password nobody has. The app needs no other secret: `start.sh` gives it its API's URL and key.
+5. **Laptop.** Set each app's reviewer list ([Secrets](#secrets), "The team's reviewer list"). Until it is set, reviews are off. The app needs no other secret: `start.sh` gives it its API's URL and key.
 6. **GitHub.** Run the `Deploy` workflow on `staging` (**Actions**, **Deploy**, **Run workflow**).
-7. **Check.** The `api` and `app` jobs are green, `/health` on the staging API URL answers, and the staging app URL asks for the password and then shows the app. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` shows `api-staging: running` and `app-staging: running` with their images.
+7. **Check.** The `api` and `app` jobs are green, `/health` on the staging API URL answers, and the staging app URL shows the app with no password. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` shows `api-staging: running` and `app-staging: running` with their images.
 8. **Check.** Measure the memory ([API instance memory](#api-instance-memory)).
 9. **Streamlit Community Cloud.** Once the staging app on the instance works, Dany decides when to delete the `loansight-staging` and `loansight` apps there.
 
@@ -851,14 +851,14 @@ Go back to an earlier API or app image when a deploy works but the new version m
 
 ## Secrets
 
-Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there, which is how Streamlit's sign-in settings (`[auth]`) will be set; `analyst_email` is refused, so nobody behind the shared password can review under someone else's name. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
+Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there, which is how Streamlit's sign-in settings (`[auth]`) will be set; `analyst_email` is refused, so a reviewer can only be a name on the team list. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
 
 | Secret | Used by | Where it's set | How to rotate |
 |---|---|---|---|
 | `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`); `start.sh` also writes it into the app's `secrets.toml` as `api_key` | New value in Parameter Store, then restart the environment (step 3 below): the API and the app get it together |
 | `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (default provider) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
 | `OPENROUTER_API_KEY` | The agents (fallback provider) | Parameter Store `/loansight/api/<environment>/OPENROUTER_API_KEY` (`SecureString`) | New key in OpenRouter, then Parameter Store and restart |
-| `GATE_PASSWORD_HASH` | Caddy: the password in front of the Streamlit app (user `loansight`) | Parameter Store `/loansight/app/<environment>/GATE_PASSWORD_HASH` (`SecureString`), a bcrypt hash, never the password | "The app's password" below |
+| `access/reviewers` | The Streamlit app: the names in the sidebar's **Reviewing as** list, each with its email (`[access] reviewers`) | Parameter Store `/loansight/app/<environment>/access/reviewers` (`String`) | "The team's reviewer list" below |
 | `api_url`, `api_key` | The Streamlit app | Written by `start.sh` into `/opt/loansight/app/<environment>/secrets.toml`; `api_key` is `LOANSIGHT_API_KEY` | Change `LOANSIGHT_API_KEY` |
 | `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET` | The pipeline | Parameter Store `/loansight/pipeline/` | [Pipeline settings](#pipeline-settings) |
 | `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
@@ -902,23 +902,17 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 
-**The app's password.** The browser asks for a username and a password: the username is `loansight`, the same for both environments and set in the Caddyfile; only the password is a secret. Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
+**The team's reviewer list.** The apps have no password and no sign-in. A reviewer picks their name in the sidebar's **Reviewing as** list, and each review is recorded under that person's email. The list lives in Parameter Store as comma-separated `Name=email` pairs, for example `Dany Sigha=you@example.edu,Kahan Jash=you2@example.edu`; the emails are the API's reviewer field, so they must be real addresses. Use `production` in the name for production.
 
-1. **Laptop.** Make the hash: Caddy asks for the password twice and prints the hash. Docker pulls the `caddy:2` image the first time.
-
-   ```bash
-   docker run --rm -it caddy:2 caddy hash-password
-   ```
-
-2. **Laptop.** Paste the hash at the prompt. Use `production` in the name for production.
+1. **Laptop.** Set the list. Replace the pairs with the team's names and emails:
 
    ```bash
-   printf 'hash: '; read -r H; aws ssm put-parameter --name /loansight/app/staging/GATE_PASSWORD_HASH --type SecureString --overwrite --value "$H" --query Version --output text; unset H
+   aws ssm put-parameter --name /loansight/app/staging/access/reviewers --type String --overwrite --value "<Name=email,Name=email>" --query Version --output text
    ```
 
-3. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`. `start.sh` writes the hashes for Caddy (`/opt/loansight/caddy.secrets.env`) and Caddy restarts with them, which interrupts both environments for a second or two.
+2. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`.
 
-4. **Check.** The app URL asks for a username and password, takes `loansight` with the new one and refuses the old one.
+3. **Check.** The staging app shows the picker in the sidebar, and choosing a name shows **Reviewing as** with its email.
 
 ### Which secrets are set
 

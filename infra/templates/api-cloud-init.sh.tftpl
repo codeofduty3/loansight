@@ -56,24 +56,13 @@ ${staging_host} {
 	reverse_proxy api-staging:8000
 }
 
-# The Streamlit apps, behind a password (basic auth) until Streamlit's own sign-in replaces it.
-# Each environment's bcrypt hash comes from /loansight/app/<environment>/GATE_PASSWORD_HASH through
-# caddy.secrets.env (start.sh). With no hash set, the default is the hash of a random password
-# nobody kept, so the app stays closed. /_stcore/health is open for deploy.yml's check.
-# reverse_proxy carries Streamlit's WebSocket (/_stcore/stream) as it is.
+# The Streamlit apps. Caddy proxies them as they are; reverse_proxy carries Streamlit's WebSocket
+# (/_stcore/stream) too. Team members pick their name in the app; see app/loansight_app/ui.py.
 ${app_production_host} {
-	@gated not path /_stcore/health
-	basic_auth @gated {
-		loansight {$PRODUCTION_APP_GATE_HASH:$2a$12$4HKw4TTHF3EW2z/1U46GkOYYy.YI9MaOfmeR7KLXYBuoxEYvFmYLW}
-	}
 	reverse_proxy app-production:8501
 }
 
 ${app_staging_host} {
-	@gated not path /_stcore/health
-	basic_auth @gated {
-		loansight {$STAGING_APP_GATE_HASH:$2a$12$4HKw4TTHF3EW2z/1U46GkOYYy.YI9MaOfmeR7KLXYBuoxEYvFmYLW}
-	}
 	reverse_proxy app-staging:8501
 }
 CADDY
@@ -89,9 +78,6 @@ services:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
-    env_file:
-      - path: caddy.secrets.env
-        required: false   # start.sh writes it before it starts caddy
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -188,20 +174,15 @@ print("wrote " + out + ": " + ", ".join(sorted(params)))
 WRITE
 
 cat > write_app_secrets.py <<'WRITE'
-"""Write a Streamlit app's secrets.toml, or Caddy's gate hashes, from Parameter Store.
+"""Write a Streamlit app's secrets.toml from Parameter Store.
 
   write_app_secrets.py toml <out> <api_url> <api_params.json>   stdin: /loansight/app/<environment>/
-  write_app_secrets.py caddy <out>                             stdin: /loansight/app/
 
 toml: api_url is the environment's API on the instance's Docker network, api_key its
 LOANSIGHT_API_KEY (from api_params.json, what start.sh read from /loansight/api/<environment>/).
 Every other parameter under /loansight/app/<environment>/ goes in too, the path below the
 environment giving its TOML table: /loansight/app/staging/auth/client_id sets client_id in [auth]
-(Streamlit's sign-in). GATE_* parameters are Caddy's and are left out; analyst_email is for local
-runs only and is refused. Exits 3, writing nothing, if LOANSIGHT_API_KEY isn't set.
-
-caddy: <ENVIRONMENT>_APP_GATE_HASH from each /loansight/app/<environment>/GATE_PASSWORD_HASH, a
-bcrypt hash. An environment with none gets the default in the Caddyfile, which opens to no password.
+(Streamlit's sign-in). analyst_email is for local runs only and is refused. Exits 3, writing nothing, if LOANSIGHT_API_KEY isn't set.
 """
 
 import json
@@ -254,8 +235,6 @@ def toml(out, api_url, api_params_path):
         parts = p["Name"].split("/")[4:]  # below /loansight/app/<environment>/
         if not parts or not all(KEY.fullmatch(part) for part in parts):
             sys.exit(p["Name"] + ": each part of the name below the environment must be a TOML bare key")
-        if parts[0].startswith("GATE_"):
-            continue
         if parts[0] in RESERVED:
             sys.exit(p["Name"] + ": " + parts[0] + " is set by start.sh or is for local runs only")
         node = tree
@@ -273,32 +252,11 @@ def toml(out, api_url, api_params_path):
     print("wrote " + out + ": " + ", ".join(["api_url", "api_key"] + sorted(names)))
 
 
-def caddy(out):
-    hashes = {}
-    for p in parameters(sys.stdin):
-        parts = p["Name"].split("/")
-        if len(parts) != 5 or parts[4] != "GATE_PASSWORD_HASH":
-            continue
-        if parts[3] not in ("production", "staging"):
-            sys.exit(p["Name"] + ": the environment must be production or staging")
-        value = p["Value"].strip()
-        if not BCRYPT.fullmatch(value):
-            sys.exit(p["Name"] + ": not a bcrypt hash (docs/operations.md#secrets)")
-        hashes[parts[3].upper() + "_APP_GATE_HASH"] = value
-    lines = ["# Written by start.sh from Parameter Store. Change the parameters, not this file."]
-    # Single quotes: Compose takes the value as written, with no $ interpolation.
-    lines += [name + "='" + hashes[name] + "'" for name in sorted(hashes)]
-    write(out, lines)
-    print("wrote " + out + ": " + (", ".join(sorted(hashes)) or "no gate hashes, both apps closed"))
-
-
 if __name__ == "__main__":
     if sys.argv[1:2] == ["toml"] and len(sys.argv) == 5:
         toml(*sys.argv[2:])
-    elif sys.argv[1:2] == ["caddy"] and len(sys.argv) == 3:
-        caddy(sys.argv[2])
     else:
-        sys.exit("usage: write_app_secrets.py toml <out> <api_url> <api_params.json> | caddy <out>")
+        sys.exit("usage: write_app_secrets.py toml <out> <api_url> <api_params.json>")
 WRITE
 
 cat > start.sh <<'START'
@@ -339,11 +297,6 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# The apps' gate hashes, for Caddy. If they can't be read, Caddy keeps the last ones.
-if ! { aws ssm get-parameters-by-path --path /loansight/app/ --recursive --with-decryption --output json \
-    | python3 write_app_secrets.py caddy caddy.secrets.env; }; then
-  echo "caddy: the app gate hashes in Parameter Store couldn't be read; keeping the last ones" >&2
-fi
 docker compose up -d caddy
 
 failed=0
