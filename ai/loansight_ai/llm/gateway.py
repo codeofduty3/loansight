@@ -163,6 +163,10 @@ class CallStore:
                 [r.get(c) for c in LLM_CALLS_COLUMNS],
             )
             self._con.commit()
+        # The same row, one JSON line on stdout: the API container's output goes to CloudWatch,
+        # where a trace id finds its calls with their timings (the SQLite copy stays the record).
+        fields = {k: r.get(k) for k in LLM_CALLS_COLUMNS if k != "request_id"}
+        log.info(json.dumps({"llm_call": fields}, default=str))
 
     def calls(self, trace_id: str) -> list[dict[str, Any]]:
         with self._lock:

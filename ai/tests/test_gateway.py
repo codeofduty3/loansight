@@ -136,6 +136,24 @@ async def test_every_call_is_logged_with_tokens_and_cost(tmp_path):
     assert usage["models"] == [SMALL]
 
 
+async def test_every_call_is_also_one_json_line_on_stdout(tmp_path, caplog):
+    import json
+
+    g = gateway(tmp_path, config())
+    with caplog.at_level("INFO", logger="loansight_ai.llm.gateway"):
+        await route(g, "t-stdout")
+    [row] = g.store.calls("t-stdout")
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith('{"llm_call"')]
+    logged = json.loads(line)["llm_call"]
+    assert "request_id" not in logged  # the row's id is not repeated on stdout
+    assert logged["trace_id"] == "t-stdout"
+    assert logged["agent"] == "router"
+    assert logged["model"] == SMALL
+    assert logged["input_tokens"] == row["input_tokens"]
+    assert logged["latency_ms"] == row["latency_ms"]
+    assert logged["status"] == "ok"
+
+
 async def test_failure_and_fallback_are_both_logged(tmp_path):
     g = gateway(tmp_path, config(small="litellm.RateLimitError"))
     out = await route(g, "t-fb")
