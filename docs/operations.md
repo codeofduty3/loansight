@@ -683,7 +683,7 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 
 ## Environments
 
-Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. The apps have no password: anyone with the link can open them, and a reviewer picks their name in the sidebar (`[access] reviewers`, below). Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and has no password and no sign-in; a reviewer picks their name from the team list. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
+Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. The apps have no password: anyone with the link can open them, and before anything else a reviewer picks their name from the team list (`[access] reviewers`, below). The browser remembers the pick, so a reopened app goes straight in until the reviewer chooses **Switch reviewer**. Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and has no sign-in of its own. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
@@ -821,7 +821,7 @@ An admin does this once, and step 1 again for any change to the instance's files
    ```
 
 4. **Laptop.** Set each environment's API secrets in Parameter Store ([Secrets](#secrets)).
-5. **Laptop.** Set each app's reviewer list ([Secrets](#secrets), "The team's reviewer list"). Until it is set, reviews are off. The app needs no other secret: `start.sh` gives it its API's URL and key.
+5. **Laptop.** Set each app's reviewer list ([Secrets](#secrets), "The team's reviewer list"). Until it is set, the app shows a message and does not open. The app needs no other secret: `start.sh` gives it its API's URL and key.
 6. **GitHub.** Run the `Deploy` workflow on `staging` (**Actions**, **Deploy**, **Run workflow**).
 7. **Check.** The `api` and `app` jobs are green, `/health` on the staging API URL answers, and the staging app URL shows the app with no password. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` shows `api-staging: running` and `app-staging: running` with their images.
 8. **Check.** Measure the memory ([API instance memory](#api-instance-memory)).
@@ -851,14 +851,14 @@ Go back to an earlier API or app image when a deploy works but the new version m
 
 ## Secrets
 
-Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there, which is how Streamlit's sign-in settings (`[auth]`) will be set; `analyst_email` is refused, so a reviewer can only be a name on the team list. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
+Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there; `analyst_email` is refused, so a reviewer can only be a name on the team list. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
 
 | Secret | Used by | Where it's set | How to rotate |
 |---|---|---|---|
 | `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`); `start.sh` also writes it into the app's `secrets.toml` as `api_key` | New value in Parameter Store, then restart the environment (step 3 below): the API and the app get it together |
 | `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (default provider) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
 | `OPENROUTER_API_KEY` | The agents (fallback provider) | Parameter Store `/loansight/api/<environment>/OPENROUTER_API_KEY` (`SecureString`) | New key in OpenRouter, then Parameter Store and restart |
-| `access/reviewers` | The Streamlit app: the names in the sidebar's **Reviewing as** list, each with its email (`[access] reviewers`) | Parameter Store `/loansight/app/<environment>/access/reviewers` (`String`) | "The team's reviewer list" below |
+| `access/reviewers` | The Streamlit app: the names on the sign-in step, each with its email (`[access] reviewers`) | Parameter Store `/loansight/app/<environment>/access/reviewers` (`String`) | "The team's reviewer list" below |
 | `api_url`, `api_key` | The Streamlit app | Written by `start.sh` into `/opt/loansight/app/<environment>/secrets.toml`; `api_key` is `LOANSIGHT_API_KEY` | Change `LOANSIGHT_API_KEY` |
 | `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET` | The pipeline | Parameter Store `/loansight/pipeline/` | [Pipeline settings](#pipeline-settings) |
 | `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
@@ -902,7 +902,7 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 
-**The team's reviewer list.** The apps have no password and no sign-in. A reviewer picks their name in the sidebar's **Reviewing as** list, and each review is recorded under that person's email. The list lives in Parameter Store as comma-separated `Name=email` pairs, for example `Dany Sigha=you@example.edu,Kahan Jash=you2@example.edu`; the emails are the API's reviewer field, so they must be real addresses. Use `production` in the name for production.
+**The team's reviewer list.** The apps have no password and no sign-in of their own. Before the app opens, a reviewer picks their name from the list ("Who is reviewing?"), and each review is recorded under that person's email. The browser remembers the pick in a cookie for a year; **Switch reviewer** in the sidebar clears it and asks again. The list lives in Parameter Store as comma-separated `Name=email` pairs, for example `Dany Sigha=you@example.edu,Kahan Jash=you2@example.edu`; the emails are the API's reviewer field, so they must be real addresses. Use `production` in the name for production.
 
 1. **Laptop.** Set the list. Replace the pairs with the team's names and emails:
 
@@ -912,7 +912,7 @@ To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment
 
 2. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`.
 
-3. **Check.** The staging app shows the picker in the sidebar, and choosing a name shows **Reviewing as** with its email.
+3. **Check.** The staging app opens on the "Who is reviewing?" step, and choosing a name and Continue shows **Reviewing as** with its email in the sidebar.
 
 ### Which secrets are set
 

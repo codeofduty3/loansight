@@ -723,7 +723,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [ ] `app/Dockerfile`: installs from `app/requirements.txt`, no secrets in the image; `secrets.toml` written on the instance from Parameter Store at start and mounted read-only
 - [ ] The app calls its environment's API over the instance's Docker network (`http://api-<environment>:8000`), so the API key never crosses the internet
 - [ ] Caddy: HTTPS for `app.<ip>.sslip.io` and `staging-app.<ip>.sslip.io`, WebSocket through the proxy
-- [ ] Access: the app must not be public. Caddy basic auth, password hash in Parameter Store, until `st.login` (Google OIDC) with an allowlist replaces it
+- [ ] Access: the app opens on a sign-in step where the reviewer picks their name from the team list in Parameter Store (`access/reviewers`), remembered in the browser. Google sign-in (`st.login`) was dropped (#150 closed as not planned)
 - [ ] `deploy.yml`: an `app` job that builds and pushes `loansight-app` to ECR and starts it through SSM when `app/` changes, with a health check (`/_stcore/health`) and rollback; production waits for the same approval as the API
 - [ ] Terraform: ECR repository, IAM, Parameter Store record; `make tf-check` passes
 - [ ] Memory: container limits; measure real use with `docker stats` on staging and record it with its date; if four containers don't fit in 4 GiB, propose the instance size
