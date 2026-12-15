@@ -6,6 +6,7 @@ real Router and the real success and failure callbacks.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -152,6 +153,84 @@ async def test_every_call_is_also_one_json_line_on_stdout(tmp_path, caplog):
     assert logged["input_tokens"] == row["input_tokens"]
     assert logged["latency_ms"] == row["latency_ms"]
     assert logged["status"] == "ok"
+
+
+def groq_json_rejection(failed: str | None) -> litellm.BadRequestError:
+    """The error Groq returns when its own JSON check rejects a reply (the body LiteLLM passes on)."""
+    error: dict = {
+        "message": "Failed to validate JSON. Please adjust your prompt.",
+        "type": "invalid_request_error",
+        "code": "json_validate_failed",
+    }
+    if failed is not None:
+        error["failed_generation"] = failed
+    body = json.dumps({"error": error})
+    return litellm.BadRequestError(
+        message=f"litellm.BadRequestError: GroqException - {body}",
+        model=LARGE,
+        llm_provider="groq",
+    )
+
+
+class FakeRouter:
+    """Raises each error in ``errors`` in turn, then answers with ``reply``."""
+
+    def __init__(self, errors: list[Exception], reply: str = ROUTE_JSON):
+        self.errors = list(errors)
+        self.reply = reply
+        self.calls = 0
+
+    async def acompletion(self, **kwargs):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.reply))])
+
+
+def test_failed_generation_is_read_from_groqs_error_body():
+    from loansight_ai.llm.gateway import _failed_generation, _is_invalid_json_reply
+
+    msg = str(groq_json_rejection('{"route": "analyst"}'))
+    assert _is_invalid_json_reply(msg)
+    assert _failed_generation(msg) == '{"route": "analyst"}'
+    assert _failed_generation(str(groq_json_rejection(None))) is None
+    assert _failed_generation("RateLimitError: no body here") is None
+    assert not _is_invalid_json_reply("RateLimitError: Rate limit reached")
+
+
+async def test_a_reply_groq_rejects_is_recovered_from_failed_generation(tmp_path):
+    g = gateway(tmp_path, config())
+    g.router = FakeRouter([groq_json_rejection(ROUTE_JSON)])
+    out = await route(g, "t-recovered")
+    assert out.route == "analyst"
+    assert g.router.calls == 1  # recovered without a second call
+
+
+async def test_an_unrecoverable_rejection_is_retried_once(tmp_path):
+    g = gateway(tmp_path, config())
+    g.router = FakeRouter([groq_json_rejection(None)])
+    out = await route(g, "t-retried")
+    assert out.route == "analyst"
+    assert g.router.calls == 2  # the same call, retried once
+
+
+async def test_a_second_unrecoverable_rejection_is_unavailable(tmp_path):
+    from loansight_ai.llm.gateway import LLMUnavailable
+
+    g = gateway(tmp_path, config())
+    g.router = FakeRouter([groq_json_rejection(None), groq_json_rejection(None)])
+    with pytest.raises(LLMUnavailable):
+        await route(g, "t-both-fail")
+    assert g.router.calls == 2
+
+
+async def test_a_recovered_reply_that_is_still_invalid_is_repaired_once(tmp_path):
+    # The failed text is not a valid RouteDecision: complete_json's repair call answers instead.
+    g = gateway(tmp_path, config())
+    g.router = FakeRouter([groq_json_rejection('{"route": "analyst", "confidence": "high"')])
+    out = await route(g, "t-repair")
+    assert out.route == "analyst"
+    assert g.router.calls == 2  # the rejected call, then the repair call
 
 
 async def test_failure_and_fallback_are_both_logged(tmp_path):
