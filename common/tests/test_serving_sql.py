@@ -7,6 +7,8 @@ L4 prepaid before the live release, L5 defaulted on the book (no zero-balance co
 
 from __future__ import annotations
 
+from datetime import date
+
 import duckdb
 import pytest
 
@@ -145,3 +147,30 @@ def test_code_labels_rows_are_unique_and_nonempty(con):
     rows = con.execute(sv.code_labels_sql()).fetchall()
     assert len(rows) == len(sv.CODE_LABEL_ROWS) > 20
     assert len({(f, c) for f, c, _ in rows}) == len(rows)
+
+
+def test_queue_results_counts_each_order_and_marks_complete_releases():
+    """Tier 1 in 2025-06: the chosen order and the rule's first 2 catch one default each, the
+    model's first 2 both. 2025-09 is open and unscored: no model count, not complete."""
+    c = duckdb.connect()
+    c.execute("""
+        CREATE TABLE wl (loan_id VARCHAR, release_month DATE, tier INT, order_source VARCHAR,
+                         rank_in_tier INT, rule_rank_in_tier INT, pd_calibrated DOUBLE);
+        CREATE TABLE ll (loan_id VARCHAR, release_month DATE, default_next_12m BOOLEAN,
+                         outcome_status VARCHAR);
+        INSERT INTO wl VALUES
+            ('A', DATE '2025-06-01', 1, 'rule', 1, 1, 0.1),
+            ('B', DATE '2025-06-01', 1, 'rule', 2, 3, 0.9),
+            ('C', DATE '2025-06-01', 1, 'rule', 3, 2, 0.5),
+            ('D', DATE '2025-09-01', 1, 'rule', 1, 1, NULL);
+        INSERT INTO ll VALUES
+            ('A', DATE '2025-06-01', false, 'complete'),
+            ('B', DATE '2025-06-01', true, 'complete'),
+            ('C', DATE '2025-06-01', true, 'complete'),
+            ('D', DATE '2025-09-01', NULL, 'so_far');
+    """)
+    rows = c.execute(sv.queue_results_sql("wl", "ll", queue_size=2) + " ORDER BY release_month").fetchall()
+    assert rows == [
+        (date(2025, 6, 1), 1, "rule", 3, 2, 1, 1, 2, True),
+        (date(2025, 9, 1), 1, "rule", 1, 0, 0, 0, None, False),
+    ]

@@ -23,6 +23,8 @@ live release: its 12-month window has only begun (docs/data.md, Serving file).
 
 from __future__ import annotations
 
+from loansight_common.schemas import REVIEW_QUEUE_SIZE
+
 # Why a loan left the book (performance field 44).
 DEFAULT_CODES = ("02", "03", "09", "15")
 PREPAID_CODE = "01"
@@ -99,6 +101,34 @@ def listed_loans_sql(
         LEFT JOIN {outcomes} o USING (loan_id, release_month)
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         WHERE w.release_month IN (SELECT release_month FROM {served})"""  # noqa: S608 - table names, not user input
+
+
+def queue_results_sql(watchlist: str, listed_loans: str, queue_size: int = REVIEW_QUEUE_SIZE) -> str:
+    """The ``queue_results`` table: one row per release and tier, with each order's defaults in the
+    tier's first ``queue_size`` loans. The chosen order is ``rank_in_tier`` and the rule's is
+    ``rule_rank_in_tier``; the model's is ``pd_calibrated`` highest first, ties by ``loan_id``. A
+    release is ``complete`` when every tier's outcomes are complete. Counts every loan on the list,
+    the 20% development sample included (the Releases and model page, not decision rule 0)."""
+    n = int(queue_size)
+    return f"""
+        WITH j AS (
+            SELECT w.release_month, w.tier, w.order_source, w.rank_in_tier, w.rule_rank_in_tier,
+                   w.pd_calibrated, l.default_next_12m AS d, l.outcome_status,
+                   row_number() OVER (PARTITION BY w.release_month, w.tier
+                                      ORDER BY w.pd_calibrated DESC, w.loan_id) AS model_rank
+            FROM {watchlist} w LEFT JOIN {listed_loans} l USING (loan_id, release_month)),
+        t AS (
+            SELECT release_month, tier, min(order_source) AS order_source, count(*) AS trouble_loans,
+                   count(*) FILTER (d) AS defaults,
+                   count(*) FILTER (d AND rank_in_tier <= {n}) AS defaults_chosen,
+                   count(*) FILTER (d AND rule_rank_in_tier <= {n}) AS defaults_rule,
+                   CASE WHEN count(pd_calibrated) = count(*)
+                        THEN count(*) FILTER (d AND model_rank <= {n}) END AS defaults_model,
+                   bool_and(outcome_status IS NOT DISTINCT FROM 'complete' AND d IS NOT NULL) AS done
+            FROM j GROUP BY release_month, tier)
+        SELECT release_month, tier, order_source, trouble_loans, defaults, defaults_chosen, defaults_rule,
+               defaults_model, bool_and(done) OVER (PARTITION BY release_month) AS complete
+        FROM t"""  # noqa: S608 - table names, not user input
 
 
 def loan_history_sql(listed_loans: str, performance: str) -> str:
