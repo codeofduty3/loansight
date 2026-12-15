@@ -26,11 +26,13 @@
 # A call refused at a limit is not retried (retry_policy: RateLimitErrorRetries 0): the router would
 # otherwise wait for the minute to pass, about 60 seconds, past the 10-second p95 target. It goes to the
 # next deployment, or, with none left, the agent answers at once with its fallback (issue P3).
+# drop_params on the two OpenAI reasoning deployments: they reject temperature=0.0 (the gateway's default)
+# while reasoning, and drop_params removes that one parameter. Groq's gpt-oss models accept it, so they don't set it.
 model_list:
   - model_name: llm-small
-    litellm_params: {model: openai/gpt-6-luna, reasoning_effort: medium, rpm: 5000, tpm: 2000000}
+    litellm_params: {model: openai/gpt-6-luna, reasoning_effort: medium, drop_params: true, rpm: 5000, tpm: 2000000}
   - model_name: llm-large
-    litellm_params: {model: openai/gpt-6.1-sol, reasoning_effort: medium, rpm: 5000, tpm: 1000000}
+    litellm_params: {model: openai/gpt-6.1-sol, reasoning_effort: medium, drop_params: true, rpm: 5000, tpm: 1000000}
   - model_name: llm-small-groq
     litellm_params: {model: groq/openai/gpt-oss-20b, reasoning_effort: low, rpm: 30, tpm: 8000}
   - model_name: llm-large-groq
