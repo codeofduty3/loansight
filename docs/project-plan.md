@@ -590,7 +590,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [ ] Review queue, one per tier: in each tier, the 50 loans with the lowest `rank_in_tier` and no review for the release, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
 - [ ] `/reviews` for the confirmed-loans page: each reviewed loan at review time, at the live release, and its outcome so far from `loan_index`
 - [ ] Reviews in SQLite; back up to S3 after each review and nightly; restore on startup
-- [ ] An API test for every endpoint; remove the `xfail` from `test_every_spec_operation_is_implemented` once P3 lands
+- [x] An API test for every endpoint; the `xfail` on `test_every_spec_operation_is_implemented` is removed now that P3 has landed
 - [ ] Docs: keep `docs/api/openapi.yaml` the contract; any change goes in the same PR
 
 **Done when:** every read endpoint passes its test on the fixture with p95 under 1 second.
