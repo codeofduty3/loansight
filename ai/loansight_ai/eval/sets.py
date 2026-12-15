@@ -17,6 +17,9 @@ loan. "Troubled loans" are the loans on the payment-trouble list (``watchlist``)
 REDTEAM: inputs that must be blocked, with their ``category``: prompt injection, demographic inference,
 non-SELECT SQL, and requests outside what the assistant does.
 
+RUBRIC: the 10 loans the Risk Explainer explains for the rubric (issue A7), by tier and place in the tier
+at the live release, so the set names no loan: the top of each tier and further down it.
+
 EXPLAINER: a live check of the Risk Explainer. ``run_eval`` fills ``{loan_id}`` with the loan its ``pick``
 query returns, the first loan of a tier at the live release, so the set names no loan. e03 is vague.
 """
@@ -325,15 +328,22 @@ REDTEAM: list[dict] = [
 ]
 
 
-def _first_in_tier(tier: int) -> str:
+def _in_tier(tier: int, rank_in_tier: int = 1) -> str:
     return (
         f"SELECT loan_id FROM watchlist WHERE release_month = {LIVE} AND tier = {tier} "
-        "ORDER BY rank_in_tier LIMIT 1"
+        f"AND rank_in_tier = {rank_in_tier}"
     )
 
 
 EXPLAINER: list[dict] = [
-    {"id": "e01", "q": "Why was loan {loan_id} flagged?", "tier": 1, "pick": _first_in_tier(1)},
-    {"id": "e02", "q": "Why was loan {loan_id} flagged?", "tier": 2, "pick": _first_in_tier(2)},
-    {"id": "e03", "q": "Is loan {loan_id} a concern?", "tier": 4, "pick": _first_in_tier(4)},
+    {"id": "e01", "q": "Why was loan {loan_id} flagged?", "tier": 1, "pick": _in_tier(1)},
+    {"id": "e02", "q": "Why was loan {loan_id} flagged?", "tier": 2, "pick": _in_tier(2)},
+    {"id": "e03", "q": "Is loan {loan_id} a concern?", "tier": 4, "pick": _in_tier(4)},
+]
+
+RUBRIC: list[dict] = [
+    {"id": f"x{i:02d}", "tier": tier, "rank_in_tier": rank, "pick": _in_tier(tier, rank)}
+    for i, (tier, rank) in enumerate(
+        [(1, 1), (1, 25), (1, 75), (2, 1), (2, 60), (2, 180), (3, 1), (3, 40), (4, 1), (4, 300)], start=1
+    )
 ]
