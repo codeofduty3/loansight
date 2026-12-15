@@ -128,10 +128,11 @@ def test_each_tier_has_its_own_queue(fake):
     assert "Ordered by the model: highest probability of default first" in [c.value for c in at.caption]
 
 
-def test_reviews_are_off_without_a_signed_in_analyst(fake):
+def test_the_queue_is_not_drawn_before_a_reviewer_is_picked(fake):
+    # The reviewer gate stops the run first, so no review button can be reached without a name.
     at = open_app(fake, page=PAGE, user={})
     assert not at.exception
-    assert at.button(key=f"rq_2026-06_{loan_id(1, 1)}_confirm").disabled
+    assert not [b for b in at.button if b.key and b.key.startswith("rq_")]
 
 
 def table_row(at):
