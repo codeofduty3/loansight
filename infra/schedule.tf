@@ -3,8 +3,9 @@
 # pipeline starts by itself when the instance boots (processing.tf); D7's daily_run stops the
 # instance at the end of every run, including the runs that find no new release.
 #
-# Off until D7 (#19) merges: nothing stops the instance before then, so each scheduled start would
-# run it all day (about $0.50 an hour). Turn it on with processing_schedule_enabled = true.
+# Created off, because before D7 (#19) nothing stopped the instance and each scheduled start would
+# have run it all day (about $0.50 an hour). On since Dec 15 2026 (I2, #39), after D7's first
+# complete run; processing_schedule_enabled = false turns it off.
 
 resource "aws_iam_role" "scheduler" {
   name               = "loansight-scheduler"

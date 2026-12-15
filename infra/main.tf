@@ -6,8 +6,8 @@
 #   api.tf         API instance, Elastic IP, security group (80/443 in), IAM role; Caddy + Compose
 #   processing.tf  processing instance (runs the pipeline image), security group (no inbound), IAM role
 #                  that can pull the image and stop only itself
-#   schedule.tf    EventBridge Scheduler: start the processing instance daily at 06:00 UTC (I2; off
-#                  until D7's daily_run stops the instance, processing_schedule_enabled)
+#   schedule.tf    EventBridge Scheduler: start the processing instance daily at 06:00 UTC (I2; on since
+#                  Dec 15 2026, processing_schedule_enabled)
 #   github_oidc.tf OIDC provider; CI roles that read the DVC remote and push the pipeline image;
 #                  role GitHub Actions deploys the API with
 #   iam.tf         groups loansight-dvc-writers and loansight-developers, and their members
