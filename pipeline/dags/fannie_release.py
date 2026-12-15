@@ -64,7 +64,9 @@ score_trouble_loans  gold/loan_scores: every payment-trouble loan, scored by the
                      model in use.
 build_watchlist      gold/watchlist and gold/list_movement.
 fairness_report      gold/fairness_report, with the HMDA bands from
-                     gold/hmda_context (old metro codes mapped; docs/data.md).
+                     gold/hmda_context (old metro codes mapped; docs/data.md),
+                     for the release and again for the four before it, whose
+                     outcomes gold just refreshed.
 export_serving       serving/{release}/loansight.duckdb: the ten serving tables,
                      checked against the contract, uploaded, then
                      serving/current.json last; records it under
@@ -292,9 +294,14 @@ def fannie_release():
 
     @task(retries=1, execution_timeout=timedelta(hours=2))
     def fairness_report(month: str) -> dict:
+        # The month's report, then the four before it again: gold just refreshed
+        # their loan_outcomes, so their precision, recall and actual_rate fill in
+        # as each outcome window completes (#19).
         from loansight import risk_tasks
 
-        return risk_tasks.run_fairness(month, cfg)
+        report = risk_tasks.run_fairness(month, cfg)
+        report["refreshed"] = risk_tasks.refresh_previous_fairness(month, cfg)
+        return report
 
     @task(retries=1, execution_timeout=timedelta(hours=3), outlets=[FANNIE_SERVING])
     def export_serving(month: str) -> dict:

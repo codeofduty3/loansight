@@ -117,6 +117,7 @@ locals {
     SPARK_EXECUTOR_MEMORY = { type = "String", required = true, purpose = "Spark size for the processing instance" }
     SPARK_CORES_MAX       = { type = "String", required = true, purpose = "Spark size for the processing instance" }
     SPARK_DRIVER_MEMORY   = { type = "String", required = false, purpose = "Spark size for the processing instance" }
+    SPARK_GOLD_CORES_MAX  = { type = "String", required = false, purpose = "Core cap for a gold build, which runs alone (unset = SPARK_CORES_MAX)" }
   }
 
   # Set for each environment, under /loansight/api/staging/ and /loansight/api/production/.

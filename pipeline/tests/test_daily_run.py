@@ -45,40 +45,36 @@ def test_wait_until_quiet_gives_up_after_the_deadline(monkeypatch):
     )
 
 
-def test_airflow_busy_ignores_own_dag_and_rescheduled_sensors(monkeypatch):
+def test_airflow_busy_asks_every_other_dag_for_working_tasks(monkeypatch):
     calls = []
 
-    def fake_cli(*args):
-        calls.append(args)
-        if args[:2] == ("dags", "list-runs"):
-            return [
-                {"dag_id": "daily_run", "run_id": "own"},
-                {"dag_id": "hmda_bronze", "run_id": "r1"},
-            ]
-        return [
-            {"task_id": "wait_for_new_hmda", "state": "up_for_reschedule"},
-            {"task_id": "download_state", "state": None},
-        ]
+    def fake_count(kind, dag_id, states):
+        calls.append((kind, dag_id, tuple(states)))
+        return 0
 
-    monkeypatch.setattr(instance, "_airflow_cli", fake_cli)
+    monkeypatch.setattr(instance, "_sdk_count", fake_count)
     assert not instance.airflow_busy("daily_run")
-    # Only the other DAG's run was inspected.
-    assert ("tasks", "states-for-dag-run", "hmda_bronze", "r1") in calls
+    assert {c[1] for c in calls} == set(instance.PIPELINE_DAGS) - {"daily_run"}
+    # Only working states count: a rescheduled sensor (up_for_reschedule) is idle.
+    assert all(c[0] == "ti" and "up_for_reschedule" not in c[2] and "running" in c[2] for c in calls)
 
 
 def test_airflow_busy_sees_a_running_task(monkeypatch):
-    def fake_cli(*args):
-        if args[:2] == ("dags", "list-runs"):
-            return [{"dag_id": "hmda_bronze", "run_id": "r1"}]
-        return [{"task_id": "spark_silver", "state": "running"}]
+    def fake_count(kind, dag_id, states):
+        return 1 if dag_id == "hmda_bronze" else 0
 
-    monkeypatch.setattr(instance, "_airflow_cli", fake_cli)
+    monkeypatch.setattr(instance, "_sdk_count", fake_count)
     assert instance.airflow_busy("daily_run")
 
 
-def test_airflow_busy_treats_cli_failure_as_quiet(monkeypatch):
-    monkeypatch.setattr(instance, "_airflow_cli", lambda *a: None)
+def test_sdk_count_outside_a_task_is_quiet():
+    # No task supervisor here (and maybe no Airflow): the count fails and says 0.
+    assert instance._sdk_count("ti", "hmda_bronze", ["running"]) == 0
     assert not instance.airflow_busy("daily_run")
+
+
+def test_pipeline_dags_lists_every_dag_file():
+    assert set(instance.PIPELINE_DAGS) == {p.stem for p in (ROOT / "dags").glob("*.py")}
 
 
 def test_stop_self_off_aws_does_nothing(monkeypatch):

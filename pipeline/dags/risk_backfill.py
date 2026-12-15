@@ -15,18 +15,26 @@ Params
 ------
 start_release  First release to run, YYYY-MM. Default 2022-03 (FIRST_SERVED_RELEASE).
 end_release    Last release, YYYY-MM. Empty: the newest gold/loan_snapshots release.
+stop_instance  Stop the processing instance when the run ends, whatever happened
+               (default true, so a run triggered by hand doesn't leave it on).
+               fannie_backfill passes false: it triggers this DAG as its last
+               step and stops the instance itself after recording the result.
+               daily_run's stop leaves the instance on while this DAG runs.
 
-Trigger it by hand (backfill, reruns after a correction, or a single release with
-start = end). The daily path needs none of this: fannie_release runs the same steps for
+fannie_backfill triggers it after the gold replay, so a full backfill needs one trigger.
+Trigger it by hand for reruns after a correction, or a single release with start = end.
+The daily path needs none of this: fannie_release runs the same steps for
 the release it detects.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from datetime import timedelta
 
 import pendulum
+from airflow.exceptions import AirflowFailException, AirflowSkipException
 from airflow.sdk import Param, dag, get_current_context, task
 
 from loansight.airflow_common import DEFAULT_ARGS
@@ -48,6 +56,11 @@ cfg = get_settings()
     params={
         "start_release": Param("2022-03", type="string", description="First release, YYYY-MM"),
         "end_release": Param("", type="string", description="Last release, YYYY-MM; empty = newest in gold"),
+        "stop_instance": Param(
+            True,
+            type="boolean",
+            description="Stop the processing instance when the run ends (fannie_backfill passes false)",
+        ),
     },
     tags=["loansight", "fannie_mae", "backfill"],
 )
@@ -101,8 +114,27 @@ def risk_backfill():
         manifest.write(cfg, "serving", releases[-1], version=pointer["sha256"][:16], body=pointer)
         return pointer
 
+    @task(trigger_rule="all_done", retries=0, execution_timeout=timedelta(minutes=90))
+    def stop_instance() -> dict:
+        from loansight.instance import stop_self, wait_until_quiet
+
+        if not get_current_context()["params"]["stop_instance"]:
+            raise AirflowSkipException("stop_instance is false: the DAG that triggered this run stops it")
+        wait_minutes = int(os.getenv("STOP_WAIT_MINUTES", "60"))
+        if not wait_until_quiet("risk_backfill", max_wait_minutes=wait_minutes):
+            log.warning("Still busy after %d min; stopping anyway", wait_minutes)
+        return stop_self(cfg.aws_region)
+
+    @task(trigger_rule="one_failed", retries=0)
+    def fail_run() -> None:
+        # stop_instance always ends the run, so without this a failed run would show success.
+        raise AirflowFailException("A risk_backfill task failed (see the red task)")
+
     releases = list_releases()
-    run_risk_steps(releases) >> export_serving(releases)
+    steps = run_risk_steps(releases)
+    exported = export_serving(releases)
+    steps >> exported >> stop_instance()
+    [releases, steps, exported] >> fail_run()
 
 
 risk_backfill()

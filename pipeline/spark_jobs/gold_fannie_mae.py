@@ -48,6 +48,23 @@ EXIT_DQ = 5
 FIRST_RELEASE = "2019-03"
 OUTCOME_RELEASES_BACK = 4  # t-3m .. t-12m get their outcomes refreshed each run
 
+# The silver performance columns gold reads: the snapshot's status and behavior
+# columns (which include the outcome refresh's four) and the partition column.
+# Only these are cached; the rest of silver's ~30 columns are never read.
+PERF_COLUMNS = (
+    "loan_id",
+    "period",
+    "acq_quarter",
+    "months_delinquent",
+    "borrower_assistance",
+    "zero_balance_code",
+    "modified",
+    "loan_age",
+    "current_interest_rate",
+    "current_upb",
+    "servicer_name",
+)
+
 
 def month_diff(later, earlier):
     """Whole months between two date columns (later - earlier)."""
@@ -82,6 +99,15 @@ def read_performance(spark: SparkSession, silver: str) -> DataFrame:
     if "servicer_name" not in perf.columns:
         raise SystemExit("silver fannie_performance has no servicer_name: rebuild silver first")
     return perf
+
+
+def window_start(t: date, outcome_months: list[date]) -> date:
+    """The oldest month any pass of a build reads: t-36 for the snapshot (its
+    reach, features.py), or the first month after an outcome release t' whose
+    window starts earlier (a corrected release far back)."""
+    starts = [labels.add_months(t, -LOOKBACK_MONTHS)]
+    starts += [labels.add_months(t_prime, 1) for t_prime in outcome_months]
+    return min(starts)
 
 
 def build_snapshot(spark: SparkSession, silver: str, t: date, perf_to_t: DataFrame) -> DataFrame:
@@ -235,9 +261,11 @@ def build_outcomes(spark: SparkSession, gold: str, t_prime: date, t: date, perf_
 
 
 def _collect_sample(spark, silver: str, snap_uri: str, t: date, n: int, perf_to_t):
-    """A deterministic sample of written snapshot rows, with every silver
-    month up to t for those loans. perf_to_t holds no month after t, so the
-    recomputation is blind to them by construction."""
+    """A deterministic sample of written snapshot rows, with every month of
+    the build's window for those loans: the same rows the Spark passes read.
+    perf_to_t holds no month after t, so the recomputation is blind to them by
+    construction, and none before the window, which no feature or outcome
+    looks at (features.py, labels.py)."""
     snap = spark.read.parquet(snap_uri)
     sample_rows = snap.orderBy(F.xxhash64("loan_id")).limit(n).collect()
     ids = [r["loan_id"] for r in sample_rows]
@@ -351,15 +379,26 @@ def main(argv: list[str] | None = None) -> int:
         fs.delete(tmp_root)
 
         # One read of silver performance for the whole build. Every pass
-        # (snapshot, the outcome refreshes, the dq samples) works on months
-        # <= t, so the window is read from S3 once and reused from the local
-        # cache: a late 2026 build read ~11.5 GB from S3, twice the table,
-        # before this (issue #19, AWS backfill report).
+        # (snapshot, the outcome refreshes, the dq samples) reads months from
+        # window_start to t and the PERF_COLUMNS, so only that is read from S3
+        # and cached: a late 2026 build read ~11.5 GB from S3, twice the table,
+        # with no cache (Dec 13 2026: 14.8 min on 3 cores). Caching every
+        # column of every month up to t took 19.0 min on 6 cores, 9 of them
+        # filling the cache; this window took 12.3 min, 3.9 filling a 4.3 GB
+        # in-memory cache (Dec 14 2026; issue #19, docs/backfill-aws-report.md).
+        updates_wanted = outcome_releases(t, corrected)
+        start = window_start(t, updates_wanted)
         perf_to_t = (
             read_performance(spark, silver)
-            .filter(F.col("period") <= F.lit(t))
+            .select(*PERF_COLUMNS)
+            .filter((F.col("period") >= F.lit(start)) & (F.col("period") <= F.lit(t)))
             .persist(StorageLevel.MEMORY_AND_DISK)
         )
+        # Fill the cache with one job before the passes use it. Left to the
+        # snapshot, its branches each scan the window at once, before any of
+        # it is cached, and so read parts of it from S3 more than once.
+        metrics["window_start"] = start.isoformat()
+        metrics["window_rows"] = perf_to_t.count()
 
         snap_tmp = f"{tmp_root}/loan_snapshots"
         (
@@ -373,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         metrics["snapshot_rows"] = snap.count()
 
         updates = []
-        for t_prime in outcome_releases(t, corrected):
+        for t_prime in updates_wanted:
             label = format_release(t_prime)
             if not fs.exists(f"{gold}/loan_snapshots/release={label}"):
                 continue  # earlier than the backfill has built yet
