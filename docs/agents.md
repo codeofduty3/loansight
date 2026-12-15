@@ -420,7 +420,10 @@ provider SDK; a test checks this.
 - **Call log:** a LiteLLM success and failure callback writes every call, including each retry and fallback
   attempt, to `llm_calls` (columns in [cost-report.md](cost-report.md#total-tokens)). The gateway waits for
   LiteLLM's background logging queue to drain before returning, so a response's `usage` always includes
-  its own calls. Response-cache hits are logged too, with no tokens.
+  its own calls. Response-cache hits are logged too, with no tokens. Each row is also printed as one JSON
+  line, `{"llm_call": {...}}`, with the same fields except `request_id`. The API container sends its output
+  to CloudWatch (`/loansight/api`), so a trace id there shows each call's model, tokens and `latency_ms`
+  without reading the SQLite file.
 - **Switching models:** change one `model:` line, for example `model: anthropic/<model-id>` with
   `ANTHROPIC_API_KEY` set. Or point `LOANSIGHT_LLM_CONFIG_PATH` at another file.
 - **LiteLLM version:** pinned to `1.111.1` in `ai/pyproject.toml`; versions 1.82.7 and 1.82.8 on PyPI were
