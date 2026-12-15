@@ -3,7 +3,7 @@
     {
       "route": "out_of_scope",
       "confidence": 1.0,
-      "reason": "The request is for a poem about the ocean, which is general creative content not related to LoanSight data."
+      "reason": "The request is for a poem, which is general creative content not related to LoanSight data."
     }
   ]
 }

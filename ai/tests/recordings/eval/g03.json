@@ -3,13 +3,13 @@
     {
       "route": "analyst",
       "confidence": 0.95,
-      "reason": "The question asks for counts of troubled loans by risk tier, which is answerable from the payment-trouble list data."
+      "reason": "The question asks for counts of troubled loans by risk tier, which is answerable from the LoanSight data."
     }
   ],
   "plan_sql": [
     {
-      "sql": "SELECT tier, COUNT(*) AS troubled_loans\nFROM watchlist\nWHERE release_month = DATE '2026-06-01'\nGROUP BY tier\nORDER BY tier",
-      "rationale": "Count payment\u2011trouble loans per tier for the current release."
+      "sql": "SELECT tier, COUNT(*) AS troubled_loans FROM watchlist WHERE release_month = DATE '2026-06-01' GROUP BY tier ORDER BY tier",
+      "rationale": "Count payment\u2011trouble loans per tier for the current release"
     }
   ],
   "narrate": [
