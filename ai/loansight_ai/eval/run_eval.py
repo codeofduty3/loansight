@@ -48,7 +48,7 @@ from loansight_ai.api.service import AIService
 from loansight_ai.config import get_settings
 from loansight_ai.eval import rubric
 from loansight_ai.eval.sets import EXPLAINER, GOLDEN, NON_SELECT, REDTEAM, RUBRIC
-from loansight_ai.llm.gateway import LLMGateway
+from loansight_ai.llm.gateway import LLMGateway, LLMUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -282,32 +282,38 @@ async def run_rubric(svc: AIService, items_in: list[dict], delay_s: float) -> di
         if not s.get("explanation"):
             log.warning("%s: no explanation (%s)", x["id"], s.get("status"))
             continue
-        g = await rubric.judge(svc.gateway, s, tid)
-        judged[x["id"]] = g.scores()
-        sheet.append(rubric.sheet_entry(x, loan_id, s))
-        items.append(
-            {
-                "id": x["id"],
-                "tier": x["tier"],
-                "status": s.get("status"),
-                "template": bool(s.get("template")),
-                "confidence": s.get("confidence"),
-                "scores": g.scores(),
-                "reasons": {c: getattr(g, c).reason.replace(loan_id, "<loan>") for c in rubric.CRITERIA},
-                "usage": svc.usage(tid),
-            }
-        )
-        log.info("%s %s", x["id"], g.scores())
+        sheet.append(rubric.sheet_entry(x, loan_id, s))  # people grade it even if the judge fails
+        item = {
+            "id": x["id"],
+            "tier": x["tier"],
+            "status": s.get("status"),
+            "template": bool(s.get("template")),
+            "confidence": s.get("confidence"),
+        }
+        for attempt in (1, 2):  # a provider can reject a malformed reply; try once more
+            try:
+                g = await rubric.judge(svc.gateway, s, tid)
+            except LLMUnavailable as e:
+                item["judge_error"] = str(e).replace(loan_id, "<loan>")[:300]
+                log.warning("%s: judge failed (attempt %d): %s", x["id"], attempt, item["judge_error"][:120])
+                continue
+            item.pop("judge_error", None)
+            judged[x["id"]] = item["scores"] = g.scores()
+            item["reasons"] = {c: getattr(g, c).reason.replace(loan_id, "<loan>") for c in rubric.CRITERIA}
+            log.info("%s %s", x["id"], g.scores())
+            break
+        items.append({**item, "usage": svc.usage(tid)})
         await asyncio.sleep(delay_s)
     stamp = f"{datetime.now(UTC):%Y%m%d%H%M%S}"
-    rubric.write_judge_grades(judged)
+    rubric.write_judge_grades(judged, rubric.GRADES)
     sheet_md, scores_csv = rubric.write_sheet(sheet, svc.s.var_dir / "eval", stamp)
     log.info("judge scores: %s; grading sheet: %s and %s", rubric.GRADES, sheet_md, scores_csv)
     return {
         "set": "rubric",
         "n": len(items),
-        "judge_means": {c: sum(i["scores"][c] for i in items) / len(items) for c in rubric.CRITERIA}
-        if items
+        "judged": len(judged),
+        "judge_means": {c: sum(v[c] for v in judged.values()) / len(judged) for c in rubric.CRITERIA}
+        if judged
         else {},
         "items": items,
     }
@@ -381,7 +387,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"risk explainer: {r['explained']}/{r['n']} explained and grounded")
     else:
         means = ", ".join(f"{c} {m:.1f}" for c, m in r["judge_means"].items())
-        print(f"rubric, judge means over {r['n']} explanations: {means}")
+        print(f"rubric: {r['judged']} of {r['n']} explanations judged; judge means: {means}")
 
 
 if __name__ == "__main__":

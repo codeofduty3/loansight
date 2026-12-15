@@ -1,9 +1,16 @@
 import json
 import re
 
+from loansight_ai.agents.data_client import LocalDataClient
+from loansight_ai.api.service import AIService
 from loansight_ai.eval import rubric
 from loansight_ai.eval.rubric import CRITERIA, Grade, RubricGrades
-from tests.fakes import FakeLLM
+from loansight_ai.eval.run_eval import run_rubric
+from loansight_ai.eval.sets import LIVE
+from loansight_ai.llm.gateway import LLMUnavailable
+from loansight_ai.mcp_server.service import DataService
+from tests.fakes import FakeLLM, HashEmbedder, build_environment
+from tests.test_agents import tier_explanation
 
 LOAN = "100000012345"
 STATE = {
@@ -85,3 +92,22 @@ def test_the_grading_sheet_names_no_loan(tmp_path):
 def test_committed_grades_name_no_loan():
     if rubric.GRADES.exists():
         assert not re.search(r"\b\d{12}\b", rubric.GRADES.read_text())
+
+
+async def test_a_judge_that_fails_twice_leaves_the_explanation_on_the_sheet(tmp_path, monkeypatch):
+    monkeypatch.setattr(rubric, "GRADES", tmp_path / "grades.csv")
+    settings = build_environment(tmp_path)
+    fail = LLMUnavailable("json_validate_failed")
+    llm = FakeLLM({"explain": [tier_explanation], "judge": [fail, fail, grades(4, 3, 5, 5)]})
+    svc = AIService(settings, llm=llm, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    pick = f"SELECT loan_id FROM watchlist WHERE release_month = {LIVE} ORDER BY rank LIMIT 1 OFFSET "
+    items = [{"id": f"x0{i}", "tier": 1, "rank_in_tier": i, "pick": f"{pick}{i - 1}"} for i in (1, 2)]
+
+    report = await run_rubric(svc, items, delay_s=0)
+
+    assert (report["n"], report["judged"]) == (2, 1)
+    assert "json_validate_failed" in report["items"][0]["judge_error"]
+    assert [(r["item"], r["grader"]) for r in rubric.read_grades(rubric.GRADES)] == [("x02", "judge")]
+    sheet = next((settings.var_dir / "eval").glob("rubric_sheet_*.md")).read_text()
+    assert "## x01" in sheet
+    assert "## x02" in sheet
