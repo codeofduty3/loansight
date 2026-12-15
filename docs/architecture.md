@@ -131,9 +131,9 @@ Staging and production run the same code from different branches: a merge to `st
 | Settings that aren't secret | `/opt/loansight/staging.env` (`LOANSIGHT_ENV=staging`) | `/opt/loansight/production.env` (`LOANSIGHT_ENV=production`) |
 | Reviews and LLM call log (SQLite) | `/opt/loansight/data/staging/loansight.sqlite` | `/opt/loansight/data/production/loansight.sqlite` |
 | Serving file and guidance index | `serving/current.json`, `rag/current.json` (shared) | The same files |
-| Streamlit app URL | `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), behind a password | `https://app.98-91-144-139.sslip.io`, behind a password |
+| Streamlit app URL | `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), no password | `https://app.98-91-144-139.sslip.io`, no password |
 | Streamlit app container | `app-staging` on `loansight-api`, capped at 512 MB; image `loansight-app:staging-<commit>` | `app-production` on `loansight-api`, capped at 512 MB; image `loansight-app:production-<commit>` |
-| App secrets | `api_url` `http://api-staging:8000`, `api_key` from `/loansight/api/staging/LOANSIGHT_API_KEY`; gate hash `/loansight/app/staging/GATE_PASSWORD_HASH` | The same under `production` |
+| App secrets | `api_url` `http://api-staging:8000`, `api_key` from `/loansight/api/staging/LOANSIGHT_API_KEY`; reviewer list `/loansight/app/staging/access/reviewers` | The same under `production` |
 | API spec site | [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) |
 | Codelab | [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) | [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app) |
 

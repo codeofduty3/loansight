@@ -39,7 +39,7 @@ output "api_urls" {
 }
 
 output "app_urls" {
-  description = "The production and staging Streamlit apps, served by Caddy with HTTPS behind a password."
+  description = "The production and staging Streamlit apps, served by Caddy with HTTPS. No password; reviewers pick their name in the app."
   value       = { for env, host in local.app_hosts : env => "https://${host}" }
 }
 

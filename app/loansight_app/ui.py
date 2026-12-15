@@ -27,13 +27,28 @@ def client() -> LoanSightClient:
     return st.session_state[CLIENT_KEY]
 
 
+def reviewers() -> dict[str, str]:
+    """The team's reviewers, name -> email, from ``[access] reviewers`` (``Name=email``, comma-separated)."""
+    try:
+        raw = str(st.secrets["access"]["reviewers"])
+    except Exception:  # no list set: reviews stay off
+        return {}
+    names = {}
+    for pair in raw.split(","):
+        name, sep, email = pair.partition("=")
+        if sep and name.strip() and email.strip():
+            names[name.strip()] = email.strip().lower()
+    return names
+
+
 def analyst_email() -> str | None:
-    """The signed-in analyst (Streamlit viewer auth), or ``analyst_email`` in secrets for local runs."""
+    """The analyst reviews are recorded under: a signed-in user, the name picked in the sidebar,
+    or ``analyst_email`` in secrets for local runs."""
     try:
         email = st.user.get("email")
     except Exception:  # no user info in this runtime
         email = None
-    return email or st.secrets.get("analyst_email")
+    return email or st.session_state.get("reviewer") or st.secrets.get("analyst_email")
 
 
 def api_down() -> None:
@@ -105,8 +120,17 @@ def sidebar() -> None:
             if st.form_submit_button("Open", icon=":material/search:") and loan_id.strip():
                 open_loan(loan_id.strip())
 
+        team = reviewers()
+        if team:
+            choice = st.selectbox("Reviewing as", options=["—", *sorted(team)], key="reviewer_name")
+            st.session_state["reviewer"] = team.get(choice)
         email = analyst_email()
-        st.caption(f"Signed in as {email}" if email else "Not signed in: reviews are turned off")
+        if email:
+            st.caption(f"Reviewing as {email}")
+        elif team:
+            st.caption("Choose your name in the sidebar to review loans.")
+        else:
+            st.caption("Reviews are off: no reviewer list is set.")
 
 
 def current_release() -> dict | None:
@@ -229,7 +253,7 @@ def review_controls(
     saved = None
     analyst = analyst_email()
     if not analyst:
-        st.info("Sign in to review loans. For a local run, set `analyst_email` in the app's secrets.")
+        st.info("Choose your name in the sidebar to review loans.")
     note = st.text_area(
         "Note (optional)",
         key=f"{key}_note",
