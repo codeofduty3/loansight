@@ -77,6 +77,14 @@ def test_shipped_config_matches_the_design():
     # Primary: OpenAI gpt-6-luna for both explainer aliases (issue #160).
     assert models["llm-small"] == "openai/gpt-6-luna"
     assert models["llm-large"] == "openai/gpt-6-luna"
+    # The OpenAI deployments reason at "medium" or higher, never "low" (issue #160).
+    openai_efforts = [
+        d["litellm_params"].get("reasoning_effort")
+        for d in cfg["model_list"]
+        if d["litellm_params"]["model"].startswith("openai/")
+    ]
+    assert openai_efforts
+    assert all(e in ("medium", "high") for e in openai_efforts)
     # Alternative: Groq gpt-oss, kept as the first fallback.
     assert models["llm-small-groq"] == "groq/openai/gpt-oss-20b"
     assert models["llm-large-groq"] == "groq/openai/gpt-oss-120b"
