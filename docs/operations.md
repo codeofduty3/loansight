@@ -858,7 +858,8 @@ Every secret, who uses it and where it is set. The API's secrets live in SSM Par
 | Secret | Used by | Where it's set | How to rotate |
 |---|---|---|---|
 | `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`); `start.sh` also writes it into the app's `secrets.toml` as `api_key` | New value in Parameter Store, then restart the environment (step 3 below): the API and the app get it together |
-| `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (default provider) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
+| `OPENAI_API_KEY` | The agents behind `/ask` and `/explain` (default provider, `gpt-6-luna`) | Parameter Store `/loansight/api/<environment>/OPENAI_API_KEY` (`SecureString`) | New key in the OpenAI platform console, then Parameter Store and restart |
+| `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (alternative provider, `gpt-oss`) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
 | `OPENROUTER_API_KEY` | The agents (fallback provider) | Parameter Store `/loansight/api/<environment>/OPENROUTER_API_KEY` (`SecureString`) | New key in OpenRouter, then Parameter Store and restart |
 | `access/reviewers` | The Streamlit app: the names on the sign-in step, each with its email (`[access] reviewers`) | Parameter Store `/loansight/app/<environment>/access/reviewers` (`String`) | "The team's reviewer list" below |
 | `api_url`, `api_key` | The Streamlit app | Written by `start.sh` into `/opt/loansight/app/<environment>/secrets.toml`; `api_key` is `LOANSIGHT_API_KEY` | Change `LOANSIGHT_API_KEY` |
@@ -873,7 +874,7 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 1. **Laptop.** Set a secret without leaving it in your shell history: type it at the prompt. Use `production` in the name for production.
 
    ```bash
-   for v in LOANSIGHT_API_KEY GROQ_API_KEY OPENROUTER_API_KEY; do printf '%s: ' "$v"; read -rs V; echo; [ -n "$V" ] && aws ssm put-parameter --name "/loansight/api/staging/$v" --type SecureString --overwrite --value "$V" --query Version --output text; done; unset V
+   for v in LOANSIGHT_API_KEY OPENAI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY; do printf '%s: ' "$v"; read -rs V; echo; [ -n "$V" ] && aws ssm put-parameter --name "/loansight/api/staging/$v" --type SecureString --overwrite --value "$V" --query Version --output text; done; unset V
    ```
 
    For a new API key, generate one instead of typing it, and keep it to paste into the app's `api_key`:
@@ -900,7 +901,7 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
    aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["/opt/loansight/start.sh staging"]' --query Command.CommandId --output text
    ```
 
-4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
+4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `OPENAI_API_KEY` or `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 

@@ -49,7 +49,9 @@ class Settings(BaseSettings):
     # Where the SQLite file is copied after each review and nightly, and restored from at startup when
     # there is no file (issue P2): s3://…/loansight/backups/<environment> on AWS. Unset: no backups.
     backup_root: str | None = None
-    # LLM providers, the same variables as ai/.env: Groq is the default, OpenRouter the fallback.
+    # LLM providers, the same variables as ai/.env: OpenAI is the default (issue #160), Groq the alternative,
+    # OpenRouter the last fallback.
+    openai_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("OPENAI_API_KEY"))
     groq_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("GROQ_API_KEY"))
     openrouter_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
 

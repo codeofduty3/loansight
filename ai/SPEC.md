@@ -39,7 +39,7 @@ flowchart LR
     subgraph AI["AI service container (Kahan)"]
         API["FastAPI<br/>/score /ask /explain /health"]
         AG["LangGraph agents<br/>router, Analyst, Explainer"]
-        GW["LLM gateway<br/>Groq → OpenRouter"]
+        GW["LLM gateway<br/>OpenAI → Groq → OpenRouter"]
         MCP["MCP server<br/>loansight-data (stdio)"]
     end
 
@@ -318,7 +318,7 @@ This diagram is also served live from the code at `GET /ai/graph`.
 
 | Aspect | Design |
 |---|---|
-| Providers | Groq (primary), then OpenRouter (fallback), both OpenAI-compatible. Large model for SQL and explanations, small model for routing |
+| Providers | OpenAI `gpt-6-luna` (primary), then Groq, then OpenRouter (fallbacks), all OpenAI-compatible. Large model for SQL and explanations, small model for routing |
 | Output | JSON mode plus Pydantic validation. One repair round with the validation error; then the next provider |
 | Retries | 429, 5xx and timeouts: 2 retries, exponential backoff with jitter, honors `Retry-After`, 30 s timeout |
 | Native tool calling | Not used (unreliable on free models); the graph decides which tool runs |
@@ -400,7 +400,7 @@ flowchart LR
     IMG --> RD["Render web service<br/>(≥ 1 GB RAM)"]
     S3[("S3: serving/, models/, rag/")] -->|"pulled at startup<br/>(read-only IAM key)"| RD
     ST["Streamlit Community Cloud"] -->|HTTPS| RD
-    RD --> LLM["Groq / OpenRouter"]
+    RD --> LLM["OpenAI / Groq / OpenRouter"]
 ```
 
 | | PoC ✅ | Final 🔜 (with Dany) |

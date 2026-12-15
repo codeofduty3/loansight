@@ -365,10 +365,10 @@ Every LLM call goes through one LiteLLM `Router` in [`ai/loansight_ai/llm/gatewa
 built from [`ai/loansight_ai/llm/llm_config.yaml`](../ai/loansight_ai/llm/llm_config.yaml). No code imports a
 provider SDK; a test checks this.
 
-| Alias | Used by | Default (Groq) | Fallback (OpenRouter) |
+| Alias | Used by | Default (OpenAI) | Fallback (Groq, then OpenRouter) |
 |---|---|---|---|
-| `llm-small` | Router | `groq/openai/gpt-oss-20b` | `openrouter/google/gemma-4-26b-a4b-it:free` |
-| `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `groq/openai/gpt-oss-120b` | `openrouter/google/gemma-4-31b-it:free` |
+| `llm-small` | Router | `openai/gpt-6-luna`, `reasoning_effort: medium` | `groq/openai/gpt-oss-20b`, then `openrouter/google/gemma-4-26b-a4b-it:free` |
+| `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `openai/gpt-6.1-sol`, `reasoning_effort: medium` | `groq/openai/gpt-oss-120b`, then `openrouter/google/gemma-4-31b-it:free` |
 | `llm-judge` | The Risk Explainer's rubric judge, in the eval only ([evaluation](evaluation.md#risk-explainer-rubric-grading)); no agent calls it | `groq/qwen/qwen3.8-27b` | None: a judge that changed model mid-run would grade on another scale |
 
 - **Timeout, retries, fallback:** 30 s per call, 2 retries with backoff, then the alias's fallback
@@ -393,7 +393,9 @@ provider SDK; a test checks this.
 
   | Deployment | `rpm` | `tpm` | Source (read 2026-12-12) |
   |---|---|---|---|
-  | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
+  | `llm-small` (OpenAI `gpt-6-luna`) | 5,000 | 2,000,000 | Read 2026-12-15 from this account's limits page, default project: 5,000 RPM, 2,000,000 TPM, 20,000,000 TPD (issue #160) |
+  | `llm-large` (OpenAI `gpt-6.1-sol`) | 5,000 | 1,000,000 | Read 2026-12-15 from the same page: 5,000 RPM, 1,000,000 TPM, 1,350,000 TPD (issue #160) |
+  | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`, the alternative) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
   | `llm-small-fallback`, `llm-large-fallback` (OpenRouter `:free`) | 10 each | none | [OpenRouter limits](https://openrouter.ai/docs/api-reference/limits): 20 requests per minute for all free models on an account, so half each |
   | `llm-judge` (Groq `qwen3.8-27b`) | 10 | 8,000 | Read 2026-12-14: [Groq rate limits](https://console.groq.com/docs/rate-limits) lists 10 requests a minute, 100 a day and 8,000 tokens a minute; our key's response headers showed the 100 a day and 8,000 tokens a minute |
 - **Response cache:** the `cache` table, in the API's SQLite file (`LOANSIGHT_SQLITE_PATH`) beside
@@ -410,7 +412,7 @@ provider SDK; a test checks this.
   models; cached input tokens cost half and don't count toward the rate limits
   ([Groq prompt caching](https://console.groq.com/docs/prompt-caching), read 2026-12-12). `llm_calls`
   records them in `cached_tokens`.
-- **Keys:** `GROQ_API_KEY` and `OPENROUTER_API_KEY`, from the environment or `ai/.env`; none are in the file.
+- **Keys:** `OPENAI_API_KEY`, `GROQ_API_KEY` and `OPENROUTER_API_KEY`, from the environment or `ai/.env`; none are in the file.
   On the API instance they come from Parameter Store, `/loansight/api/<environment>/`
   ([Secrets](operations.md#secrets)).
   A deployment whose provider has no key is skipped, and an alias with no deployment of its own uses its

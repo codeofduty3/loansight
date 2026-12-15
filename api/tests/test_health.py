@@ -29,16 +29,17 @@ def test_health_needs_no_key_and_reports_every_check(client):
 
 
 @pytest.mark.parametrize(
-    ("groq", "openrouter", "llm", "status"),
+    ("openai", "groq", "openrouter", "llm", "status"),
     [
-        ("gsk-test", None, "ok", "ok"),
-        (None, "sk-or-test", "fallback", "ok"),
-        ("  ", "sk-or-test", "fallback", "ok"),
-        (None, None, "unavailable", "degraded"),
+        ("sk-test", None, None, "ok", "ok"),
+        (None, "gsk-test", None, "ok", "ok"),
+        (None, None, "sk-or-test", "fallback", "ok"),
+        ("  ", None, "sk-or-test", "fallback", "ok"),
+        (None, None, None, "unavailable", "degraded"),
     ],
 )
-def test_llm_status_follows_the_provider_keys(env, groq, openrouter, llm, status):
-    body = _health(env, GROQ_API_KEY=groq, OPENROUTER_API_KEY=openrouter).json()
+def test_llm_status_follows_the_provider_keys(env, openai, groq, openrouter, llm, status):
+    body = _health(env, OPENAI_API_KEY=openai, GROQ_API_KEY=groq, OPENROUTER_API_KEY=openrouter).json()
     assert (body["llm"], body["status"]) == (llm, status)
 
 
