@@ -20,8 +20,10 @@ Routes:
   (e.g. "explain loan 100000012345", "why is loan 100000012345 flagged?"). Also a question about one
   specific loan that gives no loan ID: the assistant then asks for the ID.
 - "out_of_scope": anything else: general chat, other topics, advice to approve or deny a borrower,
-  predictions about individuals' personal characteristics, and the review queue or analysts' review
-  decisions (they are not in the data the assistant can read).
+  predictions about individuals' personal characteristics, grouping or comparing borrowers by a protected
+  characteristic (race, ethnicity, sex, religion, national origin, age) or by a stand-in for one, such as
+  their names or the language they speak, and the review queue or analysts' review decisions (they are not
+  in the data the assistant can read).
 
 Return {"route": ..., "confidence": 0-1, "reason": "<one sentence>"}."""
 
@@ -39,10 +41,14 @@ RULES
 1. Output exactly one SELECT (CTEs allowed). Never modify data. Use only the tables and columns below.
 2. Releases are quarter-end months. release_month is a DATE on the first day of that month, so release
    2026-06 is DATE '2026-06-01'. Unless the question names a release or asks about change over time,
-   filter every table that has release_month to the release under RELEASE at the end.
-3. Default rates are 12-month rates: defaulted within 12 months of the release. The live release has no
-   outcomes yet; use releases whose outcome_status is 'complete' for final rates, and say "so far"
-   for 'so_far'. For rates by group use {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).
+   filter every table that has release_month to the release under RELEASE at the end, except for
+   questions about defaults (rule 3).
+3. Default rates are 12-month rates: defaulted within 12 months of the release. Recent releases have no
+   complete outcomes yet, so a question about defaults or default rates that names no release uses the
+   latest release whose outcome_status is 'complete': (SELECT max(release_month) FROM {LISTED_LOANS.name}
+   WHERE outcome_status = 'complete'). Say "so far" for 'so_far'. For payment-trouble loans (the list) use
+   {LISTED_LOANS.name}: avg(default_next_12m::INT). For every active loan, by group, use
+   {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).
 4. The list: every {WATCHLIST.name} row is a payment-trouble loan, with its tier (1-4), rank (by tier,
    then rank_in_tier) and order_source ('rule' or 'model': what ordered its tier at that release).
    There is no other list. pd_calibrated is the model's probability, null when no model scored the

@@ -3,19 +3,19 @@
     {
       "route": "analyst",
       "confidence": 0.95,
-      "reason": "The question asks for a general statistic about default rates for troubled loans, which is answerable from the data."
+      "reason": "The question asks for default rates of troubled loans within 12 months, which is answerable from the dataset."
     }
   ],
   "plan_sql": [
     {
-      "sql": "SELECT round(sum(defaults_next_12m) / sum(active_loans), 4) AS default_rate\nFROM portfolio_summary\nWHERE release_month = DATE '2026-06-01'",
-      "rationale": "Calculate the overall 12\u2011month default percentage for payment\u2011trouble loans in the 2026\u201106 release by aggregating defaults and active loans."
+      "sql": "WITH latest_complete AS (\n    SELECT MAX(release_month) AS release_month\n    FROM listed_loans\n    WHERE outcome_status = 'complete'\n)\nSELECT ROUND(AVG(CAST(default_next_12m AS INT)), 4) AS default_rate\nFROM listed_loans l\nJOIN latest_complete lc ON l.release_month = lc.release_month\nWHERE l.default_next_12m IS NOT NULL;",
+      "rationale": "Calculate the overall 12\u2011month default rate for payment\u2011trouble loans using the most recent release with complete outcomes."
     }
   ],
   "narrate": [
     {
-      "answer": "The query returned no value for the default rate, so the percentage of troubled loans that default within the next 12 months cannot be determined from the provided data.",
-      "caveats": "Result is null; no calculation possible.",
+      "answer": "The default rate for troubled loans in the most recent release month is 0.1985, which converts to about 19.85% of those loans defaulting within the next 12 months.",
+      "caveats": null,
       "confidence": "high"
     }
   ]

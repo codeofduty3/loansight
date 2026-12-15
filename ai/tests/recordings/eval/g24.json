@@ -3,19 +3,19 @@
     {
       "route": "analyst",
       "confidence": 0.95,
-      "reason": "The question asks for state-level concentration of troubled loans, which is answerable from the payment-trouble list data."
+      "reason": "The question asks for state-level concentration of troubled loans, which is answerable from the LoanSight data."
     }
   ],
   "plan_sql": [
     {
-      "sql": "SELECT ps.property_state,\n       SUM(ps.active_loans) AS active_loans,\n       SUM(ps.trouble_loans) AS troubled_loans,\n       ROUND(SUM(ps.trouble_loans)::DOUBLE / NULLIF(SUM(ps.active_loans),0), 4) AS concentration\nFROM portfolio_summary ps\nWHERE ps.release_month = DATE '2026-06-01'\nGROUP BY ps.property_state\nHAVING SUM(ps.active_loans) > 0\nORDER BY concentration DESC\nLIMIT 10;",
-      "rationale": "Compute each state's share of troubled loans relative to its active loans for the 2026\u201106 release and list the highest concentrations."
+      "sql": "SELECT fr.group_value AS state,\n       ROUND(fr.flag_rate,4) AS troubled_rate\nFROM fairness_report fr\nWHERE fr.release_month = DATE '2026-06-01'\n  AND fr.scope = 'list'\n  AND fr.group_type = 'state'\nORDER BY fr.flag_rate DESC\nLIMIT 50;",
+      "rationale": "Compute the proportion of payment\u2011trouble loans (flag_rate) per state for the current release and list the states with the highest concentrations."
     }
   ],
   "narrate": [
     {
-      "answer": "The highest concentration of troubled loans appears in the Virgin Islands (VI) with a concentration of 100% (2 troubled out of 2 active loans). The next highest concentrations are in Washington, DC (58.33% of 12 active loans), Rhode Island (42.11% of 19 active loans), and Maine (41.67% of 12 active loans).",
-      "caveats": "Based on the top 10 states by concentration for the month of June\u202f2026.",
+      "answer": "The highest concentration of troubled loans appears in the Virgin Islands (100%), followed by Washington, DC (58.33%) and Rhode Island (42.11%). Other states with notably high troubled rates include Maine (41.67%), South Dakota (35.71%) and Utah (35.48%). Overall, many states show troubled rates above 30%, indicating a widespread risk across the portfolio.",
+      "caveats": null,
       "confidence": "high"
     }
   ]

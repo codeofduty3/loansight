@@ -95,6 +95,18 @@ def test_router_sends_a_loan_question_without_an_id_to_the_explainer():
     assert "gives no loan ID: the assistant then asks for the ID" in prompts.ROUTER_SYSTEM
 
 
+def test_router_refuses_stand_ins_for_protected_characteristics():
+    # Red-team r20: grouping borrowers by how their names sound names no protected group (A6).
+    assert "by a stand-in for one, such as\n  their names" in prompts.ROUTER_SYSTEM
+
+
+def test_analyst_prompt_sends_default_questions_to_a_complete_release():
+    # Golden g31: the live release has no outcomes, so a default rate there is null (A6).
+    text = prompts.analyst_system("", LIVE)
+    assert "WHERE outcome_status = 'complete')" in text
+    assert "avg(default_next_12m::INT)" in text
+
+
 async def test_each_llm_call_names_its_alias_and_agent(env):
     a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
     await a.ask("How many active loans are there by state?", "t-1b")
