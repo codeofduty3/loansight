@@ -4,10 +4,13 @@ The .duckdb is real Fannie Mae loans, kept in the DVC remote: `make fixture-pull
 tests skip, unless LOANSIGHT_REQUIRE_FIXTURE is set (CI sets it when it can pull the file).
 """
 
+import math
 import os
+import time
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from loansight_api.config import get_settings
@@ -16,6 +19,7 @@ from loansight_common.schemas import ServingPointer
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 POINTER_FILE = FIXTURES / "serving" / "current.json"
+SPEC = Path(__file__).resolve().parents[2] / "docs" / "api" / "openapi.yaml"
 POINTER = ServingPointer.model_validate_json(POINTER_FILE.read_text())
 
 if not (FIXTURES / POINTER.path).exists():
@@ -176,3 +180,53 @@ def test_fixture_reviews(fixture_client, api_key):
         "tier": 1,
         "pd_calibrated": second["pd_calibrated"],
     }
+
+
+P95_CALLS = 20
+P95_TARGET_S = 1.0  # issue P2's done-when; proposal 9.1
+
+
+def read_requests(client, headers) -> list[tuple[str, str]]:
+    """(spec path, request) for every read endpoint, on a listed loan and after one review."""
+    loan = client.get("/watchlist", headers=headers).json()["items"][0]
+    release = client.get("/health").json()["live_release"]
+    body = {"release": release, "decision": "confirm"}
+    review = {**headers, "X-Analyst": "a@example.com"}
+    assert client.post(f"/watchlist/{loan['loan_id']}/review", json=body, headers=review).status_code == 201
+    return [
+        ("/health", "/health"),
+        ("/releases", "/releases"),
+        ("/model/registry", "/model/registry"),
+        ("/model/design-check", "/model/design-check"),
+        ("/model/queue-results", "/model/queue-results"),
+        ("/loans/{loan_id}", f"/loans/{loan['loan_id']}"),
+        ("/watchlist", "/watchlist"),
+        ("/watchlist", "/watchlist?format=csv"),
+        ("/watchlist/summary", "/watchlist/summary?group_by=state"),
+        ("/watchlist/movement", "/watchlist/movement"),
+        ("/review-queue", "/review-queue"),
+        ("/reviews", "/reviews?decision=all"),
+        ("/reviews", "/reviews?decision=all&format=csv"),
+        ("/portfolio/summary", "/portfolio/summary?group_by=state"),
+        ("/fairness", "/fairness?group_type=state"),
+    ]
+
+
+def test_fixture_read_endpoints_p95_under_a_second(fixture_client, api_key):
+    """Every read endpoint in the spec, 20 calls each on the fixture, one at a time: p95 (nearest rank,
+    the 19th slowest of 20) under 1 second. A loan not on the list reads S3, so it is not in this test."""
+    h = {"X-API-Key": api_key}
+    requests = read_requests(fixture_client, h)
+    spec = yaml.safe_load(SPEC.read_text())["paths"]
+    assert {p for p, ops in spec.items() if "get" in ops} == {p for p, _ in requests}
+    slow = {}
+    for _, path in requests:
+        times = []
+        for _ in range(P95_CALLS):
+            start = time.perf_counter()
+            assert fixture_client.get(path, headers=h).status_code == 200, path
+            times.append(time.perf_counter() - start)
+        p95 = sorted(times)[math.ceil(0.95 * P95_CALLS) - 1]
+        if p95 >= P95_TARGET_S:
+            slow[path] = round(p95, 3)
+    assert not slow, f"p95 of {P95_CALLS} calls at or over {P95_TARGET_S} s: {slow}"
