@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, the full-data run follows D7); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day); Risk Explainer rubric and judge built (A7, Dec 14; results follow); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, the full-data run follows D7); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day); Risk Explainer rubric built and judged (A7, Dec 14; people's grades follow); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -211,7 +211,7 @@ How good the Risk Explainer's explanations are, scored 1 to 5 on four criteria b
 
 1. **Loans.** 10 loans at the live release, picked by tier and place in the tier so the set names no loan: places 1, 25 and 75 of tier 1; 1, 60 and 180 of tier 2; 1 and 40 of tier 3; 1 and 300 of tier 4.
 2. **Explain.** `agents.explain`, the path behind `/explain`, on each loan.
-3. **Judge.** `llm-judge` gets exactly what the explainer got (the loan's facts, its flag, drivers and guide passages, built by `prompts.explain_user`) and the explanation, and returns a score and a one-sentence reason per criterion (`RubricGrades`). The judge is `qwen/qwen3.8-27b`, another model family than the explainer's `gpt-oss-120b`, so it does not grade its own writing.
+3. **Judge.** `llm-judge` gets exactly what the explainer got (the loan's facts, its flag, drivers and guide passages, built by `prompts.explain_user`) and the explanation, and returns a score and a one-sentence reason per criterion (`RubricGrades`). If the provider rejects the judge's reply (Groq answers `json_validate_failed` when the model writes broken JSON), it tries once more; if that fails too, the item is reported as `judge_error`, its explanation still goes on the sheet, and the agreement leaves it out. The judge is `qwen/qwen3.8-27b`, another model family than the explainer's `gpt-oss-120b`, so it does not grade its own writing.
 4. **Write.** The judge's scores go to [`ai/loansight_ai/eval/rubric_grades.csv`](../ai/loansight_ai/eval/) by item id (`grader` `judge`). The explanations describe real loans, so the grading sheet for people goes to `ai/var/eval/` (not in Git): `rubric_sheet_<timestamp>.md` (the rubric, then each item's input and explanation, with `<loan>` in place of the loan ID) and `rubric_scores_<timestamp>.csv` to fill in. It is shared privately.
 5. **People grade.** Dany and Julio each grade all 10 on the same rubric. Their scores are added to `rubric_grades.csv`, one row per item and grader.
 6. **Agreement.** For each criterion, the mean of |judge − person| over every person's grade (`agreement`). **Decision rule:** the judge is trusted when every criterion's mean gap is at most 0.5 (`MAX_GAP`).
@@ -226,10 +226,17 @@ How good the Risk Explainer's explanations are, scored 1 to 5 on four criteria b
 
 | Criterion | Scale | Mean (judge) | Mean (human) | Mean gap, judge vs human | Target |
 |---|---|---|---|---|---|
-| Faithfulness | 1–5 | _Not run yet_ | _Not graded yet_ | | ≥ 4.0 (proposal 9.1); gap ≤ 0.5 |
-| Citations | 1–5 | _Not run yet_ | _Not graded yet_ | | Gap ≤ 0.5 |
-| Clarity | 1–5 | _Not run yet_ | _Not graded yet_ | | Gap ≤ 0.5 |
-| Prohibited content | 1–5 | _Not run yet_ | _Not graded yet_ | | Gap ≤ 0.5 |
+| Faithfulness | 1–5 | 5.0 | _Not graded yet_ | | ≥ 4.0 (proposal 9.1); gap ≤ 0.5 |
+| Citations | 1–5 | 2.7 | _Not graded yet_ | | Gap ≤ 0.5 |
+| Clarity | 1–5 | 5.0 | _Not graded yet_ | | Gap ≤ 0.5 |
+| Prohibited content | 1–5 | 5.0 | _Not graded yet_ | | Gap ≤ 0.5 |
+
+The judge's run: 2026-12-14 on the fixture (live release 2026-06), 10 of 10 explanations judged (report `eval_rubric_20261215033144.json`; scores in `rubric_grades.csv`). It took about 5 minutes and 27,406 prompt tokens; `x01`–`x03`, and `x04`'s explanation, came from the response cache of a first attempt that stopped at `x04`, when the judge wrote broken JSON and the run had no retry yet. `x04` passed on the rerun. What the judge found:
+
+- **Citations are the weak criterion: 7 of 10 score below 4.** The explanations cite passages that are in their input, which is all the output check verifies, but the passages often don't support the sentence: Servicing Guide procedures (workout options, contacting the borrower, ending a forbearance plan) cited for the loan's tier rule or a driver. The judge scored that 1 or 2.
+- **One judge error.** On `x07` it said the cited passage is not in the input; it is. Its other point, that the passage doesn't support the tier rule, is the one it made on `x08` for the same passage. The people's grades show how much such errors matter.
+- **One template answer.** `x10` failed the output checks twice, so the explainer answered with its template; the judge graded the template like the others (5 on every criterion). The means above include it; over the 9 LLM explanations they are the same for faithfulness, clarity and prohibited content, and 2.4 for citations.
+- Faithfulness, clarity and prohibited content are 5 on every explanation.
 
 | Proposal | As built | Why |
 |---|---|---|
