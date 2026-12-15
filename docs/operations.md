@@ -397,9 +397,11 @@ Every container on both instances sends its output to CloudWatch, one stream per
 
 | Log group | Holds |
 |---|---|
-| `/loansight/processing` | Airflow, Spark and Postgres containers on the processing instance |
+| `/loansight/processing` | Airflow, Spark and Postgres containers, and the processing instance's host logs |
 | `/loansight/airflow-tasks` | Airflow task logs, one stream per task try, named after the DAG, run, task and try (`dag_id=…/run_id=…/task_id=…/attempt=1.log`) |
-| `/loansight/api` | Caddy and the `api-production`, `api-staging`, `app-production` and `app-staging` containers |
+| `/loansight/api` | Caddy and the `api-production`, `api-staging`, `app-production` and `app-staging` containers, and the API instance's host logs |
+
+The host logs are the output of `start.sh` (the boot service and deploys, including the `not started` and `didn't become healthy` lines) and cloud-init's first-boot output. They are in the same group, in the streams `<instance id>/start` and `<instance id>/cloud-init`. The CloudWatch agent that sends them is installed on first boot, so an instance set up before this change has no agent until it is rebuilt ([Set up deploys](#set-up-deploys-once) step 1 for the API instance).
 
 1. **Laptop.** Follow a group live, for example during a run. Set `AWS_REGION` first, as in [Start, connect and stop](#start-connect-and-stop) step 1.
 

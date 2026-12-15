@@ -29,6 +29,31 @@ cat > /etc/docker/daemon.json <<'JSON'
 JSON
 systemctl restart docker
 
+# The host's own logs: start.sh's output (it also writes start.log, below) and cloud-init's first-boot
+# output. The CloudWatch agent sends them to this instance's group, one stream per instance and file.
+# If the agent can't be installed, the script goes on without it.
+mkdir -p /var/log/loansight
+if wget -q https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb -O /tmp/amazon-cloudwatch-agent.deb \
+  && dpkg -i /tmp/amazon-cloudwatch-agent.deb; then
+  cat > /opt/aws/amazon-cloudwatch-agent/etc/host-logs.json <<'AGENT'
+{
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          { "file_path": "/var/log/loansight/start.log", "log_group_name": "${log_group}", "log_stream_name": "{instance_id}/start" },
+          { "file_path": "/var/log/cloud-init-output.log", "log_group_name": "${log_group}", "log_stream_name": "{instance_id}/cloud-init" }
+        ]
+      }
+    }
+  }
+}
+AGENT
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/host-logs.json -s
+else
+  echo "CloudWatch agent not installed: the host's logs stay on the instance" >&2
+fi
+
 # docker pulls from ECR with the instance role.
 mkdir -p /root/.docker
 cat > /root/.docker/config.json <<'JSON'
@@ -270,6 +295,8 @@ cat > start.sh <<'START'
 #   start.sh staging staging-<commit>      the same as api-staging (deploy.yml before the app moved here)
 # With nothing named, a container that can't start doesn't stop the others, and the script exits 0.
 set -euo pipefail
+# Output goes to the journal as before and to start.log, which the CloudWatch agent sends (cloud-init above).
+exec > >(tee -a /var/log/loansight/start.log) 2>&1
 cd /opt/loansight
 export AWS_DEFAULT_REGION=${region}
 export PATH="$PATH:/snap/bin"
