@@ -135,3 +135,81 @@ def test_refresh_previous_fairness_skips_releases_without_a_watchlist(monkeypatc
 
     assert calls == ["2025-09", "2026-03"]
     assert set(out) == listed
+
+
+# ------------------------------------------------------------- lake layouts --
+# The views must read the tables as their jobs lay them out in S3; risk-backfill-2
+# (Dec 15 2026) failed looking for hmda_context/release=*/, which doesn't exist.
+
+
+@pytest.fixture
+def local_lake(tmp_path, monkeypatch):
+    duckdb = pytest.importorskip("duckdb")
+    from loansight import risk_tasks
+
+    monkeypatch.setattr(risk_tasks, "_gold_uri", lambda _cfg, *parts: str(tmp_path.joinpath(*parts)))
+    con = duckdb.connect()
+
+    def write(rel: str, sql: str) -> None:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        con.execute(f"COPY ({sql}) TO '{path}' (FORMAT PARQUET)")
+
+    return con, write
+
+
+def test_hmda_view_takes_the_year_from_the_folder(local_lake):
+    from loansight import risk_tasks
+
+    con, write = local_lake
+    # gold_hmda.py writes hmda_context/hmda_year=<y>/ with no hmda_year column in the file.
+    for year in (2023, 2024):
+        write(
+            f"hmda_context/hmda_year={year}/part-00000.parquet",
+            "SELECT '10180' AS msa, 0.2 AS minority_share, 'low' AS minority_band",
+        )
+    view = risk_tasks.hmda_view(con, None, "_t_hmda")
+    rows = con.execute(f"SELECT msa, hmda_year, typeof(hmda_year) FROM {view} ORDER BY 2").fetchall()
+    assert rows == [("10180", 2023, "INTEGER"), ("10180", 2024, "INTEGER")]
+
+
+def test_registry_view_reads_one_file_per_version(local_lake):
+    from loansight import risk_tasks
+
+    con, write = local_lake
+    # run_retrain writes model_registry/<version>.parquet, not release partitions.
+    write("model_registry/2022-03_r1.parquet", "SELECT '2022-03_r1' AS model_version, true AS promoted")
+    write("model_registry/2022-06_r1.parquet", "SELECT '2022-06_r1' AS model_version, false AS promoted")
+    view = risk_tasks.registry_view(con, None, "_t_registry")
+    assert con.execute(f"SELECT model_version FROM {view} ORDER BY 1").fetchall() == [
+        ("2022-03_r1",),
+        ("2022-06_r1",),
+    ]
+
+
+def test_bands_view_maps_an_old_metro_code(local_lake):
+    from loansight import risk_tasks
+
+    con, write = local_lake
+    for year in (2024,):
+        write(
+            f"hmda_context/hmda_year={year}/part-00000.parquet",
+            """SELECT * FROM (VALUES
+                ('17410', 10, 100, 5, 100, 0.1, 0.05, 'low', 'low'),
+                ('20000', 50, 100, 20, 100, 0.5, 0.2, 'middle', 'middle'),
+                ('30000', 90, 100, 40, 100, 0.9, 0.4, 'high', 'high'))
+               t(msa, minority, race_known, age62, age_known, minority_share, age62_share,
+                 minority_band, age62_band)""",
+        )
+    old, new = risk_tasks.MSA_SWITCH_RELEASES
+    n = risk_tasks.MSA_CROSSWALK_MIN_LOANS
+    for release, msa in ((old, "17460"), (new, "17410")):
+        write(
+            f"loan_snapshots/release={release}/part-00000.parquet",
+            f"SELECT 'L' || i AS loan_id, '{msa}' AS msa, DATE '{release}-01' AS release_month "
+            f"FROM range({n}) r(i)",
+        )
+    view = risk_tasks.bands_view(con, None, "_t_bands")
+    rows = dict(con.execute(f"SELECT msa, minority_band FROM {view} WHERE hmda_year = 2024").fetchall())
+    assert rows["17460"] == "low"  # the old Cleveland code, banded through its new code
+    assert rows["17410"] == "low"

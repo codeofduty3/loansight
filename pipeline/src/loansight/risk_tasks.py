@@ -54,8 +54,12 @@ def _gold_key(cfg: Settings, *parts: str) -> str:
     return cfg.path(cfg.gold_prefix, *parts)
 
 
+def _gold_uri(cfg: Settings, *parts: str) -> str:
+    return f"s3://{cfg.s3_bucket}/{_gold_key(cfg, *parts)}"
+
+
 def _gold_glob(cfg: Settings, table: str) -> str:
-    return f"s3://{cfg.s3_bucket}/{_gold_key(cfg, table)}/release=*/*.parquet"
+    return f"{_gold_uri(cfg, table)}/release=*/*.parquet"
 
 
 def _silver_glob(cfg: Settings, table: str) -> str:
@@ -109,6 +113,28 @@ def gold_view(
     con.execute(
         f"CREATE OR REPLACE TEMP VIEW {name} AS "  # noqa: S608 - internal table names, no user input
         f"SELECT * FROM read_parquet('{_gold_glob(cfg, table)}') {where}"
+    )
+    return name
+
+
+def hmda_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
+    """gold/hmda_context, every year. It is laid out by year, not release
+    (gold_hmda.py writes hmda_context/hmda_year=<y>/), and the year is only in
+    the folder name, so it comes from the path."""
+    con.execute(
+        f"CREATE OR REPLACE TEMP VIEW {name} AS "  # noqa: S608 - internal names, no user input
+        f"SELECT * REPLACE (CAST(hmda_year AS INTEGER) AS hmda_year) FROM read_parquet("
+        f"'{_gold_uri(cfg, 'hmda_context')}/hmda_year=*/*.parquet', hive_partitioning = true)"
+    )
+    return name
+
+
+def registry_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
+    """gold/model_registry: one file per model version (run_retrain writes
+    model_registry/<version>.parquet), not release partitions."""
+    con.execute(
+        f"CREATE OR REPLACE TEMP VIEW {name} AS "  # noqa: S608 - internal names, no user input
+        f"SELECT * FROM read_parquet('{_gold_uri(cfg, 'model_registry')}/*.parquet')"
     )
     return name
 
@@ -322,7 +348,7 @@ def bands_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
     old code's counts are summed over its new metros and banded against that year's thirds, the
     same way the fixture build does it.
     """
-    hmda = gold_view(con, cfg, "hmda_context", "_fb_hmda")
+    hmda = hmda_view(con, cfg, "_fb_hmda")
     snap_glob = _gold_glob(cfg, "loan_snapshots")
     before, after = (f"DATE '{r}-01'" for r in MSA_SWITCH_RELEASES)
     con.execute(
@@ -462,7 +488,7 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
     watch = gold_view(con, cfg, "watchlist", "_ex_watchlist", served)
     moved = gold_view(con, cfg, "list_movement", "_ex_movement", served)
     fair = gold_view(con, cfg, "fairness_report", "_ex_fairness", served)
-    registry = gold_view(con, cfg, "model_registry", "_ex_registry")
+    registry = registry_view(con, cfg, "_ex_registry")
     perf = performance_view(con, cfg, "_ex_performance")
     # design_check is one file, not release partitions: the one-off upload of R4's result
     # (docs/operations.md, backfill steps 3 and 4). In the contract since U2 (SCHEMA_VERSION 5).
