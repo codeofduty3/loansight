@@ -367,7 +367,7 @@ provider SDK; a test checks this.
 
 | Alias | Used by | Default (OpenAI) | Fallback (Groq, then OpenRouter) |
 |---|---|---|---|
-| `llm-small` | Router | `openai/gpt-6-luna`, `reasoning_effort: low` | `groq/openai/gpt-oss-20b`, then `openrouter/google/gemma-4-26b-a4b-it:free` |
+| `llm-small` | Router | `openai/gpt-6-luna`, `reasoning_effort: medium` | `groq/openai/gpt-oss-20b`, then `openrouter/google/gemma-4-26b-a4b-it:free` |
 | `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `openai/gpt-6.1-sol`, `reasoning_effort: medium` | `groq/openai/gpt-oss-120b`, then `openrouter/google/gemma-4-31b-it:free` |
 | `llm-judge` | The Risk Explainer's rubric judge, in the eval only ([evaluation](evaluation.md#risk-explainer-rubric-grading)); no agent calls it | `groq/qwen/qwen3.8-27b` | None: a judge that changed model mid-run would grade on another scale |
 

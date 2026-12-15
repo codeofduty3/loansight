@@ -10,8 +10,8 @@
 #   developers.openai.com/api/docs/pricing: gpt-6-luna $0.10 input and $0.50 output per 1M tokens (standard, short context).
 # Alternative: Groq gpt-oss (free tier), used when the OpenAI deployment is at its limit or fails.
 # OpenRouter free Gemma 4 models are the last fallback. OpenRouter no longer has a free gpt-oss.
-# reasoning_effort: the reasoning models reason before answering. llm-small (routing, one short decision) uses
-# "low" to keep latency down; llm-large (SQL and explanations) uses "medium". The Groq gpt-oss deployments use "low".
+# reasoning_effort: the reasoning models reason before answering. Both OpenAI deployments use "medium". The
+# Groq gpt-oss deployments use "low" to keep latency and tokens down.
 #
 # Request limits (rpm: requests per minute, tpm: tokens per minute), checked before each call by
 # routing_strategy usage-based-routing-v2. A deployment at its limit is skipped and the call goes to the
@@ -28,7 +28,7 @@
 # next deployment, or, with none left, the agent answers at once with its fallback (issue P3).
 model_list:
   - model_name: llm-small
-    litellm_params: {model: openai/gpt-6-luna, reasoning_effort: low, rpm: 5000, tpm: 2000000}
+    litellm_params: {model: openai/gpt-6-luna, reasoning_effort: medium, rpm: 5000, tpm: 2000000}
   - model_name: llm-large
     litellm_params: {model: openai/gpt-6.1-sol, reasoning_effort: medium, rpm: 5000, tpm: 1000000}
   - model_name: llm-small-groq
