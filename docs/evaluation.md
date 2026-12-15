@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, the full-data run follows D7); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day); Risk Explainer rubric built and judged (A7, Dec 14; people's grades follow); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day); Risk Explainer rubric built and judged (A7, Dec 14; people's grades follow); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -127,13 +127,16 @@ Each release, `gold/fairness_report` compares how often the payment-trouble list
 
 | Run | Release | Scope | Group | Flag rate (low / middle / high) | Precision (low / middle / high) | Recall (low / middle / high) |
 |---|---|---|---|---|---|---|
-| Full data, first `fairness_report` task run | _Not run yet: the task runs once D7 wires it_ | | | | | |
+| Full data, `risk-backfill-4` (Dec 15 2026) | 2025-06 (HMDA 2024), outcomes complete | `list` | `hmda_minority` | 3.3% / 3.5% / 4.1% | 14.0% / 14.1% / 14.8% | 70.2% / 69.5% / 69.9% |
+| Full data, `risk-backfill-4` (Dec 15 2026) | 2025-06 (HMDA 2024), outcomes complete | `list` | `hmda_age62` | 3.6% / 3.8% / 3.9% | 14.4% / 14.4% / 14.7% | 70.0% / 70.4% / 68.9% |
+| Full data, `risk-backfill-4` (Dec 15 2026) | 2025-06 (HMDA 2024), outcomes complete | `queue` | `hmda_minority` | 0.001% / 0.001% / 0.002% (15 / 28 / 69 loans) | 53.3% / 60.7% / 53.6% | 0.1% / 0.1% / 0.1% |
+| Full data, `risk-backfill-4` (Dec 15 2026) | 2025-06 (HMDA 2024), outcomes complete | `queue` | `hmda_age62` | 0.001% / 0.001% / 0.003% (25 / 33 / 54 loans) | 56.0% / 51.5% / 57.4% | 0.1% / 0.1% / 0.2% |
 | Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `list` | `hmda_minority` | 20.1% / 23.1% / 27.3% | 17.9% / 18.7% / 21.4% | 60.0% / 79.7% / 74.6% |
 | Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `list` | `hmda_age62` | 25.0% / 24.7% / 27.2% | 22.9% / 19.1% / 16.7% | 79.3% / 70.7% / 67.3% |
 | Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `queue` | `hmda_minority` | 2.6% / 4.1% / 5.2% | 45.5% / 37.8% / 39.8% | 20.0% / 28.8% / 26.5% |
 | Fixture, built 2026-12-14 | 2025-06 (HMDA 2024) | `queue` | `hmda_age62` | 4.5% / 4.2% / 5.4% | 35.3% / 48.1% / 38.1% | 22.2% / 30.5% / 30.8% |
 
-The fixture rows only show the report working end to end; they are not a finding. The fixture holds 4,251 active loans at June 2025 (3,869 in a metro with a band), oversamples loans with payment trouble, and its probabilities and queue order in tiers 2–4 come from a fixed formula, not the model ([`tests/fixtures/README.md`](../tests/fixtures/README.md)). The low minority band has 84 flagged loans and 11 in the queues, too few to compare. The full-data run replaces these rows.
+The fixture rows only show the report working end to end; they are not a finding. The fixture holds 4,251 active loans at June 2025 (3,869 in a metro with a band), oversamples loans with payment trouble, and its probabilities and queue order in tiers 2–4 come from a fixed formula, not the model ([`tests/fixtures/README.md`](../tests/fixtures/README.md)). The low minority band has 84 flagged loans and 11 in the queues, too few to compare. The full-data rows come from `gold/fairness_report/release=2025-06/`, written by `risk-backfill-4` on Dec 15 2026. They use 2025-06, the same release as the fixture rows, because its 12-month outcomes are complete, so precision and recall are final. In the list, the high-minority third of metros is flagged more often (4.1% against 3.3% in the low third), but across the three bands precision stays within 0.8 points and recall within 1.5 points, for minority share and for applicants 62+. With precision the same, the extra flags in high-minority metros go with proportionally more actual defaults there, not a lower bar for flagging. The queues hold 4 × 50 loans, of which 112 are in a metro with a band, so each band has 15–69 loans, too few to compare.
 
 **Limits.** These are metro-level groups. Fannie Mae publishes no borrower race, ethnicity or age, so the report shows how the list and queues behave across types of areas, not how any individual was treated. A metro's band describes its mortgage applicants in HMDA, not the borrowers in our loans.
 
