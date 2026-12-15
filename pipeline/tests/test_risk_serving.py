@@ -91,5 +91,47 @@ def test_risk_backfill_shape():
     assert dag.dagrun_timeout is not None
     assert dag.dagrun_timeout.total_seconds() == 8 * 3600
     assert set(dag.params) >= {"start_release", "end_release"}
+    assert set(dag.params) >= {"stop_instance"}
     export = dag.get_task("export_serving")
     assert "run_risk_steps" in export.upstream_task_ids
+    stop = dag.get_task("stop_instance")
+    assert stop.upstream_task_ids == {"export_serving"}
+    assert stop.trigger_rule == "all_done"
+    fail_run = dag.get_task("fail_run")
+    assert fail_run.trigger_rule == "one_failed"
+    assert fail_run.upstream_task_ids == {"list_releases", "run_risk_steps", "export_serving"}
+
+
+# --------------------------------------------------------------- fairness refresh --
+
+
+def test_fairness_refresh_releases_are_the_four_before_oldest_first():
+    from loansight.risk_tasks import fairness_refresh_releases
+
+    assert fairness_refresh_releases("2026-06") == ["2025-06", "2025-09", "2025-12", "2026-03"]
+
+
+def test_fairness_refresh_releases_stop_at_the_first_served_release():
+    from loansight.risk_tasks import fairness_refresh_releases
+
+    assert fairness_refresh_releases("2022-09") == ["2022-03", "2022-06"]
+    assert fairness_refresh_releases("2022-03") == []
+
+
+def test_refresh_previous_fairness_skips_releases_without_a_watchlist(monkeypatch):
+    from loansight import risk_tasks
+    from loansight.config import Settings
+
+    cfg = Settings(s3_bucket="b")
+    listed = {"2025-09", "2026-03"}  # 2025-06 and 2025-12 have no watchlist partition
+    keys = lambda _cfg, prefix: iter(  # noqa: E731
+        [prefix + "part-00000.parquet"] if any(f"release={r}/" in prefix for r in listed) else []
+    )
+    calls = []
+    monkeypatch.setattr(risk_tasks.storage, "list_keys", keys)
+    monkeypatch.setattr(risk_tasks, "run_fairness", lambda r, _cfg: calls.append(r) or {"rows": 1})
+
+    out = risk_tasks.refresh_previous_fairness("2026-06", cfg)
+
+    assert calls == ["2025-09", "2026-03"]
+    assert set(out) == listed

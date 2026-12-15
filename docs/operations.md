@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -85,10 +85,10 @@ What you need first:
    for v in FANNIE_TOKEN_URL FANNIE_TOKEN_SCOPE FANNIE_API_BASE FANNIE_LIST_PATH FANNIE_FILE_URL_PATH FANNIE_EXTRA_HEADERS; do printf '%s (Enter to skip): ' "$v"; read -r V; [ -n "$V" ] && aws ssm put-parameter --name "/loansight/pipeline/$v" --type String --overwrite --value "$V" --query Version --output text; done; unset V
    ```
 
-   Spark sizes for the instance, as used on Dec 13 2026. The template's sizes are for a 12 GB laptop.
+   Spark sizes for the instance, as used on Dec 13 2026, plus `SPARK_GOLD_CORES_MAX` (Dec 14). The template's sizes are for a 12 GB laptop.
 
    ```bash
-   for kv in SPARK_WORKER_CORES=7 SPARK_WORKER_MEMORY=48g SPARK_EXECUTOR_CORES=3 SPARK_EXECUTOR_MEMORY=20g SPARK_CORES_MAX=3; do aws ssm put-parameter --name "/loansight/pipeline/${kv%%=*}" --type String --overwrite --value "${kv#*=}" --query Version --output text; done
+   for kv in SPARK_WORKER_CORES=7 SPARK_WORKER_MEMORY=48g SPARK_EXECUTOR_CORES=3 SPARK_EXECUTOR_MEMORY=20g SPARK_CORES_MAX=3 SPARK_GOLD_CORES_MAX=6; do aws ssm put-parameter --name "/loansight/pipeline/${kv%%=*}" --type String --overwrite --value "${kv#*=}" --query Version --output text; done
    ```
 
    Each command prints a number per setting, its version. Then list what is set:
@@ -97,7 +97,7 @@ What you need first:
    aws ssm get-parameters-by-path --path /loansight/pipeline/ --query 'Parameters[].Name' --output text | tr '\t' '\n' | sort
    ```
 
-   It worked if the list has `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET`, the `FANNIE_*` values you typed and the five `SPARK_*` sizes. It must not have `FANNIE_QUARTERS`, which limits a run to a few quarters; if it does, remove it:
+   It worked if the list has `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET`, the `FANNIE_*` values you typed and the six `SPARK_*` sizes. It must not have `FANNIE_QUARTERS`, which limits a run to a few quarters; if it does, remove it:
 
    ```bash
    aws ssm delete-parameter --name /loansight/pipeline/FANNIE_QUARTERS
@@ -174,31 +174,39 @@ What you need first:
 
    It worked if it prints `Waiting for connections...`. Leave it running and open http://localhost:8080. For the Spark UI, do the same in a third terminal with `8081` in both places.
 
-9. **Instance.** Run step 1 of the backfill: download every quarter and load silver. First make a short name for Airflow's command line, which runs inside the scheduler container. It lasts until you leave this shell.
+9. **Instance.** Start the backfill: one trigger of the `fannie_backfill` DAG ([`pipeline/dags/fannie_backfill.py`](../pipeline/dags/fannie_backfill.py)) runs all four steps and stops the instance at the end. First make a short name for Airflow's command line, which runs inside the scheduler container. It lasts until you leave this shell.
 
    ```bash
    cd /opt/loansight/pipeline && alias af='sudo docker compose exec airflow-scheduler airflow'
    ```
 
-   In the Airflow UI, open `fannie_release`. The `daily_run` controller triggers it once a day, and can have done so as soon as the pipeline came up. If a run is already running, it is doing this step: don't start another, go to step 10. Otherwise start one:
-
-   ```bash
-   af dags trigger fannie_release -r backfill-silver
-   ```
-
-   On the first run there is no manifest yet, so the run sees the release as new. To load the whole history again later, first delete the pointer to the last release, then trigger:
+   On the first run there is no manifest yet, so step 1 sees the release as new. To load the whole history again later, first delete the pointer to the last release:
 
    ```bash
    aws s3 rm s3://damg7245-codeofduty3/loansight/manifests/latest.json
    ```
 
-   It worked if, in the UI, `detect_release` is green and the `download_zip` tasks start. On Dec 13 2026 the downloads took 20 min and silver 4 h 27 min. The step is done when the run is `success` and the release's manifest is in S3:
+   Then trigger the backfill:
+
+   ```bash
+   af dags trigger fannie_backfill -r backfill-full
+   ```
+
+   It works through these tasks, one after another:
+
+   - `load_silver` triggers `fannie_release` with no param and waits: step 1, download every quarter and load silver. If `daily_run` already started a `fannie_release` run when the pipeline came up, this one queues behind it and ends in about a minute, because the release is then already loaded. On Dec 13 2026 the downloads took 20 min and silver 4 h 27 min.
+   - `plan_months` picks the quarter-ends to replay: `2019-03` to the newest one in silver (`2026-06` for `r-2026Q2`), every three months.
+   - `release_2019_03`, `release_2019_06`, … trigger `fannie_release` with `{"release": "<t>"}` for each quarter-end, oldest first, each waiting for the one before: step 2, build that month's gold tables. Each took 2 to 15 min on Dec 13 2026. Months past the newest in silver show as skipped.
+   - `risk_steps` triggers `risk_backfill` from `2022-03` to the last month replayed and waits: steps 3 and 4, the risk tables per release and one serving export ([Steps 3 and 4](#steps-3-and-4-the-risk-tables-and-the-serving-file)). It starts as soon as the last gold month is green. To stop after gold, trigger with `"risk_steps": false`.
+   - `stop_instance` stops the instance, whether the backfill succeeded or failed.
+
+   It worked if, in the UI, `fannie_backfill`'s `load_silver` is running and a `fannie_release` run named `fannie_backfill-load_silver-…` has `detect_release` green and `download_zip` tasks starting. Step 1 is done when the release's manifest is in S3:
 
    ```bash
    aws s3 ls s3://damg7245-codeofduty3/loansight/manifests/
    ```
 
-   It lists `r-<release>.json`, for example `r-2026Q2.json`.
+   It lists `r-<release>.json`, for example `r-2026Q2.json`. To replay only some months, or to build gold without loading silver, trigger with params instead, for example `-c '{"load_silver": false, "from_month": "2024-03", "to_month": "2026-06"}'`.
 
 10. **Instance.** While the largest quarters load (2020Q4 to 2021Q2), check the disk.
 
@@ -208,27 +216,21 @@ What you need first:
 
     On Dec 13 2026 it peaked at 71 GB of 145 GB. If it gets near full, tell the team: [Grow the disk](#grow-the-disk) needs the instance stopped, which stops the run.
 
-11. **Instance.** As soon as step 1 succeeds, run step 2: build gold for each quarter-end, oldest first, one at a time. Start it right away: the instance doesn't stop by itself, and on Dec 13 2026 it sat idle for 4 h 26 min between the two steps. The quarter-ends run from `2019-03` to the release's newest one (`2026-06` for `r-2026Q2`), every three months: `2019-03`, `2019-06`, `2019-09`, `2019-12`, `2020-03` and so on. Start the first:
+11. **Instance.** Follow step 2 in the UI: each `release_<t>` task turns green in turn. To check one release's gold:
 
     ```bash
-    T=2019-03; af dags trigger fannie_release -r gold-$T -c "{\"release\": \"$T\"}"
+    T=2019-03; aws s3 ls "s3://damg7245-codeofduty3/loansight/gold/loan_snapshots/release=$T/"
     ```
 
-    Wait until that run is `success` in the UI, then run the same line with the next quarter-end in `T`. Each took 2 to 15 min on Dec 13 2026. To check one release:
+    It worked if it lists files. If a month fails, the chain stops there and `stop_instance` stops the instance. Start the instance again, read the failed `fannie_release` run's logs, then clear that month's `release_<t>` task with **Downstream** ticked: it triggers a fresh run for that month and the chain continues ([Rerunning a failed task](#rerunning-a-failed-task)).
+
+12. **Laptop.** The instance stops by itself when `stop_instance` runs. Check it from the first terminal (the one with `ID`):
 
     ```bash
-    aws s3 ls "s3://damg7245-codeofduty3/loansight/gold/loan_snapshots/release=$T/"
+    aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text
     ```
 
-    It worked if it lists files.
-
-12. **Laptop.** Stop the instance when the last gold run succeeds. Leave the instance shell with `exit`, press Ctrl-C in the second terminal, then in the first terminal (the one with `ID`):
-
-    ```bash
-    aws ec2 stop-instances --instance-ids "$ID" --query 'StoppingInstances[].CurrentState.Name' --output text && aws ec2 wait instance-stopped --instance-ids "$ID" && echo stopped
-    ```
-
-    It worked if it prints `stopping`, then `stopped`. From the instance shell, `sudo shutdown -h now` also stops it.
+    It worked if it prints `stopped`. While the backfill runs, `daily_run` leaves the instance on, so a daily run that starts during it doesn't cut it short.
 
 Check: the gold tables have one folder per quarter-end, 30 for `r-2026Q2` (`release=2019-03/` to `release=2026-06/`).
 
@@ -357,7 +359,7 @@ The pipeline's settings and secrets live in SSM Parameter Store, one parameter p
 | `/loansight/pipeline/FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET` | `SecureString` | The Fannie Mae API credentials |
 | `/loansight/pipeline/FANNIE_TOKEN_URL`, `FANNIE_TOKEN_SCOPE`, `FANNIE_API_BASE`, `FANNIE_LIST_PATH`, `FANNIE_FILE_URL_PATH`, `FANNIE_EXTRA_HEADERS` | `String` | The other Fannie Mae API values, as on your PC |
 | `/loansight/pipeline/AIRFLOW_JWT_SECRET` | `SecureString` | Any long random string |
-| `/loansight/pipeline/SPARK_*` | `String` | Sizes for the instance, when the template's PC sizes are too small |
+| `/loansight/pipeline/SPARK_*` | `String` | Sizes for the instance, when the template's PC sizes are too small. `SPARK_GOLD_CORES_MAX=6` (set Dec 14 2026) lets a gold build, which runs alone, use two 3-core executors; silver keeps `SPARK_CORES_MAX=3` per job, two jobs at once |
 | `/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER`, `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID`, `AIRFLOW_CONN_AWS_DEFAULT` | `String` | Set by Terraform ([`infra/logs.tf`](../infra/logs.tf)), not by hand: they send Airflow's task logs to `/loansight/airflow-tasks` ([Read the logs](#read-the-logs)). Change them in `logs.tf`; a `put-parameter` would be undone by the next `terraform apply` |
 | Any other variable in the template | `String` | Only to change its value; add it to `pipeline_parameters` in `parameters.tf` too, or `terraform plan` warns about it |
 
@@ -473,6 +475,12 @@ API only offers the latest release, so step 1 is a normal
 same DAG once per historical quarter-end with the `release` param set, which
 branches past detect/download/silver and builds only that release's gold
 tables, oldest first so each run finds the outcome windows it refreshes.
+Since Dec 14 2026 one trigger of
+[`fannie_backfill`](../pipeline/dags/fannie_backfill.py) runs all four steps:
+one `fannie_release` run after another, then `risk_backfill`, and stops the
+instance at the end.
+The two runs timed below were triggered by hand, one run at a time, before
+that DAG existed; `fannie_backfill` has not run on AWS yet.
 Release r-2026Q2 has been backfilled twice: on the dev stack (Dec 10–11
 2026: Docker on WSL2, 12 GB RAM, MinIO standing in for S3) and on the
 processing instance (Dec 13 2026: r6i.2xlarge, 8 vCPU, 64 GB, S3, Spark
@@ -483,8 +491,8 @@ task times; on AWS, from the scheduler's lines in CloudWatch Logs
 
 | Step | Command | Duration, dev | Duration, processing instance | Check |
 |---|---|---|---|---|
-| 1 | Delete `manifests/latest.json` so detect sees the release as new, then `airflow dags trigger fannie_release` | ~45 min of downloads, then 10–57 min per quarter's silver load, two at a time (~6.5 h for 30 quarters) | 20 min of downloads, then 0.8 min (2026Q2) to 57 min (2020Q4) per quarter's silver load, two at a time (4 h 27 min for 30 quarters); 4 h 48 min in all | `manifests/r-2026Q2.json`: every quarter `status: ok`; perf rows summed to 752,361,905 = the bronze count |
-| 2 | For each quarter-end `t` from `2019-03` to the silver state's `last_month`: `airflow dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'`, waiting for each run to succeed before the next | 2 min (2019-03) to 9 min (2026-06), growing with history; 3.5 h for 30 releases | 2.0 min (2019-03) to 14.8 min (2026-06), level at 14–15 min from 2024; 5 h 41 min for 30 releases | `_gold_<t>.json` `status: ok`; `gold/loan_snapshots/release=<t>/` exists (2026-06: 11,682,161 rows) |
+| 1 | Delete `manifests/latest.json` so detect sees the release as new, then `airflow dags trigger fannie_backfill` (its `load_silver` task; by hand before Dec 14: `airflow dags trigger fannie_release`) | ~45 min of downloads, then 10–57 min per quarter's silver load, two at a time (~6.5 h for 30 quarters) | 20 min of downloads, then 0.8 min (2026Q2) to 57 min (2020Q4) per quarter's silver load, two at a time (4 h 27 min for 30 quarters); 4 h 48 min in all | `manifests/r-2026Q2.json`: every quarter `status: ok`; perf rows summed to 752,361,905 = the bronze count |
+| 2 | For each quarter-end `t` from `2019-03` to the newest in silver, a `fannie_release` run with `{"release": "<t>"}`, each after the one before succeeds: `fannie_backfill`'s `release_<t>` tasks (by hand before Dec 14: `airflow dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'`) | 2 min (2019-03) to 9 min (2026-06), growing with history; 3.5 h for 30 releases | 2.0 min (2019-03) to 14.8 min (2026-06), level at 14–15 min from 2024; 5 h 41 min for 30 releases | `_gold_<t>.json` `status: ok`; `gold/loan_snapshots/release=<t>/` exists (2026-06: 11,682,161 rows) |
 
 The AWS run is written up in full, with resource use and cost, in the
 [backfill run report](backfill-aws-report.md).
@@ -492,7 +500,9 @@ The AWS run is written up in full, with resource use and cost, in the
 ### Steps 3 and 4: the risk tables and the serving file
 
 Once every release's gold exists, steps 3 and 4 run as one DAG,
-[`risk_backfill`](../pipeline/dags/risk_backfill.py) (D7). It must walk the
+[`risk_backfill`](../pipeline/dags/risk_backfill.py) (D7). `fannie_backfill`'s
+`risk_steps` triggers it as soon as the last gold month succeeds; trigger it
+by hand only to rerun the risk steps. It must walk the
 releases oldest first — each retrain reads the model versions the releases
 before it wrote — so the releases run inside one task, not as separate
 triggers. For each release from `start_release` (default `2022-03`, the first
@@ -504,11 +514,13 @@ last task: one `export_serving` for the newest release, which serves every
 release at once. It has not run yet; its durations land here after the first
 run.
 
-1. **Instance.** With `af` set up ([First run on AWS](#first-run-on-aws), step 9):
+1. **Instance.** By hand only (a `fannie_backfill` run does this for you). With `af` set up ([First run on AWS](#first-run-on-aws), step 9):
 
    ```bash
    af dags trigger risk_backfill -r risk-backfill-1
    ```
+
+   A run triggered by hand stops the instance when it ends (its `stop_instance` param, default true), and `daily_run` leaves the instance on while it runs.
 
    For a different range: `af dags trigger risk_backfill -r risk-2022 -c '{"start_release": "2022-03", "end_release": "2023-12"}'` (then no export runs against a partial range's last release unless it is the newest).
 
@@ -542,13 +554,18 @@ Lessons from the backfills, for whoever runs the next one:
   The disk stayed below 16 MB/s and the job used about 3 of 8 vCPUs
   (`SPARK_CORES_MAX=3`). Silver is faster on AWS because it reads its zips
   from the local disk and is limited by CPU (74% on average across 8 vCPUs).
-- The instance does not stop by itself between the backfill's steps (the
-  by-hand gold replay is outside `daily_run`): the Dec 13 run sat idle for
-  4 h 26 min between step 1 and step 2. Start step 2 as soon as
-  `manifests/{release}.json` is written, and stop the instance when the last
-  gold run succeeds. Since D7, step 1's run also builds the newest release's
-  gold by itself (`build_gold_auto`), so step 2's last quarter-end is already
-  built; rerunning it is harmless.
+- Since Dec 14 2026 a gold build reads the window it needs (months t-36 to
+  t, the 11 columns it uses) from S3 once into an in-memory cache, and runs
+  on 6 cores (`SPARK_GOLD_CORES_MAX`): 2026-06 took 12.3 min against 14.8
+  ([run report](backfill-aws-report.md#gold-after-the-d7-changes-dec-14-2026)).
+  The other releases have not been rebuilt with it.
+- Run by hand, the backfill left the instance idle: the Dec 13 run sat
+  4 h 26 min between step 1 and step 2 and 18 min after the last gold build.
+  `fannie_backfill` starts each run as soon as the one before succeeds and
+  stops the instance at the end, and `daily_run` leaves the instance on while
+  `fannie_backfill` or `risk_backfill` runs. Since D7, step 1's run also builds the newest release's
+  gold by itself (`build_gold_auto`), so step 2 builds that month again
+  (about 15 min); the rebuild is harmless.
 - Disk: 71 GB of 145 GB used during silver (04:25 UTC, 2021Q2 and 2021Q3
   loading) and 14 GB once `cleanup_local` had removed the zips. Gold writes
   its tables to S3 and leaves only `_gold_<t>.json` on the disk.
@@ -571,6 +588,7 @@ Where it differs from the proposal:
 |---|---|---|
 | Backfill steps 2–4 build gold, risk scores and the serving export per release | Step 2's `release` param runs only `build_gold`; steps 3 and 4 are the separate `risk_backfill` DAG, which walks the releases oldest first in one task and exports once at the end | Model versions build walk-forward — each retrain reads the registry rows earlier releases wrote — and one serving file covers every release, so per-release param runs can't order or end it |
 | A scheduled run ends at silver | Since D7, a detect run continues into gold for the new release (`build_gold_auto`); only the historical replay is per-release by hand | One DAG run goes from a new release to its gold tables with nobody triggering anything (#19) |
+| The backfill replays history one release at a time | One trigger of `fannie_backfill`: `load_silver`, then one `release_<t>` task per quarter-end, each triggering a `fannie_release` param run and waiting, then `risk_steps` (triggers `risk_backfill` and waits), then `stop_instance` | Triggering 31 runs by hand left the instance idle 4.7 of 15.2 hours on Dec 13 2026 ([run report](backfill-aws-report.md)) |
 
 ## A new Fannie Mae release
 
@@ -589,7 +607,7 @@ anything by hand; the per-release `release` param stays only for the
 | 3 | `detect_release` asks the API what release is live and compares it with `manifests/latest.json`. Same release (about 12 weeks in 13): the run ends here | — | Run `success` in about a minute; its log says "already ingested" |
 | 4 | New release: every quarter's zip downloads again (two at a time, ~20 min), silver reloads only the quarters whose data changed, `write_manifest` writes `manifests/r-<q>.json` and points `latest.json` at it | — | The manifest: every quarter `status: ok` |
 | 5 | `build_gold_auto` builds `gold/loan_snapshots/release=<t>` for the release's quarter-end month and refreshes `gold/loan_outcomes` for the four releases before it (~15 min) | Runs after the manifest — this is the step that was manual before D7 | `record_gold_auto` logs the snapshot rows; `gold/loan_snapshots/release=<t>/` exists |
-| 6 | The risk tasks run the release through [model.md Section 9](model.md#9-pipeline-and-notebooks): `rules_and_tiers` (flags and tiers), `retrain_model` (refit, champion check, order checks; skips itself when the registry already has the release's row), `score_trouble_loans`, `build_watchlist` (also `list_movement`), `fairness_report`. Durations not measured yet: the first run records them here | Each after the one before it ([`risk_tasks.py`](../pipeline/src/loansight/risk_tasks.py)) | `gold/fairness_report/release=<t>/` exists; the registry has the release's row |
+| 6 | The risk tasks run the release through [model.md Section 9](model.md#9-pipeline-and-notebooks): `rules_and_tiers` (flags and tiers), `retrain_model` (refit, champion check, order checks; skips itself when the registry already has the release's row), `score_trouble_loans`, `build_watchlist` (also `list_movement`), `fairness_report` (the release, then the four releases before it again, since gold just refreshed their outcomes). Durations not measured yet: the first run records them here | Each after the one before it ([`risk_tasks.py`](../pipeline/src/loansight/risk_tasks.py)) | `gold/fairness_report/release=<t>/` exists; the registry has the release's row |
 | 7 | `export_serving` rebuilds the serving file for every served release, checks it against `SERVING_TABLES`, uploads `serving/<t>/loansight.duckdb`, then writes `serving/current.json` last and a record under `bronze/_manifests/serving/` | After `fairness_report` | `serving/current.json` names the release and the file's SHA-256 |
 | 8 | `rag_refresh` downloads the Fannie Mae guides again, re-embeds only changed passages and syncs the index to `s3://…/loansight/rag/` | `daily_run`, beside step 2 | Task log: `changed`, `embedded`, `reused` |
 | 9 | `stop_instance` waits for other work to go quiet (a rescheduled sensor counts as idle), then stops the instance | `daily_run`, trigger rule `all_done` | The instance is `stopped` |
@@ -617,13 +635,17 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 | `build_gold_auto`, `build_gold` | Yes: gold writes to `gold/_tmp/<t>/` and swaps only after `dq_gold` passes | Clear it, or trigger a fresh param run: `af dags trigger fannie_release -r gold-<t> -c '{"release": "<t>"}'` | `gold/loan_snapshots/release=<t>/` |
 | `record_gold_auto`, `record_gold` | Yes: reads the gold metrics file | Clear it | Task log: snapshot rows |
 | `cleanup_local` | Yes: removing what is already gone does nothing | Clear it | `landing/` and `staging/` empty on the shared volume |
-| `rules_and_tiers`, `score_trouble_loans`, `build_watchlist`, `fairness_report` | Yes: each deletes and rewrites its release's partition whole (`build_watchlist` writes `watchlist` and `list_movement`) | Clear it | The table's `release=<t>/` folder in S3 |
+| `rules_and_tiers`, `score_trouble_loans`, `build_watchlist`, `fairness_report` | Yes: each deletes and rewrites its release's partition whole (`build_watchlist` writes `watchlist` and `list_movement`; `fairness_report` also rewrites the four releases before it) | Clear it | The table's `release=<t>/` folder in S3 |
 | `retrain_model` | Yes: it skips itself when the registry already has the release's row, so a rerun after a success does nothing. To really retrain, delete that version's `gold/model_registry/<version>.parquet` and `models/<version>/` first | Clear it | The task log: `skipping`, or the new registry row |
 | `export_serving` | Yes: it rebuilds the file, checks it against `SERVING_TABLES`, uploads it, and writes `serving/current.json` last — a failed run leaves the old pointer standing | Clear it | `serving/current.json` carries the new SHA-256 |
 | `rag_refresh` | Yes: an unchanged build uploads nothing; a changed one uploads the pointer last | Clear it | `rag/current.json` in S3 |
 | `stop_instance` | Yes: stopping a stopped instance does nothing | Clear it | The instance is `stopped` |
 | `run_fannie_release` | **No**: clearing it triggers a second `fannie_release` run | Rerun the failed task inside `fannie_release` instead | — |
 | `run_risk_steps` (in `risk_backfill`) | Yes: it skips every release whose `gold/fairness_report/release=<t>/` already exists, so a new trigger resumes where the failed run stopped | Trigger `risk_backfill` again | The task log lists each release as `skipping` or run |
+| `fannie_backfill`'s `release_<t>` | Yes: each try triggers a new `fannie_release` run for month `t` (its run id ends in the try number), which rebuilds `t` from the start | To continue a stopped backfill, clear the failed month's task with **Downstream** ticked, so the months after it run too. To fix one month inside the failed `fannie_release` run instead, clear the task there; then the backfill task still shows failed | `gold/loan_snapshots/release=<t>/`; the `release_<t>` tasks after it run |
+| `fannie_backfill`'s `load_silver` | Yes: triggers a new detect run, which ends in about a minute when the release is already loaded. Fix a failed silver load inside its `fannie_release` run first ([Backfill](#backfill) says how), then clear this task with **Downstream** | Clear it with **Downstream** ticked | `manifests/latest.json` names the release |
+| `fannie_backfill`'s `plan_months`, `stop_instance` | Yes: `plan_months` only reads the manifest; stopping a stopped instance does nothing | Clear it (`plan_months` with **Downstream** ticked) | Its log lists the months |
+| `fannie_backfill`'s `risk_steps` | Yes: each try triggers a new `risk_backfill` run, which skips every release whose fairness report exists and so resumes | Clear it | Its `risk_backfill` run is green; `serving/current.json` names the newest release |
 
 ## Environments
 

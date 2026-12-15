@@ -13,7 +13,7 @@ mock_provider "aws" {
         "/loansight/pipeline/FANNIE_CLIENT_ID", "/loansight/pipeline/FANNIE_CLIENT_SECRET", "/loansight/pipeline/AIRFLOW_JWT_SECRET",
         "/loansight/pipeline/FANNIE_TOKEN_URL",
         "/loansight/pipeline/SPARK_WORKER_CORES", "/loansight/pipeline/SPARK_WORKER_MEMORY", "/loansight/pipeline/SPARK_EXECUTOR_CORES",
-        "/loansight/pipeline/SPARK_EXECUTOR_MEMORY", "/loansight/pipeline/SPARK_CORES_MAX",
+        "/loansight/pipeline/SPARK_EXECUTOR_MEMORY", "/loansight/pipeline/SPARK_CORES_MAX", "/loansight/pipeline/SPARK_GOLD_CORES_MAX",
         "/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOGGING", "/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER",
         "/loansight/pipeline/AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID", "/loansight/pipeline/AIRFLOW_CONN_AWS_DEFAULT",
         "/loansight/api/staging/LOANSIGHT_API_KEY", "/loansight/api/staging/GROQ_API_KEY", "/loansight/api/production/LOANSIGHT_API_KEY",
@@ -21,7 +21,7 @@ mock_provider "aws" {
       ]
       types = [
         "SecureString", "SecureString", "SecureString", "String",
-        "String", "String", "String", "String", "String",
+        "String", "String", "String", "String", "String", "String",
         "String", "String", "String", "String",
         "SecureString", "SecureString", "SecureString",
         "SecureString", "SecureString",

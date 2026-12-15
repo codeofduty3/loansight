@@ -1,6 +1,6 @@
 # Backfill on the processing instance: run report
 
-**Owner:** Dany · **Run:** Dec 13 2026 · **Status:** final for this run; the disk reading after gold is still to be taken at the next start
+**Owner:** Dany · **Run:** Dec 13 2026 · **Status:** final for this run; the disk reading after gold is still to be taken at the next start. Follow-up gold measurements on Dec 14 2026 are in [Gold after the D7 changes](#gold-after-the-d7-changes-dec-14-2026)
 
 The full backfill of release r-2026Q2 ran on the processing instance (r6i.2xlarge, 8 vCPU, 64 GB) on Dec 13 2026, 01:11 to 16:06 UTC, and every check passed. The silver load took 32% less time than on the dev stack (4 h 27 min against about 6.5 h); gold took 62% longer (5 h 41 min against 3.5 h). The steps of the backfill are in [Operations: Backfill](operations.md#backfill).
 
@@ -113,13 +113,29 @@ The run cost roughly $7.70 in instance time, and about $2.40 of that bought noth
 
 Ongoing costs not tied to running time: the 150 GB gp3 disk at about $12 a month, and about 71 GB in S3 at about $1.60 a month.
 
+## Gold after the D7 changes (Dec 14 2026)
+
+Release 2026-06 built again on the same instance with `fannie_release` param runs, to test recommendations 1 and 3. Each run is a single build, the first after boot; S3A read settings at their default.
+
+| Run | Code | Cores | `build_gold` | Filling the cache | S3 read (NetworkIn) | CPU (of 8 vCPUs) | dq |
+|---|---|---|---|---|---|---|---|
+| Dec 13 backfill | No cache: each pass reads silver | 3 (`SPARK_CORES_MAX`) | 14.8 min | — | ~11.5 GB | 27% | 0 mismatches |
+| `measure-default-2026-06` | Cache of every silver column, every month up to t (#100) | 6 (`SPARK_GOLD_CORES_MAX`) | 19.0 min | 9.0 min, while the snapshot's branches scanned it at once | ~7.3 GB | 72–75% | 0 mismatches |
+| `measure-narrow-2026-06` | Cache of the 11 columns gold reads, months 2023-06 to 2026-06 (421,311,061 rows), filled by one `count` first | 6 | **12.3 min** | 3.9 min; 4.27 GB, all in memory, nothing spilled | ~6.0 GB | 59–74% | 0 mismatches; 11,682,161 snapshot rows, as on Dec 13 |
+
+- **Why the first cache was slower.** It held every column and every month, so Spark decoded and stored about the whole 5.45 GB table, and two stages of the snapshot filled it at the same time before any of it was cached. With 6 cores busy for the whole fill, CPU, not S3, set the pace.
+- **Where the narrow run's time goes:** 3.9 min filling the cache, about 4.2 min building and writing the snapshot (a sort by loan id; its shuffle wrote about 6 GB to the local disk in both runs), about 0.6 min per outcome refresh, and about 2 min for the dq check.
+- **S3 is still read in full once.** Silver is partitioned by acquisition quarter, so the month filter skips no files; the column list is what cuts the read. Laying silver out by month would cut it further.
+- **S3A read policy not measured.** With the CPU this busy, a read-ahead setting is unlikely to matter; `S3A_INPUT_FADVISE` stays unset until a test shows a gain.
+- **Single runs.** Each figure is one build; expect a minute either way.
+
 ## Recommendations
 
 The biggest saving is to make gold read less from S3; the cheapest is to stop the instance as soon as a run ends. Items 1–4 are on D7 ([#19](https://github.com/codeofduty3/loansight/issues/19)).
 
-1. **Read silver fewer times per gold build.** Read the 36-month window once and cache it for the snapshot, the four outcome refreshes and the check, or lay silver out so a month filter can skip files. This attacks the 11.5 GB a build reads against a 5.45 GB table. It is a code change in [`gold_fannie_mae.py`](../pipeline/spark_jobs/gold_fannie_mae.py).
+1. **Read silver fewer times per gold build.** Done on Dec 14 2026 ([above](#gold-after-the-d7-changes-dec-14-2026)): 12.3 min against 14.8. Read the 36-month window once and cache it for the snapshot, the four outcome refreshes and the check, or lay silver out so a month filter can skip files. This attacks the 11.5 GB a build reads against a 5.45 GB table. It is a code change in [`gold_fannie_mae.py`](../pipeline/spark_jobs/gold_fannie_mae.py).
 2. **Tune S3A for Parquet reads.** Set the S3A input policy for random reads in [`common.py`](../pipeline/spark_jobs/common.py) and test it on one late release, for example 2026-06 (14.8 min now); measure before adopting.
-3. **Give gold all the cores.** Gold runs one build at a time, so it can use 7 cores rather than 3: set `SPARK_CORES_MAX` higher for gold runs. Silver runs two jobs at once, so 3 each still fits there.
+3. **Give gold all the cores.** Done: `SPARK_GOLD_CORES_MAX=6` since Dec 14 2026. Gold runs one build at a time, so it can use 7 cores rather than 3: set `SPARK_CORES_MAX` higher for gold runs. Silver runs two jobs at once, so 3 each still fits there.
 4. **Stop the instance when a run ends.** 4.7 of 15.2 hours were idle. Have the last task of a run stop the instance (D7's `stop_instance`), and start the gold runs as soon as silver succeeds so the two steps run back to back.
 5. **Record the AWS numbers in the operations page.** Done: [Operations: Backfill](operations.md#backfill) now lists the instance's timings beside the dev ones.
 
@@ -130,4 +146,5 @@ The biggest saving is to make gold read less from S3; the cheapest is to stop th
 - Row counts and checks: `manifests/r-2026Q2.json` and the 30 `_gold_<t>.json` files.
 - S3 sizes: `aws s3 ls --recursive --summarize` on Dec 13 2026, after the run.
 - Spark sizes: Parameter Store `/loansight/pipeline/SPARK_*` (worker 7 cores and 48 GB; executor 3 cores and 20 GB; 3 cores per job).
+- Dec 14 measurements: the `build_gold` task logs in CloudWatch Logs, log group `/loansight/airflow-tasks` (run ids `measure-default-2026-06` and `measure-narrow-2026-06`); the driver's Spark UI during the narrow run (cache size, spill); `_gold_2026-06.json`; CloudWatch metrics for the instance and volume, 22:55–23:30 and 23:50–00:10 UTC.
 - Dev figures: the Backfill section of [Operations](operations.md#backfill).

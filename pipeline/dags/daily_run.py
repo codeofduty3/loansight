@@ -18,6 +18,9 @@ instance off:
                       STOP_WAIT_MINUTES, default 60) for other work to go
                       quiet: a manual gold run, an HMDA load. A rescheduled
                       sensor counts as idle. Off AWS it logs and does nothing.
+                      While a fannie_backfill or risk_backfill run is
+                      running it leaves the instance on: those outlast the
+                      wait and stop the instance themselves when they end.
 
 The proposal's weekly_run became daily_run when the team moved to a daily
 check for a new release. hmda_bronze stays on its own daily schedule: its
@@ -80,8 +83,12 @@ def daily_run():
 
     @task(trigger_rule="all_done", retries=0, execution_timeout=timedelta(minutes=90))
     def stop_instance() -> dict:
-        from loansight.instance import stop_self, wait_until_quiet
+        from loansight.instance import SELF_STOPPING_DAGS, dag_running, stop_self, wait_until_quiet
 
+        for long_dag in SELF_STOPPING_DAGS:
+            if dag_running(long_dag):
+                log.info("%s is running and stops the instance when it ends; leaving it on", long_dag)
+                return {"stopped": False, "reason": f"{long_dag} running"}
         wait_minutes = int(os.getenv("STOP_WAIT_MINUTES", "60"))
         if not wait_until_quiet(DAG_ID, max_wait_minutes=wait_minutes):
             log.warning("Still busy after %d min; stopping anyway (work retries on next boot)", wait_minutes)

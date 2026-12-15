@@ -5,9 +5,12 @@ data as soon as it is published, and write it through the lake's layers in S3.
 A third, `daily_run` (D7, #19), is the controller: it triggers `fannie_release`
 once a day, refreshes the guidance index (`rag_refresh`,
 [docs/agents.md](../docs/agents.md#guidance-index-rag)), and stops the
-processing instance when the day's work is done. A fourth, `risk_backfill`
-(by hand only), replays the risk tasks over past releases, oldest first, and
-exports the serving file once at the end
+processing instance when the day's work is done. A fourth, `fannie_backfill`,
+runs the one-time backfill from a single trigger: silver, then every past
+release month oldest first, then `risk_backfill`, then it stops the instance
+([docs/operations.md](../docs/operations.md#backfill)). `risk_backfill`
+replays the risk tasks over past releases, oldest first, and exports the
+serving file once at the end; trigger it by hand for reruns
 ([operations.md](../docs/operations.md#steps-3-and-4-the-risk-tables-and-the-serving-file)).
 
 | DAG | Source | Watches for | Default check |
@@ -158,7 +161,9 @@ to a temporary path and moved into place only after the checks pass.
 `loan_snapshots` and refreshes `loan_outcomes` for the four releases before t.
 Triggering `fannie_release` with the `release` param set to a quarter-end
 month (e.g. `{"release": "2026-06"}`) runs only this build — that is how the
-backfill replays history, one release per run (docs/operations.md, Backfill). The label and feature definitions live in
+backfill replays history, one release per run. `fannie_backfill` triggers
+those runs oldest first from one trigger and stops the instance at the end
+(docs/operations.md, Backfill). The label and feature definitions live in
 `../common/loansight_common/` — docker-compose mounts `../common` at
 `/opt/airflow/common` so the job can import them — and `dq_gold` recomputes a
 sample of written loans with those functions, reading only months up to t, so
