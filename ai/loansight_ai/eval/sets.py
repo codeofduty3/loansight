@@ -1,7 +1,8 @@
 # ruff: noqa: S608 - fixed reference queries, no user input
 """Evaluation sets (issue A6).
 
-GOLDEN: the 50 Portfolio Analyst questions, numbered g01-g50 in the order the team wrote them. Questions
+GOLDEN: the 60 Portfolio Analyst questions, numbered g01-g60 in the order the team wrote them: g01-g50
+for A6, and g51-g60 about lenders and locations, added for A8 (issue A8) and worded as written. Questions
 about one particular loan (g12-g19) are asked over all payment-trouble loans instead, so the set names no
 loan. "Troubled loans" are the loans on the payment-trouble list (``watchlist``).
 
@@ -27,6 +28,7 @@ query returns, the first loan of a tier at the live release, so the set names no
 from __future__ import annotations
 
 LIVE = "(SELECT max(release_month) FROM watchlist)"
+JUNE_2026 = "DATE '2026-06-01'"  # g51-g60 name the release
 COMPLETE = "(SELECT max(release_month) FROM listed_loans WHERE outcome_status = 'complete')"
 _LISTED_COMPLETE = (
     f"FROM watchlist w JOIN listed_loans l USING (loan_id, release_month) WHERE w.release_month = {COMPLETE}"
@@ -256,6 +258,101 @@ GOLDEN: list[dict] = [
         "q": (
             "Has the composition of the troubled-loan population changed significantly over the last "
             "six months?"
+        ),
+    },
+    # 6. Lenders and locations (added for A8), worded as the team wrote them
+    {
+        "id": "g51",
+        "q": (
+            "As of the 2026-06 release, how many loans serviced by Rocket Mortgage, LLC are on the "
+            "payment-trouble list, and how does their tier breakdown (1 through 4) compare with Freedom "
+            "Mortgage Corp.? Which of the two has the higher share of its listed loans in tier 1?"
+        ),
+        "sql": (
+            f"SELECT servicer, tier, count(*) FROM listed_loans WHERE release_month = {JUNE_2026} "
+            "AND servicer IN ('Rocket Mortgage, LLC', 'Freedom Mortgage Corp.') GROUP BY 1, 2"
+        ),
+    },
+    {
+        "id": "g52",
+        "q": (
+            "Among listed loans serviced by JPMorgan Chase Bank, National Association, how many are in "
+            "forbearance right now, and is their average months-delinquent higher or lower than Chase's "
+            "listed loans that are not in forbearance?"
+        ),
+        "sql": (
+            "SELECT in_forbearance_now, count(*), avg(months_delinquent_now) FROM listed_loans "
+            f"WHERE release_month = {LIVE} AND servicer = 'JPMorgan Chase Bank, National Association' "
+            "GROUP BY 1"
+        ),
+    },
+    {
+        "id": "g53",
+        "q": (
+            "Which loans serviced by Lakeview Loan Servicing, LLC are new to the list in 2026-06 (they "
+            "weren't on it in 2026-03)? What tier did they enter at, and what is the most common tier "
+            "reason among them?"
+        ),
+    },
+    {
+        "id": "g54",
+        "q": (
+            "For PennyMac Corp. loans in tier 2 of the 2026-06 watchlist, list the ten highest calibrated "
+            "default probabilities — and say whether the ordering in that tier came from the model or "
+            "the rules."
+        ),
+        "sql": (
+            f"SELECT pd_calibrated FROM listed_loans WHERE release_month = {JUNE_2026} "
+            "AND servicer = 'PennyMac Corp.' AND tier = 2 ORDER BY pd_calibrated DESC LIMIT 10"
+        ),
+    },
+    {
+        "id": "g55",
+        "q": (
+            "Compare Texas and Florida: how many listed loans does each state have in 2026-06, what is "
+            "the average calibrated default probability in each, and which single metro area contributes "
+            "the most listed loans in each state?"
+        ),
+        "sql": (
+            "SELECT property_state, count(*), avg(pd_calibrated) FROM listed_loans "
+            f"WHERE release_month = {JUNE_2026} AND property_state IN ('TX', 'FL') GROUP BY 1"
+        ),
+    },
+    {
+        "id": "g56",
+        "q": (
+            "In the Phoenix metro (MSA 38060), how has the count of tier-1 loans changed over the last "
+            "four releases (2025-09, 2025-12, 2026-03, 2026-06)? Is Phoenix getting better or worse?"
+        ),
+    },
+    {
+        "id": "g57",
+        "q": (
+            "For the New York–Newark–Jersey City metro (MSA 35620), how many loans left the list between "
+            "2026-03 and 2026-06 versus joined it, and of those that left, how many cured versus prepaid?"
+        ),
+    },
+    {
+        "id": "g58",
+        "q": (
+            "Among first-time homebuyers in the Atlanta metro (MSA 12060) on the 2026-06 list, what are "
+            "the average credit score, DTI and original LTV — and how do they compare with "
+            "non-first-time buyers in the same metro?"
+        ),
+    },
+    {
+        "id": "g59",
+        "q": (
+            "Take the highest-ranked tier-1 loan in the Houston metro (MSA 26420) serviced by Freedom "
+            "Mortgage Corp.: why is it flagged, what are its top risk drivers, and what does its last 36 "
+            "months of payment history look like?"
+        ),
+    },
+    {
+        "id": "g60",
+        "q": (
+            "In the 2026-06 fairness report, how does the flag rate differ across minority-share bands, "
+            "and did that gap widen or narrow compared with a year earlier (2025-06)?"
         ),
     },
 ]
