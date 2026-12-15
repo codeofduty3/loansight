@@ -813,6 +813,7 @@ Every secret, who uses it and where it is set. The API's secrets live in SSM Par
 | `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
 | `VERCEL_CODELAB_TOKEN`, `VERCEL_CODELAB_PROJECT_ID` | `deploy.yml`, Codelab job | GitHub repository secrets | New Vercel token scoped to the Codelab project, then `gh secret set VERCEL_CODELAB_TOKEN` |
 | `VERCEL_ORG_ID` | `deploy.yml`, both Vercel jobs | GitHub repository secret | Changes only with the Vercel team |
+| `GROQ_API_KEY` | `llm-eval.yml`, the live run on manual dispatch ([evaluation](evaluation.md#portfolio-analyst-golden-set)); its replay on PRs uses no key | GitHub repository secret | New key in the Groq console, then `gh secret set GROQ_API_KEY` |
 
 GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the repository variables `AWS_DEPLOY_ROLE_ARN`, `AWS_PIPELINE_PUSH_ROLE_ARN` and `AWS_CI_ROLE_ARN` ([`infra/github_oidc.tf`](../infra/github_oidc.tf)). Each environment needs at least `LOANSIGHT_API_KEY`: without it `start.sh` doesn't start that environment's container. Without an LLM key the API still runs, `/health` reports `llm: unavailable` and the agents return their template answers. A parameter can also change any setting from `<environment>.env`, such as `LOANSIGHT_SERVING_REFRESH_SECONDS`. A value can't contain a single quote or a line break.
 

@@ -22,7 +22,7 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
   - pytest for each component whose files changed
   - the API Docker build, and Terraform fmt and validate
   - the rule that only `staging` or `hotfix/*` can open PRs into `main`
-  - Two workflows are still to come: `llm-eval.yml` (issue A6) and `deploy.yml` (issue I3).
+  - **LLM eval** (`.github/workflows/llm-eval.yml`, issue A6) replays the golden and red-team sets' recorded LLM replies when a PR changes the prompts, agents, guardrails or the eval
 - **Every PR** links its issue (`Closes #N`), stays small (aim for under 400 lines), and gets reviewed within 4 hours during the day.
 - **Daily 10-minute check-in at 10:00, plus 5 minutes at 18:00:** what merged, what's blocked. Move your card on the board when its state changes.
 - **Nobody waits on the backfill.** From Tuesday, API, app and agent work runs against the fixture serving file (issue S2), which has the real schema and sample data.

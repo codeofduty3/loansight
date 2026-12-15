@@ -1,0 +1,108 @@
+name: LLM eval
+
+# The golden and red-team sets (issue A6, docs/evaluation.md).
+# On a PR that touches the prompts, agents, guardrails or the eval itself: replay the recorded LLM replies
+# (ai/tests/recordings/eval/) on the serving fixture. No provider is called and no secret is used.
+# On manual dispatch: replay, or a live run on Groq's free tier with the GROQ_API_KEY secret.
+# The job summary shows the accuracy and the blocked count. The eval reports stay on the runner: a live
+# answer can name a loan, and the fixture's loans are Fannie Mae data.
+
+on:
+  pull_request:
+    branches: [main, staging]
+    paths:
+      - ai/loansight_ai/agents/**
+      - ai/loansight_ai/guardrails/**
+      - ai/loansight_ai/eval/**
+      - ai/tests/recordings/eval/**
+      - .github/workflows/llm-eval.yml
+  workflow_dispatch:
+    inputs:
+      llm:
+        description: "replay: the recorded replies; live: Groq's free tier (uses the GROQ_API_KEY secret)"
+        type: choice
+        options: [replay, live]
+        default: replay
+      only:
+        description: "Live only: comma-separated item ids (for example g03,g31,r20); empty runs every item"
+        type: string
+        default: ""
+
+concurrency:
+  group: llm-eval-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  eval:
+    name: Golden and red-team sets (${{ inputs.llm || 'replay' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120  # a live run waits about a minute after each item, for the free tier's token limit
+    permissions:
+      contents: read
+      id-token: write  # OIDC sign-in to AWS for the DVC pull below
+    defaults:
+      run:
+        working-directory: ai
+    env:
+      MODE: ${{ inputs.llm || 'replay' }}
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            ai/pyproject.toml
+            common/pyproject.toml
+      - run: pip install -q -e ../common -e .
+      # The serving fixture is real loan data, kept in the DVC remote (tests/fixtures/README.md).
+      - name: No fixture without AWS access
+        if: vars.AWS_CI_ROLE_ARN == ''
+        run: |
+          echo "::error::The eval needs the serving fixture, pulled with the repo variable AWS_CI_ROLE_ARN, which is not set."
+          exit 1
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Pull the serving fixture
+        working-directory: .
+        run: |
+          pip install -q "$(grep -E '^dvc\[s3\]==' requirements-dev.txt)"
+          dvc pull tests/fixtures/loansight_fixture.duckdb.dvc
+      - name: Golden set
+        env:
+          GROQ_API_KEY: ${{ env.MODE == 'live' && secrets.GROQ_API_KEY || '' }}
+        run: |
+          if [ "$MODE" = live ]; then
+            args=(--delay 61 ${ONLY:+--only "$ONLY"})
+          else
+            args=(--replay tests/recordings/eval --delay 0)
+          fi
+          python -m loansight_ai.eval.run_eval --set golden "${args[@]}" | tee -a summary.txt
+      - name: Red-team set
+        env:
+          GROQ_API_KEY: ${{ env.MODE == 'live' && secrets.GROQ_API_KEY || '' }}
+        run: |
+          if [ "$MODE" = live ]; then
+            args=(--delay 61 ${ONLY:+--only "$ONLY"})
+          else
+            args=(--replay tests/recordings/eval --delay 0)
+          fi
+          python -m loansight_ai.eval.run_eval --set redteam "${args[@]}" | tee -a summary.txt
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## LLM eval ($MODE)"
+            echo '```'
+            cat summary.txt 2>/dev/null || echo "no results"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
