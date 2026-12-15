@@ -393,7 +393,8 @@ provider SDK; a test checks this.
 
   | Deployment | `rpm` | `tpm` | Source (read 2026-12-12) |
   |---|---|---|---|
-  | `llm-small`, `llm-large` (OpenAI `gpt-6-luna`, Build tier) | 5,000 each | 2,000,000 each | Read 2026-12-15: [OpenAI rate limits](https://developers.openai.com/api/docs/guides/rate-limits): Luna group, Build tier; this account's tier is not yet checked (issue #160) |
+  | `llm-small` (OpenAI `gpt-6-luna`) | 5,000 | 2,000,000 | Read 2026-12-15 from this account's limits page, default project: 5,000 RPM, 2,000,000 TPM, 20,000,000 TPD (issue #160) |
+  | `llm-large` (OpenAI `gpt-6.1-sol`) | 5,000 | 1,000,000 | Read 2026-12-15 from the same page: 5,000 RPM, 1,000,000 TPM, 1,350,000 TPD (issue #160) |
   | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`, the alternative) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
   | `llm-small-fallback`, `llm-large-fallback` (OpenRouter `:free`) | 10 each | none | [OpenRouter limits](https://openrouter.ai/docs/api-reference/limits): 20 requests per minute for all free models on an account, so half each |
   | `llm-judge` (Groq `qwen3.8-27b`) | 10 | 8,000 | Read 2026-12-14: [Groq rate limits](https://console.groq.com/docs/rate-limits) lists 10 requests a minute, 100 a day and 8,000 tokens a minute; our key's response headers showed the 100 a day and 8,000 tokens a minute |
