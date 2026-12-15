@@ -53,6 +53,7 @@ def test_serving_tables_are_the_ones_in_the_docs():
         "fairness_report",
         "model_registry",
         "design_check",
+        "queue_results",
         "listed_loans",
         "loan_history",
         "portfolio_summary",

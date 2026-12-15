@@ -5,8 +5,8 @@
   neither is set, as in dev and tests with the fixture.
 - ``sqlite``: the database opens and answers a query; ``restored`` when it was rebuilt from the S3
   backup at startup, ``error`` also when that restore failed. ``last_backup_at``: the newest copy in S3.
-- ``llm``: which provider keys are set, without calling a model: Groq -> ``ok``, OpenRouter only ->
-  ``fallback``, neither -> ``unavailable`` (the agents then return their template answers).
+- ``llm``: which provider keys are set, without calling a model: OpenAI or Groq -> ``ok``, OpenRouter only ->
+  ``fallback``, none -> ``unavailable`` (the agents then return their template answers).
 
 Any check other than the serving file failing makes ``status`` ``degraded``: the app can still show data.
 """
@@ -68,7 +68,7 @@ def check_llm(settings: Settings) -> str:
     def has(key) -> bool:
         return key is not None and bool(key.get_secret_value().strip())
 
-    if has(settings.groq_api_key):
+    if has(settings.openai_api_key) or has(settings.groq_api_key):
         return "ok"
     if has(settings.openrouter_api_key):
         return "fallback"

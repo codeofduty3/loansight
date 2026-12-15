@@ -95,9 +95,9 @@ variable "pipeline_image_tag" {
 }
 
 variable "processing_schedule_enabled" {
-  description = "Start the processing instance every day at 06:00 UTC (schedule.tf). Off until D7's daily_run stops the instance after each run (#19); until then a scheduled start would run it all day."
+  description = "Start the processing instance every day at 06:00 UTC (schedule.tf). On since Dec 15 2026 (I2, #39): D7's daily_run stops the instance after each run. false turns it off, for example while a long manual run needs the instance to itself."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "log_retention_days" {

@@ -73,17 +73,15 @@ def test_compose_runs_api_and_app_per_environment(rendered):
         assert services[f"api-{env}"]["mem_limit"] == "1536m"
         assert app["volumes"] == [f"./app/{env}/secrets.toml:/srv/app/.streamlit/secrets.toml:ro"]
         assert "ports" not in app  # only Caddy is reachable from outside
-    assert services["caddy"]["env_file"][0]["path"] == "caddy.secrets.env"
+    assert "env_file" not in services["caddy"]
 
 
-def test_caddy_gates_each_app_but_its_health_check(rendered):
+def test_caddy_proxies_the_apps_without_a_password(rendered):
     caddy = heredoc(rendered, "Caddyfile", "CADDY")
+    assert "basic_auth" not in caddy
     for env, host in (("production", "app.example.test"), ("staging", "staging-app.example.test")):
         block = re.search(re.escape(host) + r" \{\n(.*?)\n\}", caddy, re.S).group(1)
-        assert "@gated not path /_stcore/health" in block
-        default = re.search(r"\{\$" + env.upper() + r"_APP_GATE_HASH:(\S+)\}", block).group(1)
-        assert re.fullmatch(r"\$2a\$12\$[./A-Za-z0-9]{53}", default)
-        assert f"reverse_proxy app-{env}:8501" in block
+        assert block.strip() == f"reverse_proxy app-{env}:8501"
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +114,6 @@ def api_params(tmp_path) -> Path:
 def test_app_secrets_toml(writer, api_params, tmp_path):
     out = tmp_path / "secrets.toml"
     stdin = params(
-        ("/loansight/app/staging/GATE_PASSWORD_HASH", HASH),
         ("/loansight/app/staging/auth/client_id", "id"),
         ("/loansight/app/staging/auth/redirect_uri", "https://staging-app.example.test/oauth2callback"),
         ("/loansight/app/staging/auth/google/client_secret", "s'é\n"),
@@ -133,7 +130,6 @@ def test_app_secrets_toml(writer, api_params, tmp_path):
             "google": {"client_secret": "s'é\n"},
         },
     }
-    assert "GATE" not in out.read_text()
     assert 'k"ey' not in result.stdout
 
 
@@ -152,26 +148,6 @@ def test_app_secrets_need_the_api_key(writer, tmp_path):
     api.write_text(params(("/loansight/api/staging/GROQ_API_KEY", "g")))
     out = tmp_path / "secrets.toml"
     assert run(writer, ["toml", str(out), "u", str(api)], params()).returncode == 3
-    assert not out.exists()
-
-
-def test_caddy_gate_hashes(writer, tmp_path):
-    out = tmp_path / "caddy.secrets.env"
-    stdin = params(
-        ("/loansight/app/staging/GATE_PASSWORD_HASH", HASH + "\n"),
-        ("/loansight/app/staging/auth/client_id", "id"),
-    )
-    assert run(writer, ["caddy", str(out)], stdin).returncode == 0
-    assert out.read_text().splitlines()[1:] == [f"STAGING_APP_GATE_HASH='{HASH}'"]
-
-
-def test_caddy_refuses_a_password_in_place_of_its_hash(writer, tmp_path):
-    out = tmp_path / "caddy.secrets.env"
-    result = run(
-        writer, ["caddy", str(out)], params(("/loansight/app/staging/GATE_PASSWORD_HASH", "hunter2"))
-    )
-    assert result.returncode == 1
-    assert "not a bcrypt hash" in result.stderr
     assert not out.exists()
 
 

@@ -7,6 +7,8 @@ L4 prepaid before the live release, L5 defaulted on the book (no zero-balance co
 
 from __future__ import annotations
 
+from datetime import date
+
 import duckdb
 import pytest
 
@@ -44,9 +46,11 @@ def con() -> duckdb.DuckDBPyConnection:
         SELECT loan_id, release_month,
                loan_id = 'L5' AS default_next_12m,
                CASE WHEN loan_id = 'L5' THEN 'defaulted' ELSE 'active' END AS outcome,
-               CASE WHEN release_month = DATE '2025-06-01' THEN 'complete' ELSE 'so_far' END
-                   AS outcome_status
-        FROM snapshots;
+               'complete' AS outcome_status
+        -- Like gold: loan_outcomes has no partition for the live release (gold_fannie_mae.py writes
+        -- the four releases before t). risk-backfill rehearsal, Dec 15 2026: an inner join dropped
+        -- every live-release row from listed_loans and portfolio_summary.
+        FROM snapshots WHERE release_month < DATE '2025-09-01';
         CREATE TABLE scores AS
         SELECT loan_id, release_month, 0.12 AS pd_calibrated, '[]' AS top_drivers
         FROM snapshots WHERE loan_id IN ('L1', 'L3');
@@ -88,6 +92,10 @@ def test_listed_loans_nulls_outcomes_at_the_live_release(con):
     )
     assert [r[1] for r in rows] == [False, None]
     assert con.execute("SELECT count(*) FROM listed").fetchone()[0] == 3  # L1 twice, L3 once
+    live = con.execute(
+        "SELECT DISTINCT outcome, outcome_status FROM listed WHERE release_month = DATE '2025-09-01'"
+    ).fetchall()
+    assert live == [("active", "so_far")]
 
 
 def test_loan_history_window_starts_36_months_before_first_listing(con):
@@ -112,6 +120,11 @@ def test_portfolio_summary_counts_and_live_nulls(con):
     ).fetchall()
     assert live_rows
     assert all(r == (None, None) for r in live_rows)
+    live_ri = con.execute(
+        f"SELECT active_loans, trouble_loans, outcome_status FROM ({sql}) "
+        "WHERE release_month = DATE '2025-09-01' AND property_state = 'RI'"
+    ).fetchone()
+    assert live_ri == (2, 1, "so_far")  # L1 and L2 active at the live release; L1 in trouble
 
 
 def test_loan_index_outcomes_and_spell_dating(con):
@@ -134,3 +147,30 @@ def test_code_labels_rows_are_unique_and_nonempty(con):
     rows = con.execute(sv.code_labels_sql()).fetchall()
     assert len(rows) == len(sv.CODE_LABEL_ROWS) > 20
     assert len({(f, c) for f, c, _ in rows}) == len(rows)
+
+
+def test_queue_results_counts_each_order_and_marks_complete_releases():
+    """Tier 1 in 2025-06: the chosen order and the rule's first 2 catch one default each, the
+    model's first 2 both. 2025-09 is open and unscored: no model count, not complete."""
+    c = duckdb.connect()
+    c.execute("""
+        CREATE TABLE wl (loan_id VARCHAR, release_month DATE, tier INT, order_source VARCHAR,
+                         rank_in_tier INT, rule_rank_in_tier INT, pd_calibrated DOUBLE);
+        CREATE TABLE ll (loan_id VARCHAR, release_month DATE, default_next_12m BOOLEAN,
+                         outcome_status VARCHAR);
+        INSERT INTO wl VALUES
+            ('A', DATE '2025-06-01', 1, 'rule', 1, 1, 0.1),
+            ('B', DATE '2025-06-01', 1, 'rule', 2, 3, 0.9),
+            ('C', DATE '2025-06-01', 1, 'rule', 3, 2, 0.5),
+            ('D', DATE '2025-09-01', 1, 'rule', 1, 1, NULL);
+        INSERT INTO ll VALUES
+            ('A', DATE '2025-06-01', false, 'complete'),
+            ('B', DATE '2025-06-01', true, 'complete'),
+            ('C', DATE '2025-06-01', true, 'complete'),
+            ('D', DATE '2025-09-01', NULL, 'so_far');
+    """)
+    rows = c.execute(sv.queue_results_sql("wl", "ll", queue_size=2) + " ORDER BY release_month").fetchall()
+    assert rows == [
+        (date(2025, 6, 1), 1, "rule", 3, 2, 1, 1, 2, True),
+        (date(2025, 9, 1), 1, "rule", 1, 0, 0, 0, None, False),
+    ]

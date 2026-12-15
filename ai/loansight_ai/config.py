@@ -2,7 +2,8 @@
 
 Every setting can be overridden with an environment variable prefixed ``LOANSIGHT_``
 (for example ``LOANSIGHT_VAR_DIR``) or from ``ai/.env``. Provider API keys use their
-conventional names (``GROQ_API_KEY``, ``OPENROUTER_API_KEY``) so they work with other tools too.
+conventional names (``OPENAI_API_KEY``, ``GROQ_API_KEY``, ``OPENROUTER_API_KEY``) so they work with
+other tools too.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ class Settings(BaseSettings):
     llm_config_path: Path = PACKAGE_ROOT / "llm" / "llm_config.yaml"  # LOANSIGHT_LLM_CONFIG_PATH
     # Keys keep their conventional names. They are read here because ai/.env is not exported to the
     # environment, where LiteLLM would look; the gateway hands each deployment its provider's key.
+    openai_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENAI_API_KEY"))
     groq_api_key: str | None = Field(default=None, validation_alias=AliasChoices("GROQ_API_KEY"))
     openrouter_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
     llm_cache_enabled: bool = True

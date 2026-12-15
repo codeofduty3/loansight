@@ -5,9 +5,11 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote, unquote
 
 import httpx
 import streamlit as st
+import streamlit.components.v1 as components
 
 from loansight_app import fmt
 from loansight_app.api_client import APIError, LoanSightClient
@@ -15,6 +17,10 @@ from loansight_app.api_client import APIError, LoanSightClient
 LOAN_DETAIL = "app_pages/loan_detail.py"
 CLIENT_KEY = "_api_client"  # tests seed a fake client here
 RELEASES_TTL = 300  # seconds before the sidebar asks /releases again
+REVIEWER_COOKIE = "loansight_reviewer"  # the name picked at the gate, kept in this browser
+REMEMBER_DAYS = 365
+COOKIE_ACTION_KEY = "_reviewer_cookie"  # ("set", name) or ("clear", None), applied on the next run
+CHECKED_COOKIE_KEY = "_reviewer_cookie_checked"  # the cookie is read once per session, not after a switch
 
 API_DOWN = (
     "LoanSight data service is not responding. Showing nothing rather than stale data. Try again in a minute."
@@ -27,13 +33,127 @@ def client() -> LoanSightClient:
     return st.session_state[CLIENT_KEY]
 
 
-def analyst_email() -> str | None:
-    """The signed-in analyst (Streamlit viewer auth), or ``analyst_email`` in secrets for local runs."""
+def reviewers() -> dict[str, str]:
+    """The team's reviewers, name -> email, from ``[access] reviewers`` (``Name=email``, comma-separated)."""
     try:
-        email = st.user.get("email")
+        raw = str(st.secrets["access"]["reviewers"])
+    except Exception:  # no list set: reviews stay off
+        return {}
+    names = {}
+    for pair in raw.split(","):
+        name, sep, email = pair.partition("=")
+        if sep and name.strip() and email.strip():
+            names[name.strip()] = email.strip().lower()
+    return names
+
+
+def signed_in_email() -> str | None:
+    """The viewer's email when the app has its own sign-in configured (``st.login``), else None."""
+    try:
+        return st.user.get("email")
     except Exception:  # no user info in this runtime
-        email = None
-    return email or st.secrets.get("analyst_email")
+        return None
+
+
+def analyst_email() -> str | None:
+    """The analyst reviews are recorded under: a signed-in user, or the reviewer picked at the gate."""
+    return signed_in_email() or st.session_state.get("reviewer")
+
+
+def _set_reviewer(name: str, team: dict[str, str], remember: bool) -> None:
+    st.session_state["reviewer"] = team[name]
+    st.session_state["reviewer_name"] = name
+    if remember:
+        st.session_state[COOKIE_ACTION_KEY] = ("set", name)
+
+
+def _forget_reviewer() -> None:
+    st.session_state.pop("reviewer", None)
+    st.session_state.pop("reviewer_name", None)
+    st.session_state[COOKIE_ACTION_KEY] = ("clear", None)
+
+
+def _remembered_name() -> str | None:
+    """The name this browser picked last time, from its cookie (empty when none)."""
+    try:
+        raw = st.context.cookies.get(REVIEWER_COOKIE)
+    except Exception:  # no request context (bare runs)
+        return None
+    return unquote(raw) if raw else None
+
+
+def _sync_cookie() -> None:
+    """Write or clear the reviewer cookie queued by the gate or the sidebar.
+
+    The cookie is set from a zero-height component, because only browser script can write it.
+    The component is drawn once and removed on the next rerun.
+    """
+    action = st.session_state.pop(COOKIE_ACTION_KEY, None)
+    if action is None:
+        return
+    kind, name = action
+    value = quote(name) if kind == "set" else ""
+    max_age = REMEMBER_DAYS * 24 * 60 * 60 if kind == "set" else 0
+    components.html(
+        f"""<script>
+        document.cookie = {REVIEWER_COOKIE!r} + "=" + {value!r} + "; path=/; max-age={max_age}; SameSite=Lax"
+            + (location.protocol === "https:" ? "; Secure" : "");
+        </script>""",
+        height=0,
+    )
+
+
+def reviewer_gate() -> None:
+    """Stop the run until the analyst is known, before any page or the sidebar is drawn.
+
+    The analyst is the signed-in user's email when the app has sign-in configured; otherwise it is a
+    name picked from ``[access] reviewers``. The pick is remembered in this browser, so a reopened
+    app goes straight through. The first run of a session reads the cookie; after that, only the
+    session decides, so "Switch reviewer" really asks again.
+    """
+    _sync_cookie()
+    if analyst_email():
+        return
+    team = reviewers()
+    if not team:
+        st.error(
+            "LoanSight cannot open: no reviewer list is set. Add `[access] reviewers` "
+            "(Name=email pairs) to the app's secrets.",
+            icon=":material/block:",
+        )
+        st.stop()
+    if not st.session_state.get(CHECKED_COOKIE_KEY):
+        st.session_state[CHECKED_COOKIE_KEY] = True
+        remembered = _remembered_name()
+        if remembered in team:
+            _set_reviewer(remembered, team, remember=False)
+            return
+    _login_page(team)
+    st.stop()
+
+
+def _login_page(team: dict[str, str]) -> None:
+    st.title("LoanSight")
+    _, middle, _ = st.columns([1, 2, 1])
+    with middle.container(border=True):
+        st.subheader("Who is reviewing?")
+        st.caption(
+            "Choose your name. Your reviews are recorded under it. This browser remembers "
+            "your choice until you switch reviewers."
+        )
+        with st.form("reviewer_login", border=False):
+            name = st.selectbox(
+                "Your name", sorted(team), index=None, placeholder="Choose your name", key="login_name"
+            )
+            if st.form_submit_button("Continue", type="primary", icon=":material/login:", width="stretch"):
+                if name:
+                    _set_reviewer(name, team, remember=True)
+                    st.rerun()
+                st.error("Choose your name to continue.")
+
+
+def _switch_reviewer() -> None:
+    _forget_reviewer()
 
 
 def api_down() -> None:
@@ -105,8 +225,9 @@ def sidebar() -> None:
             if st.form_submit_button("Open", icon=":material/search:") and loan_id.strip():
                 open_loan(loan_id.strip())
 
-        email = analyst_email()
-        st.caption(f"Signed in as {email}" if email else "Not signed in: reviews are turned off")
+        st.caption(f"Reviewing as {analyst_email()}")
+        if not signed_in_email():  # a picked reviewer; a signed-in user has no switch
+            st.button("Switch reviewer", on_click=_switch_reviewer, icon=":material/swap_horiz:")
 
 
 def current_release() -> dict | None:
@@ -228,8 +349,8 @@ def review_controls(
 
     saved = None
     analyst = analyst_email()
-    if not analyst:
-        st.info("Sign in to review loans. For a local run, set `analyst_email` in the app's secrets.")
+    if not analyst:  # the gate picks a reviewer first, so this only guards a broken session
+        st.info("Choose your name to review loans.")
     note = st.text_area(
         "Note (optional)",
         key=f"{key}_note",

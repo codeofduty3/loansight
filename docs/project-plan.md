@@ -550,7 +550,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 10. Token and cost report](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/10-token-and-cost.md)
 
 **Checklist**
-- [ ] Groq gpt-oss vs one Anthropic and one OpenAI model: correctness, schema and grounding pass rate, red-team blocked count, p95 latency, cost
+- [ ] Groq gpt-oss vs one Anthropic and one OpenAI model: correctness, schema and grounding pass rate, red-team blocked count, p95 latency, cost. _Superseded by #160: OpenAI `gpt-6-luna` is the default and Groq the alternative; this comparison was not run._
 - [ ] The winner and runner-up go in `llm_config.yaml`
 - [ ] Docs: the LLM section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
 
@@ -590,7 +590,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [ ] Review queue, one per tier: in each tier, the 50 loans with the lowest `rank_in_tier` and no review for the release, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
 - [ ] `/reviews` for the confirmed-loans page: each reviewed loan at review time, at the live release, and its outcome so far from `loan_index`
 - [ ] Reviews in SQLite; back up to S3 after each review and nightly; restore on startup
-- [ ] An API test for every endpoint; remove the `xfail` from `test_every_spec_operation_is_implemented` once P3 lands
+- [x] An API test for every endpoint; the `xfail` on `test_every_spec_operation_is_implemented` is removed now that P3 has landed
 - [ ] Docs: keep `docs/api/openapi.yaml` the contract; any change goes in the same PR
 
 **Done when:** every read endpoint passes its test on the fixture with p95 under 1 second.
@@ -723,7 +723,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [ ] `app/Dockerfile`: installs from `app/requirements.txt`, no secrets in the image; `secrets.toml` written on the instance from Parameter Store at start and mounted read-only
 - [ ] The app calls its environment's API over the instance's Docker network (`http://api-<environment>:8000`), so the API key never crosses the internet
 - [ ] Caddy: HTTPS for `app.<ip>.sslip.io` and `staging-app.<ip>.sslip.io`, WebSocket through the proxy
-- [ ] Access: the app must not be public. Caddy basic auth, password hash in Parameter Store, until `st.login` (Google OIDC) with an allowlist replaces it
+- [ ] Access: the app opens on a sign-in step where the reviewer picks their name from the team list in Parameter Store (`access/reviewers`), remembered in the browser. Google sign-in (`st.login`) was dropped (#150 closed as not planned)
 - [ ] `deploy.yml`: an `app` job that builds and pushes `loansight-app` to ECR and starts it through SSM when `app/` changes, with a health check (`/_stcore/health`) and rollback; production waits for the same approval as the API
 - [ ] Terraform: ECR repository, IAM, Parameter Store record; `make tf-check` passes
 - [ ] Memory: container limits; measure real use with `docker stats` on staging and record it with its date; if four containers don't fit in 4 GiB, propose the instance size

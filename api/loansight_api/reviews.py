@@ -38,9 +38,9 @@ from loansight_api.models import (
     TierQueue,
 )
 from loansight_common.releases import format_release, parse_release
-from loansight_common.schemas import SERVING_TABLES
+from loansight_common.schemas import REVIEW_QUEUE_SIZE, SERVING_TABLES
 
-QUEUE_SIZE = 50  # review_queue_size: loans per tier's queue
+QUEUE_SIZE = REVIEW_QUEUE_SIZE  # review_queue_size: loans per tier's queue
 LOAN_INDEX = SERVING_TABLES["loan_index"].name
 TABLE = "reviews"
 SCHEMA = f"""

@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, not yet run, so its durations are pending); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, first complete run Dec 15 2026 with its durations); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle, then on Dec 15 2026 with the first real serving file loaded, and DuckDB's memory capped in the API); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -19,7 +19,7 @@ How to run LoanSight: deploys, a new release, the backfill, rollback, secrets an
 | Make room when the instance's disk is nearly full | [Grow the disk](#grow-the-disk) |
 | Know how long the backfill takes, or rerun quarters that failed | [Backfill](#backfill) |
 | Deploy, roll back or manage secrets for the API or the Streamlit app | [Deploy](#deploy), [Rollback](#rollback), [Secrets](#secrets) |
-| Set or change the API key, an LLM key or the app's password | [Secrets](#secrets) |
+| Set or change the API key, an LLM key or the team's reviewer list | [Secrets](#secrets) |
 | Check the API instance has the memory for its four containers | [API instance memory](#api-instance-memory) |
 
 ## Processing instance
@@ -302,9 +302,9 @@ Check: the last command prints `stopped`.
 
 EventBridge Scheduler starts the processing instance every day at 06:00 UTC (1:00 AM EST) through the schedule `loansight-processing-daily` ([`infra/schedule.tf`](../infra/schedule.tf)). The pipeline starts by itself when the instance boots, and `daily_run` stops the instance at the end of every run, including the runs that find no new release ([A new Fannie Mae release](#a-new-fannie-mae-release)). The schedule's role, `loansight-scheduler`, can only start the processing instance. If the instance is already running at 06:00, for example for a long manual run, the start does nothing.
 
-The schedule was created **off** (`processing_schedule_enabled = false` in [`infra/variables.tf`](../infra/variables.tf)) and stays off until someone turns it on, because before D7's `daily_run` ([#19](https://github.com/codeofduty3/loansight/issues/19)) nothing stopped the instance and each scheduled start would have left it running all day. Now that `daily_run` is merged, it is safe to turn on. You need admin credentials for Terraform.
+The schedule was created **off**, because before D7's `daily_run` ([#19](https://github.com/codeofduty3/loansight/issues/19)) nothing stopped the instance and each scheduled start would have left it running all day. It has been **on** since Dec 15 2026 (I2, [#39](https://github.com/codeofduty3/loansight/issues/39)): `processing_schedule_enabled` defaults to `true` in [`infra/variables.tf`](../infra/variables.tf). To turn it off, for example while a long manual run needs the instance to itself, or on again, you need admin credentials for Terraform.
 
-1. **Laptop.** Set `processing_schedule_enabled = true` in `infra/terraform.tfvars` (`false` turns it off again).
+1. **Laptop.** Set `processing_schedule_enabled = false` in `infra/terraform.tfvars` to turn it off; remove the line, or set it to `true`, to turn it on.
 
 2. **Laptop.** Apply. The plan changes only the schedule's `state`.
 
@@ -318,7 +318,7 @@ The schedule was created **off** (`processing_schedule_enabled = false` in [`inf
    aws scheduler get-schedule --name loansight-processing-daily --query '[State,ScheduleExpression,ScheduleExpressionTimezone]' --output text
    ```
 
-Check: the last command prints `ENABLED`, `cron(0 6 * * ? *)` and `UTC`. After 06:00 UTC, `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text` shows `running` (or `stopped` again once a run has finished).
+Check: the last command prints `ENABLED` (`DISABLED` when off), `cron(0 6 * * ? *)` and `UTC`. After 06:00 UTC, `aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text` shows `running` (or `stopped` again once a run has finished).
 
 ### Run another branch
 
@@ -397,9 +397,11 @@ Every container on both instances sends its output to CloudWatch, one stream per
 
 | Log group | Holds |
 |---|---|
-| `/loansight/processing` | Airflow, Spark and Postgres containers on the processing instance |
+| `/loansight/processing` | Airflow, Spark and Postgres containers, and the processing instance's host logs |
 | `/loansight/airflow-tasks` | Airflow task logs, one stream per task try, named after the DAG, run, task and try (`dag_id=…/run_id=…/task_id=…/attempt=1.log`) |
-| `/loansight/api` | Caddy and the `api-production`, `api-staging`, `app-production` and `app-staging` containers |
+| `/loansight/api` | Caddy and the `api-production`, `api-staging`, `app-production` and `app-staging` containers, and the API instance's host logs |
+
+The host logs are the output of `start.sh` (the boot service and deploys, including the `not started` and `didn't become healthy` lines) and cloud-init's first-boot output. They are in the same group, in the streams `<instance id>/start` and `<instance id>/cloud-init`. The CloudWatch agent that sends them is installed on first boot, so an instance set up before this change has no agent until it is rebuilt ([Set up deploys](#set-up-deploys-once) step 1 for the API instance).
 
 1. **Laptop.** Follow a group live, for example during a run. Set `AWS_REGION` first, as in [Start, connect and stop](#start-connect-and-stop) step 1.
 
@@ -511,8 +513,42 @@ the five risk tasks of [A new Fannie Mae release](#a-new-fannie-mae-release)
 step 6, skipping any release whose `gold/fairness_report/release=<t>/` already
 exists — so after a failure, trigger it again and it resumes. Step 4 is its
 last task: one `export_serving` for the newest release, which serves every
-release at once. It has not run yet; its durations land here after the first
-run.
+release at once.
+
+First complete run: `risk-backfill-4`, Dec 15 2026, image `c344c1f`, 2022-03 to
+2026-06. Times are from its task logs in CloudWatch (`/loansight/airflow-tasks`).
+2022-03 and 2022-06 kept retrains an earlier failed run had written, so their
+retrain step was skipped; every other release retrained.
+
+| Step | Per release | All 18 releases |
+|---|---|---|
+| `rules_and_tiers` | 4–7 s | 2.0 min |
+| `retrain_model` | 83 s (2022-09) rising to 142 s (2025-09), as the training window grows; 0–1 s when skipped | 32.5 min |
+| `score_trouble_loans` | 14–20 s | 5.6 min |
+| `build_watchlist` | 14–18 s | 5.1 min |
+| `fairness_report` | 11–13 s | 3.8 min |
+| One release, all five steps | 46–47 s with the retrain skipped, 136–199 s with it | 49.0 min (`run_risk_steps`, 04:58:18–05:47:18 UTC) |
+| `export_serving` | — | 2.4 min (05:47:18–05:49:40); file 1.52 GB, 18 releases, model `2026-06_r1` |
+
+The whole run took 51 minutes, and the instance stopped itself two seconds after
+the export. A new release's run adds one release's five steps, about 3.3 minutes
+at the 2026-06 times, plus the export.
+
+0. **Laptop, before any AWS run.** Rehearse the chain on a 1% sample of the real lake. [`scripts/rehearse_risk.py`](../scripts/rehearse_risk.py) copies 1 loan in 100 of `loan_snapshots`, `loan_outcomes` and `silver/fannie_performance` (same folders, same files as Spark writes them), plus `hmda_context`, `design_check` and `model_registry` byte for byte, under `loansight/_rehearsal/`. It then runs `risk_backfill`'s five steps for every release and `export_serving`, with the same code and `S3_ROOT=loansight/_rehearsal`, so nothing outside that prefix is written. Unit tests use in-memory frames and miss layout and type problems: the first three AWS runs failed on one each, and the rehearsal found two more (a null `in_forbearance` in `loan_history`, and the live release missing from `listed_loans`, since gold has no `loan_outcomes` for it).
+
+   ```bash
+   eval "$(aws configure export-credentials --format env)"
+   ```
+
+   ```bash
+   PYTHONPATH=pipeline/src:common:risk python scripts/rehearse_risk.py sample
+   ```
+
+   ```bash
+   PYTHONPATH=pipeline/src:common:risk python scripts/rehearse_risk.py run --fresh
+   ```
+
+   Use a Python with `pipeline/requirements.txt` installed under the image's Airflow constraints (the image's package versions). On Dec 15 2026 the sample was 107 files, 132 MB. The 18 releases took about 14 minutes and the export 27 s. To check the API against the result, point `LOANSIGHT_SERVING_POINTER` at `s3://damg7245-codeofduty3/loansight/_rehearsal/serving/current.json`.
 
 1. **Instance.** By hand only (a `fannie_backfill` run does this for you). With `af` set up ([First run on AWS](#first-run-on-aws), step 9):
 
@@ -649,7 +685,7 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 
 ## Environments
 
-Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and asks for a password (Caddy basic auth, user `loansight`) until Streamlit's own sign-in replaces it. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
+Two environments, staging and production, each with its own API container, Streamlit app container, secrets and SQLite file. All four containers run on the API instance (`loansight-api`, [`infra/api.tf`](../infra/api.tf)) behind Caddy, which gets their HTTPS certificates. The apps have no password: anyone with the link can open them, and before anything else a reviewer picks their name from the team list (`[access] reviewers`, below). The browser remembers the pick, so a reopened app goes straight in until the reviewer chooses **Switch reviewer**. Each app calls its environment's API inside the instance, over the Compose network (`http://api-<environment>:8000`), and has no sign-in of its own. What differs between them: [Architecture: Environments](architecture.md#environments-staging-and-production).
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
@@ -668,9 +704,20 @@ The API instance is a t3.medium with 4 GiB. Each container has a Compose memory 
 | One app container, after one session on each of the 8 pages in turn | 512 MiB | 145 MiB | The same | Dec 14 2026 |
 | One app container, 10 sessions at once (headless Chrome on 8 pages), peak | 512 MiB | 166 MiB, not killed | The same | Dec 14 2026 |
 | On the instance, staging only and idle: `app-staging`, `api-staging`, `caddy`; the instance | 512 MiB / 1536 MiB / none; 3,832 MiB total | 52 MiB / 404 MiB / 18 MiB; 1,130 MiB used, 2,701 MiB available; nothing killed | `loansight-api` (`i-0586651d0bee8982f`), `docker stats` and `free -m` through SSM. No production containers yet (no production images), and the API had no serving file loaded (`/health` `down`) | Dec 14 2026 |
-| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed and the pipeline has written `serving/current.json`_ | `loansight-api` | _[pending]_ |
+| On the instance, staging only and idle, with the first real serving file loaded (1.52 GB, 18 releases, from `risk-backfill-4`): `api-staging`, `app-staging`, `caddy`; the instance; its disk | 1536 MiB / 512 MiB / none; 3,832 MiB total; 29 GB | 561 MiB / 52 MiB / 54 MiB; 1,208 MiB used, 2,623 MiB available; 12 GB used (43%) | `loansight-api`, the same commands plus `df -h /`, after `/health` turned `ok` for 2026-06 at 05:57 UTC. Before the DuckDB caps below: opening the file added about 160 MiB, because DuckDB reads the file's pages from disk as queries need them, not all at once | Dec 15 2026 |
+| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed (the pipeline has written `serving/current.json` since Dec 15 2026)_ | `loansight-api` | _[pending]_ |
 
-The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.1 GiB of 3.7 GiB with the API idle and no serving file, leaving 2.7 GiB; whether all four fit once the API holds a serving file and production runs too is still to be measured. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
+The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.2 GiB of 3.7 GiB with the API idle and the real serving file loaded, leaving 2.6 GiB; whether all four fit once production runs too and the app is in use is still to be measured.
+
+**The serving file doesn't have to fit in memory.** The API downloads it to disk and opens it read-only, and DuckDB brings in only the pages a query reads. What has to fit is DuckDB's cache, which DuckDB sizes from the machine's memory, not the container's, unless it is told otherwise. So every DuckDB connection in the API container is capped (settings in [`api/README.md`](../api/README.md#settings)):
+
+| Connection | Cap | Threads |
+|---|---|---|
+| The serving file (`serving.py`) | `LOANSIGHT_DUCKDB_MEMORY_LIMIT`, 512 MB | `LOANSIGHT_DUCKDB_THREADS`, 2 |
+| Each read of gold or silver in S3, for a loan off the list (`gold.py`, `silver.py`) | `LOANSIGHT_LAKE_DUCKDB_MEMORY_LIMIT`, 256 MB | 2 |
+| The agents' MCP server (`ai/loansight_ai/mcp_server/engine.py`) | `duckdb_memory_limit` in `ai/`, 256 MB | 2 |
+
+With the 404 MiB the API used before any file was loaded, the caps add up to about 1.4 GiB, under the container's 1536 MiB. During a refresh the old and the new file are both open for a moment, but the new one runs only the small checks before the switch. The file grows by about 85 MB a release (1.52 GB over 18 releases); that takes disk, not memory, and the cache directory keeps only the live file and the one being loaded. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
 
 1. **Laptop.** After the rebuild and the first app deploy, open a few app pages and ask one question on Ask LoanSight, then read the use of each container and the instance's free memory.
 
@@ -693,7 +740,7 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
 | Part | When it deploys | How |
 |---|---|---|
 | API | `api/`, `common/`, `ai/loansight_ai/`, `ai/pyproject.toml`, `ai/requirements.lock` or `deploy.yml` changed | The `api` job builds [`api/Dockerfile`](../api/Dockerfile), pushes `loansight-api:<environment>-<commit>` (for example `staging-<full commit SHA>`) and `loansight-api:<environment>` to ECR, then runs `/opt/loansight/start.sh <environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the secrets from Parameter Store, pulls the image and waits up to 3 minutes for its health check ([`api/scripts/healthcheck.py`](../api/scripts/healthcheck.py)): the container is healthy when `/health` answers 200 or 503. If it doesn't become healthy, `start.sh` starts the previous image again and the job fails. Last, the job calls `/health` over HTTPS and puts the answer in its summary; `down` (503, no serving file yet) passes with a warning, any other answer or none fails the job |
-| Streamlit app | `app/`, `.dockerignore` or `deploy.yml` changed | The `app` job builds [`app/Dockerfile`](../app/Dockerfile), pushes `loansight-app:<environment>-<commit>` and `loansight-app:<environment>` to ECR, then runs `/opt/loansight/start.sh app-<environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the app's `secrets.toml` from Parameter Store ([Secrets](#secrets)), pulls the image, starts a new container and waits up to 3 minutes for its health check (`/_stcore/health`); if it doesn't become healthy, the previous image starts again and the job fails. Last, the job calls `/_stcore/health` over HTTPS, which must answer 200, and `/` with no password, which must answer 401: an app open to anyone fails the job |
+| Streamlit app | `app/`, `.dockerignore` or `deploy.yml` changed | The `app` job builds [`app/Dockerfile`](../app/Dockerfile), pushes `loansight-app:<environment>-<commit>` and `loansight-app:<environment>` to ECR, then runs `/opt/loansight/start.sh app-<environment> <environment>-<commit>` on the API instance through SSM. `start.sh` writes the app's `secrets.toml` from Parameter Store ([Secrets](#secrets)), pulls the image, starts a new container and waits up to 3 minutes for its health check (`/_stcore/health`); if it doesn't become healthy, the previous image starts again and the job fails. Last, the job calls `/_stcore/health` over HTTPS, which must answer 200 |
 | API spec site | `docs/api/**` changed | The `api-docs` job deploys to Vercel |
 | Codelab | `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changed | The `codelab` job builds with claat and deploys to Vercel |
 
@@ -705,9 +752,15 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
    curl -s https://staging-api.98-91-144-139.sslip.io/health
    ```
 
-For the app, the summary shows the image tag, the health answer and the 401. From a laptop, `curl -s https://staging-app.98-91-144-139.sslip.io/_stcore/health` prints `ok`; the app itself asks for the password in the browser.
+For the app, the summary shows the image tag and the health answer. From a laptop, `curl -s https://staging-app.98-91-144-139.sslip.io/_stcore/health` prints `ok`; the app opens with no password.
 
 **If the API or app job fails:** its "Start the new image" step prints `start.sh`'s output. The usual causes are a missing `LOANSIGHT_API_KEY` ([Secrets](#secrets)), and a container that doesn't become healthy, which means `/health` didn't answer 200 or 503 within 3 minutes: the API crashed on startup or hangs. The previous image keeps running. Read the container's log in CloudWatch (`/loansight/api`, stream `api-staging`, `api-production`, `app-staging` or `app-production`; [Read the logs](#read-the-logs)). An app job that fails with `usage: start.sh` ran on an instance that hasn't been rebuilt since the app moved there ([Set up deploys](#set-up-deploys-once), step 1).
+
+**A shell on the API instance**, to look around when the logs aren't enough: anyone in `loansight-developers` can open one with Session Manager. The shell can use `sudo`, and production runs there, so use it to look and debug; change what runs there with a PR and a deploy, not by hand.
+
+```bash
+aws ssm start-session --target "$(aws ec2 describe-instances --filters Name=tag:Name,Values=loansight-api Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId' --output text)"
+```
 
 ### Set up deploys (once)
 
@@ -759,7 +812,7 @@ An admin does this once, and step 1 again for any change to the instance's files
    gh variable set API_URL --env production --body "$(terraform -chdir=infra output -json api_urls | jq -r .production)"
    ```
 
-   And each one's `APP_URL`, which the app job uses to check `/_stcore/health` and the password:
+   And each one's `APP_URL`, which the app job uses to check `/_stcore/health`:
 
    ```bash
    gh variable set APP_URL --env staging --body "$(terraform -chdir=infra output -json app_urls | jq -r .staging)"
@@ -770,9 +823,9 @@ An admin does this once, and step 1 again for any change to the instance's files
    ```
 
 4. **Laptop.** Set each environment's API secrets in Parameter Store ([Secrets](#secrets)).
-5. **Laptop.** Set each app's password ([Secrets](#secrets), "The app's password"). Until it is set, the app asks for a password nobody has. The app needs no other secret: `start.sh` gives it its API's URL and key.
+5. **Laptop.** Set each app's reviewer list ([Secrets](#secrets), "The team's reviewer list"). Until it is set, the app shows a message and does not open. The app needs no other secret: `start.sh` gives it its API's URL and key.
 6. **GitHub.** Run the `Deploy` workflow on `staging` (**Actions**, **Deploy**, **Run workflow**).
-7. **Check.** The `api` and `app` jobs are green, `/health` on the staging API URL answers, and the staging app URL asks for the password and then shows the app. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` shows `api-staging: running` and `app-staging: running` with their images.
+7. **Check.** The `api` and `app` jobs are green, `/health` on the staging API URL answers, and the staging app URL shows the app with no password. On the instance, `sudo journalctl -u loansight-api -n 20 --no-pager` shows `api-staging: running` and `app-staging: running` with their images.
 8. **Check.** Measure the memory ([API instance memory](#api-instance-memory)).
 9. **Streamlit Community Cloud.** Once the staging app on the instance works, Dany decides when to delete the `loansight-staging` and `loansight` apps there.
 
@@ -800,14 +853,15 @@ Go back to an earlier API or app image when a deploy works but the new version m
 
 ## Secrets
 
-Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there, which is how Streamlit's sign-in settings (`[auth]`) will be set; `analyst_email` is refused, so nobody behind the shared password can review under someone else's name. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
+Every secret, who uses it and where it is set. The API's secrets live in SSM Parameter Store, one parameter per environment variable, under `/loansight/api/<environment>/`, and the Streamlit app's under `/loansight/app/<environment>/` ([`infra/parameters.tf`](../infra/parameters.tf)). Set a value once: it stays until it is changed or deleted. `start.sh` reads them again on every boot and every deploy and writes `/opt/loansight/<environment>.secrets.env` (readable by root only), which Compose passes to that environment's container after `<environment>.env`. For the app it writes `/opt/loansight/app/<environment>/secrets.toml` (readable by the app's user only), mounted read-only in the app container: `api_url` is `http://api-<environment>:8000`, `api_key` that environment's `LOANSIGHT_API_KEY`, so the key never leaves the instance. A parameter `/loansight/app/<environment>/<table>/<key>` adds `<key>` to `[<table>]` there; `analyst_email` is refused, so a reviewer can only be a name on the team list. The values never pass through Terraform or GitHub. You need to be in `loansight-developers`.
 
 | Secret | Used by | Where it's set | How to rotate |
 |---|---|---|---|
 | `LOANSIGHT_API_KEY` | The API (`X-API-Key` on every endpoint except `/health`); the Streamlit app sends it | Parameter Store `/loansight/api/<environment>/LOANSIGHT_API_KEY` (`SecureString`); `start.sh` also writes it into the app's `secrets.toml` as `api_key` | New value in Parameter Store, then restart the environment (step 3 below): the API and the app get it together |
-| `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (default provider) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
+| `OPENAI_API_KEY` | The agents behind `/ask` and `/explain` (default provider, `gpt-6-luna`) | Parameter Store `/loansight/api/<environment>/OPENAI_API_KEY` (`SecureString`) | New key in the OpenAI platform console, then Parameter Store and restart |
+| `GROQ_API_KEY` | The agents behind `/ask` and `/explain` (alternative provider, `gpt-oss`) | Parameter Store `/loansight/api/<environment>/GROQ_API_KEY` (`SecureString`) | New key in the Groq console, then Parameter Store and restart |
 | `OPENROUTER_API_KEY` | The agents (fallback provider) | Parameter Store `/loansight/api/<environment>/OPENROUTER_API_KEY` (`SecureString`) | New key in OpenRouter, then Parameter Store and restart |
-| `GATE_PASSWORD_HASH` | Caddy: the password in front of the Streamlit app (user `loansight`) | Parameter Store `/loansight/app/<environment>/GATE_PASSWORD_HASH` (`SecureString`), a bcrypt hash, never the password | "The app's password" below |
+| `access/reviewers` | The Streamlit app: the names on the sign-in step, each with its email (`[access] reviewers`) | Parameter Store `/loansight/app/<environment>/access/reviewers` (`String`) | "The team's reviewer list" below |
 | `api_url`, `api_key` | The Streamlit app | Written by `start.sh` into `/opt/loansight/app/<environment>/secrets.toml`; `api_key` is `LOANSIGHT_API_KEY` | Change `LOANSIGHT_API_KEY` |
 | `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET` | The pipeline | Parameter Store `/loansight/pipeline/` | [Pipeline settings](#pipeline-settings) |
 | `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
@@ -820,7 +874,7 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
 1. **Laptop.** Set a secret without leaving it in your shell history: type it at the prompt. Use `production` in the name for production.
 
    ```bash
-   for v in LOANSIGHT_API_KEY GROQ_API_KEY OPENROUTER_API_KEY; do printf '%s: ' "$v"; read -rs V; echo; [ -n "$V" ] && aws ssm put-parameter --name "/loansight/api/staging/$v" --type SecureString --overwrite --value "$V" --query Version --output text; done; unset V
+   for v in LOANSIGHT_API_KEY OPENAI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY; do printf '%s: ' "$v"; read -rs V; echo; [ -n "$V" ] && aws ssm put-parameter --name "/loansight/api/staging/$v" --type SecureString --overwrite --value "$V" --query Version --output text; done; unset V
    ```
 
    For a new API key, generate one instead of typing it, and keep it to paste into the app's `api_key`:
@@ -847,27 +901,21 @@ GitHub Actions has no AWS keys: it signs in through OIDC as the roles in the rep
    aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["/opt/loansight/start.sh staging"]' --query Command.CommandId --output text
    ```
 
-4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
+4. **Check.** `/health` on the environment's URL answers `200`, with `llm` `ok` when `OPENAI_API_KEY` or `GROQ_API_KEY` is set, `fallback` with only `OPENROUTER_API_KEY`.
 
 To remove a secret: `aws ssm delete-parameter --name /loansight/api/<environment>/<VAR>`, then restart.
 
-**The app's password.** The browser asks for a username and a password: the username is `loansight`, the same for both environments and set in the Caddyfile; only the password is a secret. Caddy keeps only a bcrypt hash of it. Give the password to the analysts outside Git and chat logs (a password manager). Without a hash, or with one `start.sh` can't read, the app asks for a password nobody has; `/_stcore/health` stays open for the deploy check.
+**The team's reviewer list.** The apps have no password and no sign-in of their own. Before the app opens, a reviewer picks their name from the list ("Who is reviewing?"), and each review is recorded under that person's email. The browser remembers the pick in a cookie for a year; **Switch reviewer** in the sidebar clears it and asks again. The list lives in Parameter Store as comma-separated `Name=email` pairs, for example `Dany Sigha=you@example.edu,Kahan Jash=you2@example.edu`; the emails are the API's reviewer field, so they must be real addresses. Use `production` in the name for production.
 
-1. **Laptop.** Make the hash: Caddy asks for the password twice and prints the hash. Docker pulls the `caddy:2` image the first time.
-
-   ```bash
-   docker run --rm -it caddy:2 caddy hash-password
-   ```
-
-2. **Laptop.** Paste the hash at the prompt. Use `production` in the name for production.
+1. **Laptop.** Set the list. Replace the pairs with the team's names and emails:
 
    ```bash
-   printf 'hash: '; read -r H; aws ssm put-parameter --name /loansight/app/staging/GATE_PASSWORD_HASH --type SecureString --overwrite --value "$H" --query Version --output text; unset H
+   aws ssm put-parameter --name /loansight/app/staging/access/reviewers --type String --overwrite --value "<Name=email,Name=email>" --query Version --output text
    ```
 
-3. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`. `start.sh` writes the hashes for Caddy (`/opt/loansight/caddy.secrets.env`) and Caddy restarts with them, which interrupts both environments for a second or two.
+2. **Laptop.** Restart the environment as in step 3 above, or through SSM with `/opt/loansight/start.sh staging`.
 
-4. **Check.** The app URL asks for a username and password, takes `loansight` with the new one and refuses the old one.
+3. **Check.** The staging app opens on the "Who is reviewing?" step, and choosing a name and Continue shows **Reviewing as** with its email in the sidebar.
 
 ### Which secrets are set
 

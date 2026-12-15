@@ -17,6 +17,7 @@ from loansight_api.config import get_settings
 from loansight_api.main import create_app
 from loansight_common.releases import parse_release
 from loansight_common.schemas import GOLD_TABLES, SCHEMA_VERSION, SERVING_TABLES, ColType, Column
+from loansight_common.serving_sql import queue_results_sql
 
 TEST_KEY = "test-key"
 
@@ -156,6 +157,9 @@ def build_serving(
                 insert(con, "listed_loans", **loan, payment_trouble=True, outcome_status=status)
     if extra:
         extra(con)
+    # The export builds queue_results from the finished list, as export_serving does.
+    cols = ", ".join(SERVING_TABLES["queue_results"].names)
+    con.execute(f"INSERT INTO queue_results ({cols}) {queue_results_sql('watchlist', 'listed_loans')}")
     con.close()
     data = db.read_bytes()
     pointer = {
@@ -205,6 +209,7 @@ def env(monkeypatch, tmp_path, serving_root):
     # No guidance index unless a test builds one (the agent recordings were made without one).
     monkeypatch.setenv("LOANSIGHT_RAG_POINTER", str(tmp_path / "rag" / "current.json"))
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("LOANSIGHT_S3_BUCKET", raising=False)
     get_settings.cache_clear()

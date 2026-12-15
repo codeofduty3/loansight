@@ -266,10 +266,9 @@ jobs:
           aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
             --query '[StandardOutputContent, StandardErrorContent]' --output text || true
           if [ "$status" != Success ]; then echo "::error::start.sh on the API instance: $status"; exit 1; fi
-      - name: Check /_stcore/health and the password gate over HTTPS
+      - name: Check /_stcore/health over HTTPS
         id: health
-        # The health check is open; every other path must ask for the password (401 with no
-        # credentials). An app that answers without one fails the job.
+        # The apps have no password gate: the page is one client-side app, so this checks only that it is up.
         run: |
           if [ -z "$APP_URL" ]; then
             echo "::warning::No APP_URL variable in the $DEPLOY_ENV environment; the app not checked from outside"
@@ -279,11 +278,9 @@ jobs:
           code=$(curl -sS -o health.txt -w '%{http_code}' --retry 10 --retry-delay 6 --retry-all-errors \
             "$APP_URL/_stcore/health" || true)
           body=$(cat health.txt 2>/dev/null || true)
-          gate=$(curl -sS -o /dev/null -w '%{http_code}' "$APP_URL/" || true)
-          echo "health HTTP $code $body; / without a password HTTP $gate"
-          echo "$DEPLOY_ENV app: $APP_URL on loansight-app:$IMAGE_TAG, /_stcore/health HTTP $code \`$body\`, / without a password HTTP $gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "health HTTP $code $body"
+          echo "$DEPLOY_ENV app: $APP_URL on loansight-app:$IMAGE_TAG, /_stcore/health HTTP $code \`$body\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "$code" != 200 ]; then echo "::error::$APP_URL/_stcore/health answered HTTP $code"; exit 1; fi
-          if [ "$gate" != 401 ]; then echo "::error::$APP_URL/ answered HTTP $gate with no password; expected 401"; exit 1; fi
 
   api-docs:
     name: API spec site (Vercel)

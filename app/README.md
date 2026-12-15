@@ -15,7 +15,7 @@ make app                                  # http://localhost:8501
 make test-app
 ```
 
-Hosted, the app runs as a container on the API instance, one per environment, behind Caddy and a password: `https://staging-app.98-91-144-139.sslip.io` from `staging`, `https://app.98-91-144-139.sslip.io` from `main`. [`Dockerfile`](Dockerfile) installs from `requirements.txt`; the `app` job in [`deploy.yml`](../.github/workflows/deploy.yml) builds it when `app/` changes and starts it with a health check (`/_stcore/health`) and rollback. The image holds no secrets: on every start `start.sh` writes `secrets.toml` from Parameter Store and mounts it read-only, with `api_url` set to the environment's API inside the instance (`http://api-<environment>:8000`) and `api_key` to that environment's `LOANSIGHT_API_KEY`. `analyst_email` is never set there, so reviews stay off on the hosted app until Streamlit's own sign-in (`[auth]`, `st.login`) is added ([Environments](../docs/operations.md#environments), [Secrets](../docs/operations.md#secrets)).
+Hosted, the app runs as a container on the API instance, one per environment, behind Caddy, with no password: `https://staging-app.98-91-144-139.sslip.io` from `staging`, `https://app.98-91-144-139.sslip.io` from `main`. [`Dockerfile`](Dockerfile) installs from `requirements.txt`; the `app` job in [`deploy.yml`](../.github/workflows/deploy.yml) builds it when `app/` changes and starts it with a health check (`/_stcore/health`) and rollback. The image holds no secrets: on every start `start.sh` writes `secrets.toml` from Parameter Store and mounts it read-only, with `api_url` set to the environment's API inside the instance (`http://api-<environment>:8000`) and `api_key` to that environment's `LOANSIGHT_API_KEY`. Nobody is signed in there, so each visitor picks their name at the sign-in step before the app opens (see **Who is reviewing** below) ([Environments](../docs/operations.md#environments), [Secrets](../docs/operations.md#secrets)).
 
 ```bash
 docker build -f app/Dockerfile -t loansight-app .   # from the repo root
@@ -54,7 +54,7 @@ Every table's column headers have a ? tooltip saying what the column holds (`hel
 
 When the API does not answer, or answers with a server error, a page shows "LoanSight data service is not responding" and nothing else, never stale data.
 
-**Who is reviewing.** Reviews send the analyst's email in `X-Analyst`. The app takes it from `st.user.email`, then from `analyst_email` in `secrets.toml`; without either, Confirm and Dismiss are turned off. Since Streamlit 1.42, `st.user` holds the viewer only when the app configures its own sign-in (`[auth]` in its secrets, `st.login`). Until Google sign-in is added, reviews work in local runs with `analyst_email` and are turned off on the hosted app.
+**Who is reviewing.** Reviews send the analyst's email in `X-Analyst`. Before any page or the sidebar is drawn, `ui.reviewer_gate()` (called from `Home.py`) asks "Who is reviewing?" with the team list in `[access] reviewers`, and the run stops until a name is picked. The pick is stored in the `loansight_reviewer` cookie (a year), which is read once per browser session, so a reopened app goes straight in; **Switch reviewer** in the sidebar clears it. A missing list stops the app with a message. The team list is the only way in.
 
 ## Tests
 

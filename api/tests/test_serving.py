@@ -169,3 +169,27 @@ def test_pointer_file_format_matches_the_fixture(tmp_path):
     fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "serving" / "current.json"
     built = build_serving(tmp_path, ["2025-12"], write_pointer=False)
     assert set(json.loads(fixture.read_text())) == set(built)
+
+
+def _setting(con, name: str) -> str:
+    return con.execute(f"SELECT current_setting('{name}')").fetchone()[0]
+
+
+def test_duckdb_connections_are_capped(env, api_key, tmp_path):
+    """Every DuckDB connection the API opens has its memory and threads capped: left to itself DuckDB
+    sizes its cache from the machine, not the container, and a heavy query can get the container killed."""
+    from loansight_api.gold import connect
+
+    env.setenv("LOANSIGHT_DUCKDB_MEMORY_LIMIT", "300MB")
+    env.setenv("LOANSIGHT_LAKE_DUCKDB_MEMORY_LIMIT", "200MB")
+    env.setenv("LOANSIGHT_DUCKDB_THREADS", "1")
+    get_settings.cache_clear()
+    with TestClient(create_app()) as c:
+        cur = c.app.state.serving.current.cursor()
+        assert _setting(cur, "memory_limit") == "286.1 MiB"  # 300 MB as DuckDB reports it
+        assert _setting(cur, "threads") == 1
+        gold, silver = c.app.state.gold, c.app.state.silver
+        assert (gold.memory_limit, gold.threads) == ("200MB", 1)
+        assert (silver.memory_limit, silver.threads) == ("200MB", 1)
+    lake = connect(str(tmp_path), "200MB", 1)
+    assert (_setting(lake, "memory_limit"), _setting(lake, "threads")) == ("190.7 MiB", 1)

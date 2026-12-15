@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -125,8 +126,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     backups = Backups(settings.backup_root, settings.sqlite_path, state.s3)
     await asyncio.to_thread(backups.restore)
     app.state.backups = backups
-    app.state.gold = GoldTables(settings.gold_root)
-    app.state.silver = SilverHistory(settings.silver_root)
+    lake = (settings.lake_duckdb_memory_limit, settings.duckdb_threads)
+    app.state.gold = GoldTables(settings.gold_root, *lake)
+    app.state.silver = SilverHistory(settings.silver_root, *lake)
     app.state.reviews = ReviewStore(settings.sqlite_path)
     guidance = GuidanceState(settings, state.s3)
     app.state.guidance = guidance
@@ -149,9 +151,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         state.close()
 
 
+def configure_logging() -> None:
+    """Send INFO and up to stderr. Uvicorn configures only its own loggers, so without this every
+    ``loansight_api`` and agent INFO line (serving loads, backups, agent traces) is dropped before
+    Docker sees it. Docker's awslogs driver sends stderr to CloudWatch (infra/logs.tf)."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger().setLevel(logging.INFO)
+    for noisy in ("httpx", "huggingface_hub"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
 def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAPI:
     """``agents_llm`` replaces the agents' LLM gateway (tests replay recorded responses);
     ``serving_options`` go to :class:`ServingState` (tests pass a fake ``s3_client``)."""
+    configure_logging()
     app = FastAPI(title="LoanSight API", version=__version__, lifespan=lifespan)
     app.state.serving_options = serving_options
     app.state.agents_llm = agents_llm

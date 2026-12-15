@@ -23,6 +23,8 @@ live release: its 12-month window has only begun (docs/data.md, Serving file).
 
 from __future__ import annotations
 
+from loansight_common.schemas import REVIEW_QUEUE_SIZE
+
 # Why a loan left the book (performance field 44).
 DEFAULT_CODES = ("02", "03", "09", "15")
 PREPAID_CODE = "01"
@@ -70,6 +72,19 @@ def _sql_list(values: tuple[str, ...]) -> str:
     return "(" + ", ".join(f"'{v}'" for v in values) + ")"
 
 
+def _live_outcome(snap: str, out: str, live: str) -> str:
+    """``outcome`` and ``outcome_status``. Gold has no loan_outcomes partition for the live release
+    (gold_fannie_mae.py writes outcomes for the four releases before t), so outcomes are a LEFT JOIN
+    and the live release's window, not yet begun, reads ``active`` / ``so_far``. At any other
+    release a missing outcome stays null, and check_duckdb fails the file on it."""
+    return (
+        f"CASE WHEN {snap}.release_month = {live} THEN coalesce({out}.outcome, 'active') "
+        f"ELSE {out}.outcome END AS outcome, "
+        f"CASE WHEN {snap}.release_month = {live} THEN coalesce({out}.outcome_status, 'so_far') "
+        f"ELSE {out}.outcome_status END AS outcome_status"
+    )
+
+
 def listed_loans_sql(
     watchlist: str, snapshots: str, flags: str, outcomes: str, scores: str, served: str, live: str
 ) -> str:
@@ -79,13 +94,41 @@ def listed_loans_sql(
                f.tier, f.tier_reason,
                sc.pd_calibrated, sc.top_drivers,
                CASE WHEN s.release_month = {live} THEN NULL ELSE o.default_next_12m END AS default_next_12m,
-               o.outcome, o.outcome_status
+               {_live_outcome("s", "o", live)}
         FROM {watchlist} w
         JOIN {snapshots} s USING (loan_id, release_month)
         JOIN {flags} f USING (loan_id, release_month)
-        JOIN {outcomes} o USING (loan_id, release_month)
+        LEFT JOIN {outcomes} o USING (loan_id, release_month)
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         WHERE w.release_month IN (SELECT release_month FROM {served})"""  # noqa: S608 - table names, not user input
+
+
+def queue_results_sql(watchlist: str, listed_loans: str, queue_size: int = REVIEW_QUEUE_SIZE) -> str:
+    """The ``queue_results`` table: one row per release and tier, with each order's defaults in the
+    tier's first ``queue_size`` loans. The chosen order is ``rank_in_tier`` and the rule's is
+    ``rule_rank_in_tier``; the model's is ``pd_calibrated`` highest first, ties by ``loan_id``. A
+    release is ``complete`` when every tier's outcomes are complete. Counts every loan on the list,
+    the 20% development sample included (the Releases and model page, not decision rule 0)."""
+    n = int(queue_size)
+    return f"""
+        WITH j AS (
+            SELECT w.release_month, w.tier, w.order_source, w.rank_in_tier, w.rule_rank_in_tier,
+                   w.pd_calibrated, l.default_next_12m AS d, l.outcome_status,
+                   row_number() OVER (PARTITION BY w.release_month, w.tier
+                                      ORDER BY w.pd_calibrated DESC, w.loan_id) AS model_rank
+            FROM {watchlist} w LEFT JOIN {listed_loans} l USING (loan_id, release_month)),
+        t AS (
+            SELECT release_month, tier, min(order_source) AS order_source, count(*) AS trouble_loans,
+                   count(*) FILTER (d) AS defaults,
+                   count(*) FILTER (d AND rank_in_tier <= {n}) AS defaults_chosen,
+                   count(*) FILTER (d AND rule_rank_in_tier <= {n}) AS defaults_rule,
+                   CASE WHEN count(pd_calibrated) = count(*)
+                        THEN count(*) FILTER (d AND model_rank <= {n}) END AS defaults_model,
+                   bool_and(outcome_status IS NOT DISTINCT FROM 'complete' AND d IS NOT NULL) AS done
+            FROM j GROUP BY release_month, tier)
+        SELECT release_month, tier, order_source, trouble_loans, defaults, defaults_chosen, defaults_rule,
+               defaults_model, bool_and(done) OVER (PARTITION BY release_month) AS complete
+        FROM t"""  # noqa: S608 - table names, not user input
 
 
 def loan_history_sql(listed_loans: str, performance: str) -> str:
@@ -117,13 +160,14 @@ def portfolio_summary_sql(
                     ELSE count(*) FILTER (WHERE o.default_next_12m) END AS defaults_next_12m,
                CASE WHEN s.release_month = {live} THEN NULL
                     ELSE count(*) FILTER (WHERE o.default_next_12m) / count(*) END AS default_rate,
-               min(o.outcome_status) AS outcome_status,
+               CASE WHEN s.release_month = {live} THEN 'so_far' ELSE min(o.outcome_status) END
+                   AS outcome_status,
                quantile_cont(sc.pd_calibrated, 0.5) AS pd_p50,
                quantile_cont(sc.pd_calibrated, 0.9) AS pd_p90,
                quantile_cont(sc.pd_calibrated, 0.99) AS pd_p99
         FROM {snapshots} s
         JOIN {flags} f USING (loan_id, release_month)
-        JOIN {outcomes} o USING (loan_id, release_month)
+        LEFT JOIN {outcomes} o USING (loan_id, release_month)
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         LEFT JOIN {watchlist} w USING (loan_id, release_month)
         WHERE s.release_month IN (SELECT release_month FROM {served})

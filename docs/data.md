@@ -208,7 +208,7 @@ The 12-month outcome of every loan in the t′ snapshot, recomputed at each late
 
 ## Serving file
 
-**Schema defined (S2); `export_serving` built (D7, Dec 14 2026) — it runs at the end of each `fannie_release` run and of the risk backfill, and the first real file comes from the backfill.** The tables and columns below are defined in [`common/loansight_common/schemas.py`](../common/loansight_common/schemas.py) (`SERVING_TABLES`), and `check_duckdb` checks a serving file against them: every table and column present with its type, no nulls where a column can't be null, only the allowed values, and unique keys. `check_serving` runs that check on the file `serving/current.json` points to, after checking the pointer and the file's size and SHA-256. The fixture ([`tests/fixtures/`](../tests/fixtures/README.md), built by `make fixture` from real loans and kept in the DVC remote, not Git; `make fixture-pull` downloads it) and the real file go through the same check. `export_serving` writes one DuckDB file, `serving/{release}/loansight.duckdb`, at the end of each release run: it copies or derives the eleven tables from gold and silver with DuckDB reading the parquet straight from S3, checks the file with `check_duckdb`, uploads it, then writes `serving/current.json` last and a record under `bronze/_manifests/serving/`. The SQL that derives the five serving-only tables (`listed_loans`, `loan_history`, `portfolio_summary`, `code_labels`, `loan_index`) is one definition in [`common/loansight_common/serving_sql.py`](../common/loansight_common/serving_sql.py), used by the export. The API instance downloads the file, and every app page reads from it. It holds only what the pages need, for every served release (March 2022 to the live release): the payment-trouble list, the loans on it, and summary tables, an estimated 1–2 GB. Every other active loan stays in the gold tables in S3, which the API reads directly when it has to (1–3 seconds). The design is [proposal 5.4, "Serving tables"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) and [5.5](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-5-llm-integration.md#what-data-the-agents-can-see). This section lists every column on its own row, and the changes made since the proposal.
+**Schema defined (S2); `export_serving` built (D7, Dec 14 2026) — it runs at the end of each `fannie_release` run and of the risk backfill, and the first real file came from the backfill: `serving/2026-06/loansight.duckdb`, 1.52 GB, 18 releases (2022-03 to 2026-06), written by `risk-backfill-4` on Dec 15 2026.** The tables and columns below are defined in [`common/loansight_common/schemas.py`](../common/loansight_common/schemas.py) (`SERVING_TABLES`), and `check_duckdb` checks a serving file against them: every table and column present with its type, no nulls where a column can't be null, only the allowed values, and unique keys. `check_serving` runs that check on the file `serving/current.json` points to, after checking the pointer and the file's size and SHA-256. The fixture ([`tests/fixtures/`](../tests/fixtures/README.md), built by `make fixture` from real loans and kept in the DVC remote, not Git; `make fixture-pull` downloads it) and the real file go through the same check. `export_serving` writes one DuckDB file, `serving/{release}/loansight.duckdb`, at the end of each release run: it copies or derives the eleven tables from gold and silver with DuckDB reading the parquet straight from S3, checks the file with `check_duckdb`, uploads it, then writes `serving/current.json` last and a record under `bronze/_manifests/serving/`. The SQL that derives the five serving-only tables (`listed_loans`, `loan_history`, `portfolio_summary`, `code_labels`, `loan_index`) is one definition in [`common/loansight_common/serving_sql.py`](../common/loansight_common/serving_sql.py), used by the export. The API instance downloads the file, and every app page reads from it. It holds only what the pages need, for every served release (March 2022 to the live release): the payment-trouble list, the loans on it, and summary tables: 1.52 GB for 18 releases (Dec 15 2026), growing about 85 MB with each release. Every other active loan stays in the gold tables in S3, which the API reads directly when it has to (1–3 seconds). The design is [proposal 5.4, "Serving tables"](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) and [5.5](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-5-llm-integration.md#what-data-the-agents-can-see). This section lists every column on its own row, and the changes made since the proposal.
 
 Not in the serving file: `hmda_context` (fairness only, never next to a loan row) and review decisions (SQLite on the API instance, which the agents can't read).
 
@@ -218,13 +218,14 @@ Types, and the DuckDB type each is stored as: `string` (`VARCHAR`), `code` (a Fa
 
 | Table | One row per | Built how | App use |
 |---|---|---|---|
-| `watchlist` | payment-trouble loan × release | Copied from gold | The payment-trouble list and each tier's review queue; the Releases and model page's queue results (`/model/queue-results`), with `listed_loans` |
+| `watchlist` | payment-trouble loan × release | Copied from gold | The payment-trouble list and each tier's review queue; the Releases and model page's queue results are built from it in `queue_results` |
 | `list_movement` | release × status at the previous release × status now | Copied from gold | Movement table on the payment-trouble page |
 | `loan_flags` | loan × release, payment-trouble loans only | Copied from gold (only rows with `payment_trouble` true) | Why a loan is flagged |
 | `fairness_report` | release × scope (the list or the review queues) × group | Copied from gold | Fairness page |
 | `model_registry` | retrain | Copied from gold | Releases and model page |
 | `design_check` | population × model × replayed release × tier | Copied from gold | Releases and model page: the rule-0 card, through `/model/design-check` |
-| `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail; `default_next_12m` for the queue results on the Releases and model page |
+| `queue_results` | release × tier | Built from `watchlist` and `listed_loans` by `queue_results_sql` at export | Releases and model page, through `/model/queue-results`: each order's defaults in the tier's first 50, counted once per release instead of per request |
+| `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail; `default_next_12m`, which `queue_results` is built from |
 | `loan_history` | loan × month | Built from silver | 36-month payment chart |
 | `portfolio_summary` | release × acquisition year × state × metro | Built from gold | Portfolio dashboard |
 | `code_labels` | field × code | Built by `export_serving` | Text for every code |
@@ -251,6 +252,7 @@ Changes to the gold tables the serving file copies, and to the tables built for 
 | `fairness_report.group_type` is `state` or `hmda_band`; no recall | `group_type` is `state`, `hmda_minority` or `hmda_age62`; adds `recall`, null until outcomes are complete | Two HMDA bands (minority share and share 62 or older, from D6), and recall shows misses as well as false alarms ([`evaluation.md`](evaluation.md)) |
 | `loan_snapshots` columns as listed | Adds `amortization_type` and `prepayment_penalty` (codes); origination fields Fannie Mae can leave blank (`credit_score`, `num_borrowers`, `orig_ltv`, `orig_cltv`, `dti`, `first_time_homebuyer`, `special_eligibility`) and `current_upb` can be null | [`docs/model.md` 4.7](model.md#47-not-used-kept-in-gold-left-out-of-the-model) keeps the two codes for loan detail; blanks in the source stay null rather than a made-up value. `loan_snapshots` is gold only; its columns reach the app through `listed_loans` |
 | `loan_history` `months_delinquent` and `current_interest_rate` always set | Null in the month the loan leaves the book | Fannie Mae reports no delinquency status (`XX`) or rate in the exit month |
+| Not in the proposal: the API counts the queue results on each request, from `watchlist` and `listed_loans` (`SCHEMA_VERSION` 5) | `queue_results`, one row per release and tier, built at export by `queue_results_sql` (`SCHEMA_VERSION` 6). The API reads it, so the page doesn't count every loan on each view | The count over every loan on the list took about 16 seconds on staging, past the app's 15-second timeout, so the page showed the "not responding" banner ([#37](https://github.com/codeofduty3/loansight/issues/37)) |
 | The 14-release design check is a result in the docs; the serving file has no table for it | `design_check`, copied from gold (`SCHEMA_VERSION` 5), with the verdict recomputed from the rows by the API (`/model/design-check`) | The Releases and model page shows rule 0's verdict from the served rows, so the number on the page is the one the rows give ([#37](https://github.com/codeofduty3/loansight/issues/37)) |
 | `serving/current.json` points at the live serving file and lists the served releases; its fields aren't given | The fields in [`serving/current.json`](#servingcurrentjson) below; `served_releases` may have gaps | The API needs the file's hash and releases before it opens it; gaps let the fixture serve a release with complete outcomes |
 
@@ -298,8 +300,8 @@ One row per loan on the payment-trouble list at each served release: everything 
 | `pd_calibrated` | decimal | Probability of default in the next 12 months; null when no model scored the release |
 | `top_drivers` | list of (feature, contribution) | The three largest coefficient × standardized value terms; positive raises the probability. Null when no model scored the release |
 | `default_next_12m` | bool | Defaulted within 12 months of the release; null for the live release |
-| `outcome` | string | `defaulted`, `prepaid`, `other_exit` or `active` (from `loan_outcomes`) |
-| `outcome_status` | string | `so_far` while the 12-month window is open, `complete` after |
+| `outcome` | string | `defaulted`, `prepaid`, `other_exit` or `active` (from `loan_outcomes`); `active` for the live release, which has no `loan_outcomes` partition |
+| `outcome_status` | string | `so_far` while the 12-month window is open, `complete` after; `so_far` for the live release |
 
 ### `loan_history`
 
@@ -310,7 +312,7 @@ The monthly payment record behind the loan page's chart, which shows the 36 mont
 | `loan_id` | string | Fannie Mae loan identifier |
 | `month` | date | Reporting month |
 | `months_delinquent` | int | Payments behind that month (0 = current), field 40; null in the month the loan leaves the book |
-| `in_forbearance` | bool | In forbearance that month (field 102 = `F`) |
+| `in_forbearance` | bool | In forbearance that month (field 102 = `F`); false when field 102 is empty (2019 to early 2020), as gold reads it |
 | `modified` | bool | Loan modified as of that month (field 42 = `Y`) |
 | `current_upb` | decimal | Unpaid balance that month, $ |
 | `current_interest_rate` | decimal | Interest rate that month, %; null in the month the loan leaves the book |
@@ -331,7 +333,7 @@ Pre-computed counts for the portfolio dashboard, so it never adds up millions of
 | `loans_by_tier` | list of 4 ints | Payment-trouble loans in tiers 1, 2, 3 and 4, in that order |
 | `defaults_next_12m` | int | Loans that defaulted within 12 months of the release; so far for open windows, null for the live release |
 | `default_rate` | decimal | `defaults_next_12m` / `active_loans`; null for the live release |
-| `outcome_status` | string | `so_far` or `complete` |
+| `outcome_status` | string | `so_far` or `complete`; `so_far` for the live release |
 | `pd_p50` | decimal | Median `pd_calibrated` of the group's payment-trouble loans; null when there are none or no model scored the release |
 | `pd_p90` | decimal | 90th percentile of the same |
 | `pd_p99` | decimal | 99th percentile of the same |

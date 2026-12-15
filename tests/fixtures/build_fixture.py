@@ -36,6 +36,7 @@ from pathlib import Path
 
 import duckdb
 
+from loansight_common import serving_sql
 from loansight_common.releases import format_release, parse_release, previous_release
 from loansight_common.schemas import SERVING_TABLES, ServingPointer, check_duckdb
 
@@ -637,6 +638,10 @@ def write_file(con: duckdb.DuckDBPyConnection) -> None:
         "fairness_report": "SELECT * FROM s_fairness_report",
         "model_registry": model_registry_select(),
         "design_check": f"SELECT * FROM read_csv('{DESIGN_CHECK_CSV}', header = true)",
+        "queue_results": serving_sql.queue_results_sql(
+            "(SELECT * FROM watchlist WHERE release_month IN (SELECT release_month FROM served))",
+            "s_listed_loans",
+        ),
         "listed_loans": "SELECT * FROM s_listed_loans",
         "loan_history": "SELECT * FROM s_loan_history",
         "portfolio_summary": "SELECT * FROM s_portfolio_summary",
