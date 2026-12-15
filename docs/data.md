@@ -218,13 +218,14 @@ Types, and the DuckDB type each is stored as: `string` (`VARCHAR`), `code` (a Fa
 
 | Table | One row per | Built how | App use |
 |---|---|---|---|
-| `watchlist` | payment-trouble loan × release | Copied from gold | The payment-trouble list and each tier's review queue; the Releases and model page's queue results (`/model/queue-results`), with `listed_loans` |
+| `watchlist` | payment-trouble loan × release | Copied from gold | The payment-trouble list and each tier's review queue; the Releases and model page's queue results are built from it in `queue_results` |
 | `list_movement` | release × status at the previous release × status now | Copied from gold | Movement table on the payment-trouble page |
 | `loan_flags` | loan × release, payment-trouble loans only | Copied from gold (only rows with `payment_trouble` true) | Why a loan is flagged |
 | `fairness_report` | release × scope (the list or the review queues) × group | Copied from gold | Fairness page |
 | `model_registry` | retrain | Copied from gold | Releases and model page |
 | `design_check` | population × model × replayed release × tier | Copied from gold | Releases and model page: the rule-0 card, through `/model/design-check` |
-| `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail; `default_next_12m` for the queue results on the Releases and model page |
+| `queue_results` | release × tier | Built from `watchlist` and `listed_loans` by `queue_results_sql` at export | Releases and model page, through `/model/queue-results`: each order's defaults in the tier's first 50, counted once per release instead of per request |
+| `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail; `default_next_12m`, which `queue_results` is built from |
 | `loan_history` | loan × month | Built from silver | 36-month payment chart |
 | `portfolio_summary` | release × acquisition year × state × metro | Built from gold | Portfolio dashboard |
 | `code_labels` | field × code | Built by `export_serving` | Text for every code |
@@ -251,6 +252,7 @@ Changes to the gold tables the serving file copies, and to the tables built for 
 | `fairness_report.group_type` is `state` or `hmda_band`; no recall | `group_type` is `state`, `hmda_minority` or `hmda_age62`; adds `recall`, null until outcomes are complete | Two HMDA bands (minority share and share 62 or older, from D6), and recall shows misses as well as false alarms ([`evaluation.md`](evaluation.md)) |
 | `loan_snapshots` columns as listed | Adds `amortization_type` and `prepayment_penalty` (codes); origination fields Fannie Mae can leave blank (`credit_score`, `num_borrowers`, `orig_ltv`, `orig_cltv`, `dti`, `first_time_homebuyer`, `special_eligibility`) and `current_upb` can be null | [`docs/model.md` 4.7](model.md#47-not-used-kept-in-gold-left-out-of-the-model) keeps the two codes for loan detail; blanks in the source stay null rather than a made-up value. `loan_snapshots` is gold only; its columns reach the app through `listed_loans` |
 | `loan_history` `months_delinquent` and `current_interest_rate` always set | Null in the month the loan leaves the book | Fannie Mae reports no delinquency status (`XX`) or rate in the exit month |
+| Not in the proposal: the API counts the queue results on each request, from `watchlist` and `listed_loans` (`SCHEMA_VERSION` 5) | `queue_results`, one row per release and tier, built at export by `queue_results_sql` (`SCHEMA_VERSION` 6). The API reads it, so the page doesn't count every loan on each view | The count over every loan on the list took about 16 seconds on staging, past the app's 15-second timeout, so the page showed the "not responding" banner ([#37](https://github.com/codeofduty3/loansight/issues/37)) |
 | The 14-release design check is a result in the docs; the serving file has no table for it | `design_check`, copied from gold (`SCHEMA_VERSION` 5), with the verdict recomputed from the rows by the API (`/model/design-check`) | The Releases and model page shows rule 0's verdict from the served rows, so the number on the page is the one the rows give ([#37](https://github.com/codeofduty3/loansight/issues/37)) |
 | `serving/current.json` points at the live serving file and lists the served releases; its fields aren't given | The fields in [`serving/current.json`](#servingcurrentjson) below; `served_releases` may have gaps | The API needs the file's hash and releases before it opens it; gaps let the fixture serve a release with complete outcomes |
 

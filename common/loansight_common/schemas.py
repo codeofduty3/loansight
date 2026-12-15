@@ -40,8 +40,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
+
+REVIEW_QUEUE_SIZE = 50
+"""``review_queue_size``: loans in each tier's review queue, and in each order's first-N counts."""
 
 FIRST_SERVED_RELEASE = "2022-03"
 """Oldest release with lists. Loan data starts in 2019 Q1, but a release needs
@@ -752,6 +755,39 @@ LOAN_INDEX = Table(
     description="Every loan, so Find a loan can go straight to the right gold partition",
 )
 
+QUEUE_RESULTS = Table(
+    "queue_results",
+    "serving",
+    "release × tier",
+    (
+        RELEASE_MONTH,
+        _col("tier", INT, "Tier 1–4", values=TIERS),
+        _col("order_source", STR, "How the tier is ordered: rule or model", values=ORDER_SOURCES),
+        _col("trouble_loans", INT, "Payment-trouble loans in the tier, on every loan of the list"),
+        _col("defaults", INT, "Loans in the tier with a default in the next 12 months"),
+        _col(
+            "defaults_chosen", INT, "Defaults in the tier's first review_queue_size loans by the chosen order"
+        ),
+        _col(
+            "defaults_rule", INT, "Defaults in the tier's first review_queue_size loans by the r2 rule order"
+        ),
+        _col(
+            "defaults_model",
+            INT,
+            "Defaults in the first review_queue_size loans by the model's order; null when no model "
+            "scored the release",
+            null=True,
+        ),
+        _col("complete", BOOL, "Every tier of the release has complete outcomes, so the page shows it"),
+    ),
+    key=("release_month", "tier"),
+    description=(
+        "The Releases and model page's queue results: each tier's defaults in its first "
+        "review_queue_size loans by the chosen order, the r2 rule order and the model. Built at "
+        "export from watchlist and listed_loans, so the API reads it rather than computing it"
+    ),
+)
+
 SERVING_TABLES: dict[str, Table] = {
     t.name: t
     for t in (
@@ -765,6 +801,7 @@ SERVING_TABLES: dict[str, Table] = {
         _serving_copy(FAIRNESS_REPORT),
         _serving_copy(MODEL_REGISTRY),
         _serving_copy(DESIGN_CHECK),
+        QUEUE_RESULTS,
         LISTED_LOANS,
         LOAN_HISTORY,
         PORTFOLIO_SUMMARY,
