@@ -21,8 +21,8 @@ def test_results_match_tolerates_order_names_extra_columns_and_percent():
     assert not results_match(ref, [["2019Q1"], [0.05336]])
 
 
-def test_golden_set_has_50_questions_exact_or_vague():
-    assert [g["id"] for g in GOLDEN] == [f"g{i:02d}" for i in range(1, 51)]
+def test_golden_set_has_60_questions_exact_or_vague():
+    assert [g["id"] for g in GOLDEN] == [f"g{i:02d}" for i in range(1, 61)]
     for g in GOLDEN:
         assert "sql" not in g or "route" not in g, g["id"]  # a route is only given for a vague question
 
