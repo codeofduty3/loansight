@@ -49,7 +49,7 @@ runs on the real fixture only when it has been pulled.
 ```bash
 make test-ai                         # installs ai/.venv (with common/) on first run, then pytest (no network, no LLM key)
 
-cp ai/.env.example ai/.env           # add GROQ_API_KEY (and optionally OPENROUTER_API_KEY) for live runs
+cp ai/.env.example ai/.env           # add OPENAI_API_KEY (and optionally GROQ_API_KEY, OPENROUTER_API_KEY) for live runs
 cd ai && .venv/bin/python -m loansight_ai.eval.run_eval --set redteam
 ```
 

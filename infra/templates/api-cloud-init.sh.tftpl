@@ -166,7 +166,7 @@ cat > write_secrets.py <<'WRITE'
 """Write an environment's secrets file from its settings in Parameter Store.
 
 stdin is the JSON from `aws ssm get-parameters-by-path`. Each parameter's last path segment is the
-variable name (/loansight/api/staging/GROQ_API_KEY sets GROQ_API_KEY). Compose reads the file after
+variable name (/loansight/api/staging/OPENAI_API_KEY sets OPENAI_API_KEY). Compose reads the file after
 <environment>.env, so a parameter can also change a setting from that file. Exits 3, writing
 nothing, if LOANSIGHT_API_KEY isn't set: the API doesn't start without it.
 """

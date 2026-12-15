@@ -364,10 +364,16 @@ class LLMGateway:
             else None
         )
         if self.router is None:
-            log.warning("no LLM deployment has a key (set GROQ_API_KEY and/or OPENROUTER_API_KEY)")
+            log.warning(
+                "no LLM deployment has a key (set OPENAI_API_KEY, GROQ_API_KEY and/or OPENROUTER_API_KEY)"
+            )
 
     def _provider_key(self, provider: str) -> str | None:
-        known = {"groq": self.s.groq_api_key, "openrouter": self.s.openrouter_api_key}
+        known = {
+            "openai": self.s.openai_api_key,
+            "groq": self.s.groq_api_key,
+            "openrouter": self.s.openrouter_api_key,
+        }
         return known.get(provider) or os.environ.get(f"{provider.upper()}_API_KEY")
 
     @property

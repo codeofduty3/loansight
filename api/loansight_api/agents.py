@@ -34,6 +34,7 @@ def ai_settings(settings: Settings, serving_pointer: Path, rag_dir: Path) -> AIS
         var_dir=Path(settings.sqlite_path).resolve().parent / "ai",
         rag_dir=rag_dir,
         serving_pointer=serving_pointer.resolve(),
+        openai_api_key=_secret(settings.openai_api_key),
         groq_api_key=_secret(settings.groq_api_key),
         openrouter_api_key=_secret(settings.openrouter_api_key),
         # LOANSIGHT_GOLD_ROOT is the API's (/loans reads gold in S3); the agents' MCP server can't read

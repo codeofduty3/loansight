@@ -209,6 +209,7 @@ def env(monkeypatch, tmp_path, serving_root):
     # No guidance index unless a test builds one (the agent recordings were made without one).
     monkeypatch.setenv("LOANSIGHT_RAG_POINTER", str(tmp_path / "rag" / "current.json"))
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("LOANSIGHT_S3_BUCKET", raising=False)
     get_settings.cache_clear()

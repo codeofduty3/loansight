@@ -65,10 +65,22 @@ async def route(g: LLMGateway, trace_id: str, user: str = "default rate by state
 def test_shipped_config_matches_the_design():
     cfg = load_llm_config(PACKAGE_ROOT / "llm" / "llm_config.yaml")
     models = {d["model_name"]: d["litellm_params"]["model"] for d in cfg["model_list"]}
-    assert set(models) == {"llm-small", "llm-large", "llm-small-fallback", "llm-large-fallback", "llm-judge"}
-    assert models["llm-small"].startswith("groq/")
-    assert models["llm-large"].startswith("groq/")
-    # The eval's judge: free, and another model family than the explainer's, so it doesn't grade itself.
+    assert set(models) == {
+        "llm-small",
+        "llm-large",
+        "llm-small-groq",
+        "llm-large-groq",
+        "llm-small-fallback",
+        "llm-large-fallback",
+        "llm-judge",
+    }
+    # Primary: OpenAI gpt-6-luna for both explainer aliases (issue #160).
+    assert models["llm-small"] == "openai/gpt-6-luna"
+    assert models["llm-large"] == "openai/gpt-6-luna"
+    # Alternative: Groq gpt-oss, kept as the first fallback.
+    assert models["llm-small-groq"] == "groq/openai/gpt-oss-20b"
+    assert models["llm-large-groq"] == "groq/openai/gpt-oss-120b"
+    # The eval's judge: free, and another model family than the explainers', so it doesn't grade itself.
     assert models["llm-judge"].startswith("groq/")
     assert "gpt-oss" not in models["llm-judge"]
     assert all(models[f"{a}-fallback"].startswith("openrouter/") for a in ("llm-small", "llm-large"))
@@ -79,23 +91,30 @@ def test_shipped_config_matches_the_design():
     assert (rs["timeout"], rs["num_retries"]) == (30, 2)
     assert rs["routing_strategy"] == "usage-based-routing-v2"  # the strategy that enforces rpm and tpm
     assert rs["retry_policy"] == {"RateLimitErrorRetries": 0}  # at a limit: fall back, don't wait a minute
-    assert rs["fallbacks"] == [{"llm-small": ["llm-small-fallback"]}, {"llm-large": ["llm-large-fallback"]}]
+    assert rs["fallbacks"] == [
+        {"llm-small": ["llm-small-groq", "llm-small-fallback"]},
+        {"llm-large": ["llm-large-groq", "llm-large-fallback"]},
+    ]
 
 
 def test_deployments_without_a_key_are_skipped():
     cfg = load_llm_config(PACKAGE_ROOT / "llm" / "llm_config.yaml")
 
-    _, fallbacks, targets = build_router_spec(cfg, {"groq": "k", "openrouter": "k"}.get)
+    _, fallbacks, targets = build_router_spec(cfg, {"openai": "k", "groq": "k", "openrouter": "k"}.get)
     assert targets["llm-large"] == "llm-large"
-    assert {"llm-large": ["llm-large-fallback"]} in fallbacks
+    assert {"llm-large": ["llm-large-groq", "llm-large-fallback"]} in fallbacks
 
+    # No OpenAI key: the explainer aliases have no deployment of their own, so they go to Groq.
     model_list, fallbacks, targets = build_router_spec(cfg, {"groq": "k"}.get)
-    assert {d["model_name"] for d in model_list} == {"llm-small", "llm-large", "llm-judge"}
+    assert {d["model_name"] for d in model_list} == {"llm-small-groq", "llm-large-groq", "llm-judge"}
+    assert targets["llm-large"] == "llm-large-groq"
     assert not fallbacks
     assert all(d["litellm_params"]["api_key"] == "k" for d in model_list)
 
     _, _, targets = build_router_spec(cfg, {"openrouter": "k"}.get)
-    assert targets["llm-large"] == "llm-large-fallback"  # no Groq key: the alias goes to its fallback
+    assert (
+        targets["llm-large"] == "llm-large-fallback"
+    )  # no OpenAI or Groq key: the alias goes to its fallback
 
     model_list, _, targets = build_router_spec(cfg, lambda _provider: None)
     assert not model_list

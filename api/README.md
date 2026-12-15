@@ -75,7 +75,7 @@ The agents cite passages from the guidance index ([docs/agents.md](../docs/agent
 | `s3` | `HeadBucket` on `LOANSIGHT_S3_BUCKET`, else the pointer's bucket; left out with a local pointer and no bucket | `ok`, `unreachable` |
 | `sqlite` | The database at `LOANSIGHT_SQLITE_PATH` opens and answers a query; `restored` when the API rebuilt it from S3 at startup; `error` also when that restore failed | `ok`, `restored`, `error` |
 | `last_backup_at` | The newest copy in S3: read at startup, then each copy's time; left out with no copy or no `LOANSIGHT_BACKUP_ROOT` | ISO time |
-| `llm` | Which provider keys are set; no model is called, so the check costs nothing | `ok` (Groq), `fallback` (OpenRouter only), `unavailable` |
+| `llm` | Which provider keys are set; no model is called, so the check costs nothing | `ok` (OpenAI or Groq), `fallback` (OpenRouter only), `unavailable` |
 | `status` | `down` (HTTP 503) without a serving file; `degraded` if S3, SQLite or the LLM check fails; else `ok` | |
 
 The image's Docker health check ([`scripts/healthcheck.py`](scripts/healthcheck.py)) passes when `/health` answers 200 or 503, so a container with no serving file yet counts as healthy and a deploy doesn't fail on missing data; `/health` still reports `down`. It fails on any other answer or none.
@@ -244,7 +244,7 @@ On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the AP
 | `LOANSIGHT_BACKUP_ROOT` | unset | Where the SQLite file is copied after each review and nightly (03:00 UTC), and restored from at startup when there is no file. On AWS `s3://…/loansight/backups/<environment>`, set in the same template. Unset: no copies and no restore |
 | `LOANSIGHT_SQLITE_PATH` | `data/loansight.sqlite` | Reviews (P2), and the agents' `llm_calls` and response cache. Its folder also holds `ai/`: the agents' tool-call log (`ai/logs/tool_calls.jsonl`) and, with an `s3://` `LOANSIGHT_RAG_POINTER`, the downloaded guidance index (`ai/rag/`). If the file can't be opened, the agents log their calls in memory until a restart and `/health` reports `sqlite: error` |
 | `LOANSIGHT_API_KEY` | none: required | The key every endpoint but `/health` checks in `X-API-Key` |
-| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`. The agents use them, and `/health` reports which are set |
+| `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | unset | The same keys as `ai/.env`. The agents use them, and `/health` reports which are set |
 
 On AWS the settings that aren't secret are in `/opt/loansight/<environment>.env`, written by [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl). The three keys come from Parameter Store, `/loansight/api/<environment>/<VAR>`, and anyone in `loansight-developers` can set them: [Secrets](../docs/operations.md#secrets). How the image reaches the instance: [Deploy](../docs/operations.md#deploy).
 

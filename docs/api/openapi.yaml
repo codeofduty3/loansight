@@ -1175,7 +1175,7 @@ components:
         `down` (HTTP 503) when no serving file is loaded or it can't be queried; `degraded` when S3 is
         unreachable, SQLite fails or no LLM provider key is set; `ok` otherwise. `s3` is left out when
         the API has no bucket to check (a local serving pointer and no `LOANSIGHT_S3_BUCKET`).
-        `llm` reflects the provider keys, without calling a model: `ok` (Groq), `fallback` (OpenRouter only)
+        `llm` reflects the provider keys, without calling a model: `ok` (OpenAI or Groq), `fallback` (OpenRouter only)
         or `unavailable` (neither; the agents return their template answers).
       properties:
         status: {type: string, enum: [ok, degraded, down]}

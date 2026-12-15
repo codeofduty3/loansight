@@ -123,7 +123,8 @@ locals {
   # Set for each environment, under /loansight/api/staging/ and /loansight/api/production/.
   api_parameters = {
     LOANSIGHT_API_KEY  = { type = "SecureString", required = true, purpose = "X-API-Key; start.sh doesn't start the environment without it" }
-    GROQ_API_KEY       = { type = "SecureString", required = false, purpose = "LLM provider for /ask and /explain (default)" }
+    OPENAI_API_KEY     = { type = "SecureString", required = false, purpose = "LLM provider for /ask and /explain (default, gpt-6-luna)" }
+    GROQ_API_KEY       = { type = "SecureString", required = false, purpose = "LLM provider for /ask and /explain (alternative, gpt-oss)" }
     OPENROUTER_API_KEY = { type = "SecureString", required = false, purpose = "LLM provider for /ask and /explain (fallback)" }
   }
 
