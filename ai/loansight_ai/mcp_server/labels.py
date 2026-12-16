@@ -34,18 +34,37 @@ _NUM: dict[str, Callable[[Any], str]] = {
     "orig_upb": lambda v: f"Loan amount ${v:,.0f}",
     "current_upb": lambda v: f"Unpaid balance ${v:,.0f}",
     "orig_loan_term": lambda v: f"Term {v} months",
-    "months_delinquent_now": lambda v: f"{v} payments behind now",
+    "months_delinquent_now": lambda v: "Not delinquent now" if v == 0 else f"{v} months delinquent now",
     "late_months_6m": lambda v: f"Late {v} of the last 6 months",
     "late_months_12m": lambda v: f"Late {v} of the last 12 months",
-    "months_since_last_late": lambda v: f"Last late {v} months ago",
+    "months_since_last_late": lambda v: _last_late(v),
     "months_since_forbearance": lambda v: f"Last forbearance {v} months ago",
     # Inputs of the payment-trouble model L_trouble_v2 (docs/model.md 4.2.1) that appear as drivers
-    "tier": lambda v: f"Tier {v}",
+    "tier": lambda v: f"Tier {v} ({TIER_RULE[int(v)]})",
     "consec_late": lambda v: f"Late {v} months in a row",
     "worst_dq_12m": lambda v: f"Up to {v} payments behind in the last 12 months",
     "cures_36m": lambda v: f"Caught up {v} times in the last 3 years",
     "forb_months_12m": lambda v: f"Forbearance {v} of the last 12 months",
 }
+
+
+# What each tier means, in the words the payment rule uses (docs/model.md 6.1); shown next to the tier.
+TIER_RULE: dict[int, str] = {
+    1: "60+ days late now",
+    2: "30 days late now",
+    3: "in forbearance now or in the last 6 months",
+    4: "current now, late in the last 12 months",
+}
+
+
+def _last_late(months: Any) -> str:
+    """``Last late payment: this month``, ``Last late payment: 5 months ago``."""
+    m = int(months)
+    if m == 0:
+        return "Last late payment: this month"
+    if m == 1:
+        return "Last late payment: 1 month ago"
+    return f"Last late payment: {m} months ago"
 
 
 def driver_label(feature: str, value: Any, code_text: str | None = None) -> str:

@@ -181,14 +181,27 @@ rank in the list and in its tier, what ordered its tier (order_source: 'rule' fo
 scored the release); the model's top drivers for this loan (feature, label, value, contribution,
 direction), present only when it has a probability; and guide passages with ids.
 
+TIERS (the payment rule that puts a loan in each tier, checked in this order; the first one met counts)
+1. 60+ days late now (a loan 60 or more days behind on payments).
+2. 30 days late now.
+3. In forbearance now or in the last 6 months (a repayment relief plan).
+4. Current now, but late in the last 12 months.
+Tiers are not a risk score by themselves. The order inside a tier is by the payment rule or by the model's
+probability (order_source), and the list is always in tier order.
+
 RULES
 1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Percent conversions of
    probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
    it must appear in a passage you cite.
 2. Always explain the tier and the payment record behind it, in a driver_explanations item with feature
-   "tier". When the loan has drivers, also explain each in plain English: what the value is and whether
-   it raises or lowers the probability. When its tier is ordered by the model, say its place in the tier
-   comes from that probability.
+   "tier". Say which tier rule the loan meets, in the words of TIERS below, quote its tier_reason, and
+   give its rank on the list and its rank within the tier. Do not write "tier 1" as the reason on its own.
+   Give the payment record in full sentences from the loan facts (for example "2 months delinquent now",
+   "late in 11 of the last 12 months"), never as a raw field name or "0 months ago".
+   When the loan has drivers, also explain each in plain English: what the value is, whether it raises or
+   lowers the probability, and the value's place among typical loans only if the input gives it. When its
+   tier is ordered by the model (order_source 'model'), say its place in the tier comes from that
+   probability, and give the probability.
    Add guidance context from passages only when relevant, and put the passage ids you used in
    citation_ids. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
