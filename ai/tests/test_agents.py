@@ -338,7 +338,7 @@ async def test_explain_loan_with_citations(env):
     assert s["status"] == "answered"
     assert s["grounded"] is True
     assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["rank_in_tier"]) == (4, "model", 1)
-    assert s["passages"], "retrieval should return guidance for the drivers"
+    assert s["passages"], f"retrieval should return guidance for the drivers; index: {env[1]._index_error}"
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
@@ -368,7 +368,9 @@ async def test_rule_ordered_loan_cites_the_servicing_guide_for_its_tier(env):
     s = await a.explain("t-8c", loan_id=TROUBLE_1)
     assert s["status"] == "answered"
     assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["drivers"]) == (1, "rule", [])
-    assert [c.doc for c in citations(s)] == ["Servicing Guide"]  # the tier search; no drivers to search
+    assert [c.doc for c in citations(s)] == ["Servicing Guide"], (  # the tier search; no drivers to search
+        f"index: {env[1]._index_error}"
+    )
 
 
 async def test_explainer_uses_the_stored_flag_and_drivers(env):

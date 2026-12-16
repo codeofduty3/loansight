@@ -37,8 +37,10 @@ def client(settings):
             "explain": [citing_explanation],
         }
     )
-    svc = AIService(settings, llm=llm, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    data = DataService(settings, embedder=HashEmbedder())
+    svc = AIService(settings, llm=llm, data=LocalDataClient(data))
     with TestClient(create_app(svc)) as c:
+        c.data_service = data  # so a test can show why the guidance index did not load
         yield c
 
 
@@ -171,7 +173,7 @@ def test_ask_about_one_loan_returns_its_explanation(client):
     assert (body["status"], body["route"]) == ("answered", "explainer")
     assert body["explanation"]["loan_id"] == MODEL_1
     assert body["explanation"]["template"] is False
-    assert body["citations"]
+    assert body["citations"], f"index: {client.data_service._index_error}"
     assert body["sql"] is None
 
 
@@ -196,7 +198,7 @@ def test_explain_contract(client):
     assert [d["label"] for d in ex["top_drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
     assert set(ex["top_drivers"][0]) == {"feature", "label", "contribution"}
     assert ex["narrative"] == body["answer"]
-    assert body["citations"]
+    assert body["citations"], f"index: {client.data_service._index_error}"
     for c in body["citations"]:
         assert set(c) == {"chunk_id", "doc", "section_id", "title", "url", "page"}
         assert c["page"] is None  # the guides are web pages
