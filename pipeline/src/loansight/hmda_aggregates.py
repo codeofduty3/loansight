@@ -1,6 +1,6 @@
 """HMDA MSA-level denial-rate aggregates from the CFPB data-browser API.
 
-Used by the train_stack DAG (and the standalone build_stack script): for each
+Used by the standalone build_stack script: for each
 loan's (msa, state, origination-year) the prior-year denial rate is looked up
 with the prototype's fallback tiers: parent MSA > year-specific divisions >
 state. Aggregates are fetched once and cached to hmda_aggregates.jsonl.
