@@ -233,6 +233,27 @@ def model_in_use(registry: pd.DataFrame | None) -> tuple[str, str] | None:
     return in_use
 
 
+# The model that scored each release in production, checked on the live serving file (Dec 16 2026):
+# every release R was scored with its own model, {R}_r1, except 2022-03, scored with 2022-06_r1.
+# A release missing from this map uses {release}_r1. Reason and open question: docs/operations.md.
+SCORING_MODEL_EXCEPTIONS: dict[str, str] = {"2022-03": "2022-06_r1"}
+
+
+def scoring_model(release: str, registry: pd.DataFrame | None) -> tuple[str, str] | None:
+    """(model_version, artifact_path) that scores ``release``: its own model when that was promoted.
+
+    Falls back to :func:`model_in_use` when the release's own model is missing or was not promoted,
+    which is what the scoring did before (a refit that lost the champion check does not score).
+    """
+    if registry is None or registry.empty:
+        return None
+    version = SCORING_MODEL_EXCEPTIONS.get(release, f"{release}_r1")
+    rows = registry[registry["model_version"] == version].sort_values("trained_at")
+    if not rows.empty and bool(rows.iloc[-1]["promoted"]):
+        return (str(rows.iloc[-1]["model_version"]), str(rows.iloc[-1]["artifact_path"]))
+    return model_in_use(registry)
+
+
 def _load_model(cfg: Settings, artifact_path: str):
     from loansight_risk.model import Model
 
@@ -313,12 +334,12 @@ def run_retrain(release: str, cfg: Settings | None = None, *, force: bool = Fals
 
 
 def run_scores(release: str, cfg: Settings | None = None) -> dict[str, Any]:
-    """gold/loan_scores for the release, scored by the model in use."""
+    """gold/loan_scores for the release, scored by the model that scored it (see :func:`scoring_model`)."""
     from loansight_risk import retrain as rt
 
     cfg = cfg or get_settings()
     con = connect(cfg)
-    current = model_in_use(registry_df(con, cfg))
+    current = scoring_model(release, registry_df(con, cfg))
     if current is None:
         raise RuntimeError(f"no model in the registry: run retrain before scoring {release}")
     model = _load_model(cfg, current[1])

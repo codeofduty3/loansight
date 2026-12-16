@@ -501,6 +501,8 @@ The AWS run is written up in full, with resource use and cost, in the
 
 ### Steps 3 and 4: the risk tables and the serving file
 
+**Which model scores a release.** Each release is scored with its own model, `{release}_r1`, as `scoring_model` in `pipeline/src/loansight/risk_tasks.py` picks it: the model is used only when it was promoted, otherwise the champion in use scores it. The 18 stored releases were checked this way on Dec 16 2026: each release's own model reproduces its stored `pd_calibrated` and top drivers exactly, except 2022-03, which reproduces only with the 2022-06 model (`SCORING_MODEL_EXCEPTIONS`). Re-running the risk steps for past releases is not safe until the risk team has confirmed the 2022-03 exception and the scoring rule; the older behaviour, scoring with the newest model in the registry, gives different scores for every past release.
+
 Once every release's gold exists, steps 3 and 4 run as one DAG,
 [`risk_backfill`](../pipeline/dags/risk_backfill.py) (D7). `fannie_backfill`'s
 `risk_steps` triggers it as soon as the last gold month succeeds; trigger it
