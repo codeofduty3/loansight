@@ -254,6 +254,49 @@ async def test_history_is_optional_and_a_question_alone_is_unchanged(env):
     assert llm.calls["plan_sql"][0]["user"] == f"Question: {FIRST_Q}"
 
 
+async def test_a_third_vague_question_in_a_row_is_answered_with_defaults(env):
+    """After two clarifying questions in a row, the analyst may not ask again: its question is ignored, and
+    the query is written with the defaults."""
+    ask_back = SQLPlan(sql="", clarifying_question="Which period do you mean?")
+    scripts = {"route": [ANALYST], "plan_sql": [ask_back, GOOD_SQL], "narrate": [first_row_answer]}
+    a, llm = agents(env, scripts)
+    history = [
+        {"question": "How many?", "answer": "Which loans?", "release": LIVE, "status": "needs_clarification"},
+        {"question": "Tier 1", "answer": "Which period?", "release": LIVE, "status": "needs_clarification"},
+    ]
+
+    s = await a.ask("All of them", "t-cap", history=history)
+
+    assert s["status"] == "answered"
+    assert "Do not ask again" in llm.calls["plan_sql"][0]["user"]
+    assert "Do not ask again" in llm.calls["plan_sql"][1]["user"]  # the retry keeps the rule
+    assert len(llm.calls["plan_sql"]) == 2
+
+
+async def test_a_clarification_after_an_answer_is_allowed_again(env):
+    ask_back = SQLPlan(sql="", clarifying_question="Which period do you mean?")
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [ask_back], "narrate": [first_row_answer]})
+    history = [
+        {"question": "How many?", "answer": "Which loans?", "release": LIVE, "status": "needs_clarification"},
+        {"question": "Tier 1", "answer": "Tier 1 has 10 loans.", "release": LIVE, "status": "answered"},
+    ]
+
+    s = await a.ask("And how many were late?", "t-cap2", history=history)
+
+    assert s["status"] == "needs_clarification"
+    assert "Do not ask again" not in llm.calls["plan_sql"][0]["user"]
+
+
+def test_clarifications_in_a_row_count_only_the_latest_unanswered_run():
+    from loansight_ai.agents.graph import _clarifications_in_a_row
+
+    clar = {"status": "needs_clarification"}
+    assert _clarifications_in_a_row([]) == 0
+    assert _clarifications_in_a_row([clar, {"status": "answered"}]) == 0
+    assert _clarifications_in_a_row([{"status": "answered"}, clar, clar]) == 2
+    assert _clarifications_in_a_row([{}, clar]) == 1  # a turn without a status ends the run
+
+
 def test_earlier_turns_come_before_the_question_as_data():
     turns = [{"question": "Q1", "answer": "A1", "release": "2026-06"}]
     text = prompts.analyst_user("Q2", None, turns)

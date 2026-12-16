@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -91,7 +91,10 @@ answer, so the analyst can check them.
    written. A question too vague to query (rule 12: no population, metric or period that a default can fill) gets
    a `clarifying_question` instead of SQL: the response is `status: needs_clarification`, its `answer` is that one
    question, and no query runs. The analyst's defaults (the viewed release, the whole list, the default-rate
-   definition) are used, not asked about. The user's reply comes back with the question as an earlier turn.
+   definition) are used, not asked about. The user's reply comes back with the question as an earlier turn. At most
+two clarifying questions run in a row (`MAX_CLARIFICATIONS`): a turn counts when its `status` is
+`needs_clarification` and no answer came between. After two, the planner is told not to ask again, and a
+clarifying question it still returns is ignored, so the query is written with its defaults.
 2. `run_sql`: MCP `run_sql` ([MCP tools](#mcp-tools)). An error goes back to `plan_sql` with the failed SQL
    and the message, up to 3 attempts in all. A query on a gold table ends here with
    `status: needs_confirmation`, the SQL and `estimated_rows`, and runs when the same question comes back
@@ -107,6 +110,8 @@ answer, so the analyst can check them.
 |---|---|---|
 | Model alias | `llm-large` (SQL and narrative) | SQL over this schema needs the larger model |
 | Earlier turns | At most 5 (`MAX_HISTORY_TURNS`), each answer at most 4,000 characters; the app sends the latest 5 that were not refused | The prompt stays small; a follow-up needs the last exchange or two. The rows are not sent back, only the answer text, so a follow-up that needs the rows reruns the query |
+| Clarifying questions in a row | 2 (`MAX_CLARIFICATIONS`) | After two, a vague question is answered with the defaults, which the answer says, rather than asked a third time |
+| Older turns | Not sent and not compacted. The app shows a note once more than 5 usable turns exist | No summary model call: a summary would be a second LLM step with its own errors and cost. A summary is the next step if users need older context |
 | SQL attempts | 3 (`MAX_SQL_ATTEMPTS`) | AI spec 8: most validator errors are fixed on the first retry |
 | `LOANSIGHT_SQL_MAX_ROWS` | 200 | `LIMIT` ≤ 200 (`openapi.yaml`, proposal 5.5); `truncated` says when it cut the result |
 | `LOANSIGHT_SQL_ROWS_TO_LLM` | 50 | Proposal 5.5: the narrative sees at most 50 rows; the app shows them all |

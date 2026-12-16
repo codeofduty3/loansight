@@ -177,6 +177,10 @@ class AskTurn(SpecModel):
     question: str = Field(min_length=1, max_length=500)
     answer: str = Field(default="", max_length=4000)
     release: ReleaseMonth
+    status: AgentStatus | None = Field(
+        default=None,
+        description="The status the answer had; a needs_clarification turn counts toward the cap",
+    )
 
 
 class AskRequest(SpecModel):

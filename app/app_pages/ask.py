@@ -27,17 +27,21 @@ st.caption(
 history: list[dict] = st.session_state.setdefault(HISTORY, [])
 
 
+def usable(entries: list[dict]) -> list[dict]:
+    """The turns that are part of the conversation: a refusal carries no data, so it is left out."""
+    return [e for e in entries if e["reply"].get("status") != "refused"]
+
+
 def conversation(entries: list[dict]) -> list[dict]:
-    """The earlier turns the API takes with a question: the latest that were not refused. A refusal
-    carries no data, and a refused question is not part of the conversation."""
+    """The earlier turns the API takes with a question: the latest usable ones, at most MAX_TURNS."""
     turns = [
         {
             "question": e["question"],
             "answer": (e["reply"].get("answer") or "")[:MAX_ANSWER_CHARS],
             "release": e["release"],
+            "status": e["reply"].get("status"),
         }
-        for e in entries
-        if e["reply"].get("status") != "refused"
+        for e in usable(entries)
     ]
     return turns[-MAX_TURNS:]
 
@@ -120,6 +124,11 @@ picked = None
 for col, suggestion in zip(st.columns(len(SUGGESTIONS)), SUGGESTIONS, strict=True):
     if col.button(suggestion, key=f"ask_suggest_{SUGGESTIONS.index(suggestion)}", width="stretch"):
         picked = suggestion
+if len(usable(history)) > MAX_TURNS:
+    st.caption(
+        f"Follow-ups use the last {MAX_TURNS} answers. Earlier ones are not sent, so refer to the "
+        "loans or states again if you need them."
+    )
 if history and st.button("Clear the conversation", key="ask_clear", icon=":material/delete_sweep:"):
     history.clear()
     st.rerun()

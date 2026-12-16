@@ -60,6 +60,7 @@ def test_a_follow_up_sends_the_first_turn_as_history(fake):
             "question": "Which states have the most tier 1 loans?",
             "answer": "Texas has the most loans in tier 1.",
             "release": "2026-06",
+            "status": "answered",
         }
     ]
 
@@ -73,8 +74,17 @@ def test_a_vague_question_is_asked_back_and_the_reply_continues_it(fake):
             "question": "Which ones?",
             "answer": "Which loans: the whole list, or one tier?",
             "release": "2026-06",
+            "status": "needs_clarification",
         }
     ]
+
+
+def test_follow_ups_send_the_latest_five_turns_and_say_so(fake):
+    at = open_app(fake, page=PAGE)
+    for n in range(1, 8):
+        at = ask(at, f"Question {n}")
+    assert [t["question"] for t in fake.last("ask")["history"]] == [f"Question {n}" for n in range(2, 7)]
+    assert any("last 5 answers" in c.value for c in at.caption)
 
 
 def test_refused_turns_are_not_sent_as_history(fake):

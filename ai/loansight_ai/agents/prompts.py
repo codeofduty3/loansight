@@ -145,10 +145,20 @@ def router_user(question: str, history: list[dict] | None = None) -> str:
     return f"{conversation_text(history)}\n\nCurrent question: {question}"
 
 
-def analyst_user(question: str, previous: list[dict] | None = None, history: list[dict] | None = None) -> str:
+def analyst_user(
+    question: str,
+    previous: list[dict] | None = None,
+    history: list[dict] | None = None,
+    can_ask: bool = True,
+) -> str:
     msg = f"Question: {question}"
     if history:
         msg = f"{conversation_text(history)}\n\nCurrent question: {question}"
+    if not can_ask:
+        msg += (
+            "\n\nYou have already asked two clarifying questions in a row. Do not ask again: write the "
+            "query with the defaults (rule 12) and say in the rationale which defaults you used."
+        )
     for p in previous or []:
         msg += (
             f"\n\nYour previous SQL failed.\nSQL: {p['sql']}\nError ({p['error_code']}): {p['error']}\n"
