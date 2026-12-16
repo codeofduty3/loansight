@@ -5,7 +5,16 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from loansight_common.schemas import CODE_LABELS, LISTED_LOANS, PORTFOLIO_SUMMARY, WATCHLIST
+from loansight_common.schemas import (
+    CODE_LABELS,
+    LISTED_LOANS,
+    LOAN_HISTORY,
+    LOAN_OUTCOMES,
+    LOAN_SCORES,
+    LOAN_SNAPSHOTS,
+    PORTFOLIO_SUMMARY,
+    WATCHLIST,
+)
 
 ROUTER_SYSTEM = """You route questions for LoanSight, a mortgage early-warning tool built on Fannie Mae
 single-family loans acquired from 2019 on. Each quarterly release has one list, the payment-trouble
@@ -60,6 +69,11 @@ RULES
 8. Coded columns list their codes in the schema; join {CODE_LABELS.name} (field, code) for their text.
 9. Never use or infer race, ethnicity, sex, age or other protected characteristics of borrowers.
 10. The review queue and review decisions are not in this data. Never pretend to answer about them.
+11. History: {LOAN_HISTORY.name} keeps 36 months of payment history per loan, up to each release. The
+   full tables {LOAN_SNAPSHOTS.name}, {LOAN_OUTCOMES.name} and {LOAN_SCORES.name} hold the complete data
+   for every loan, but they read the full tables in S3: slow, and they run only after the user confirms.
+   Use one of them only when the question needs data the serving tables lack (history older than 36
+   months, or loans that were never on the list). Otherwise use the serving tables.
 
 SCHEMA
 {schema_text}
@@ -121,7 +135,9 @@ RULES
 1. Use ONLY numbers that appear in the result rows. Do not compute new statistics, do not estimate,
    do not add outside facts. You may convert fractions to percents (0.0435 -> 4.35%) and round.
 2. Answer the question directly in 2-5 sentences, mentioning the most important rows.
-3. If the result is empty or does not answer the question, say so plainly.
+3. If the result is empty or does not answer the question, say so plainly, and say what the query covered
+   (the tables and release it read), e.g. "not in the tables this query read". Never say the data does not
+   exist anywhere: the query may not have read where it is.
 4. Default rates are 12-month rates. Describe risk, never recommend approving or denying anyone.
 5. Do not mention race, ethnicity, sex, age or other protected characteristics.
 6. Describe borrowers in neutral words: state the facts, never blame or judge them.
