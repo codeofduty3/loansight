@@ -138,3 +138,14 @@ def test_the_percent_in_the_sentence_is_grounded_in_the_driver():
     sentence = _driver_sentence(1, d)
     assert "4%" in sentence
     assert check_grounding(sentence, [[d]]) == (True, [])
+
+
+def test_the_explainer_words_its_own_sentences_and_copies_the_numbers():
+    """The explainer writes its sentences in its own words; the numbers stay as the code gives them."""
+    from loansight_ai.agents import prompts
+
+    rules = prompts.EXPLAIN_SYSTEM
+    assert "Say it exactly as given" not in rules
+    assert "quote its tier_reason" not in rules
+    assert "in your own words" in rules
+    assert "Copy each number exactly as" in rules

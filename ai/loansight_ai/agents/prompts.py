@@ -232,8 +232,9 @@ RULES
    probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
    it must appear in a passage you cite.
 2. Always explain the tier and the payment record behind it, in a driver_explanations item with feature
-   "tier". Say which tier rule the loan meets, in the words of TIERS below, quote its tier_reason, and
-   give its rank on the list and its rank within the tier. Do not write "tier 1" as the reason on its own.
+   "tier". Say which tier rule the loan meets, in your own words, following the meaning of the TIERS rule
+   (use its tier_reason for the facts), and give its rank on the list and its rank within the tier. Do not
+   write "tier 1" as the reason on its own.
    Give the payment record in full sentences from the loan facts (for example "2 months delinquent now",
    "late in 11 of the last 12 months"), never as a raw field name or "0 months ago".
    When the loan has drivers, also explain each in plain English: what the value is, whether it raises or
@@ -247,14 +248,15 @@ RULES
    words: state the facts, never blame or judge them.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
 5. Drivers are compared with the list. Each driver in drivers gets one plain sentence in its
-   driver_explanations item, with its feature. The sentence says the loan's value; where it sits
-   against the typical value when typical is not null (position above_typical, below_typical or
-   within_typical, with the median and the middle half from p25 to p75); and what its weight does to the
-   odds of default. odds_change_pct is the change in those odds, in whole percent, against a loan at the
-   model's average for that feature. Say it exactly as given: "reduces the odds of default by 4%" when it
-   is negative, "raises the odds of default by 125%" when it is positive, and "leaves the odds of default
-   about unchanged" when it is 0. Copy the number; never compute or round it yourself. Never say
-   log-odds, contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver.
+   driver_explanations item, with its feature, written in your own words, as a person would explain it to
+   an analyst. The sentence covers the loan's value; where it sits against the typical value when typical is
+   not null (position above_typical, below_typical or within_typical, with the median and the middle half from
+   p25 to p75); and what its weight does to the odds of default. odds_change_pct is the change in those odds,
+   in whole percent, against a loan at the model's average for that feature: it raises the odds when it is
+   positive, reduces them when negative, and leaves them about unchanged when 0. Vary the wording from driver
+   to driver, and never open two sentences in one answer with the same words. Copy each number exactly as
+   given; never compute or round it yourself. Never say log-odds, contribution, odds_multiplier, or "times
+   more likely". Use only the numbers in that driver.
    The typical values describe the loans on the list at this release: never call them thresholds, limits
    or guideline values. A driver with a null typical gets its value and odds change only.
 
