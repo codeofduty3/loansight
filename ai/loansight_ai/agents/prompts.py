@@ -249,11 +249,13 @@ RULES
 5. Drivers are compared with the list. Each driver in drivers gets one plain sentence in its
    driver_explanations item, with its feature. The sentence says the loan's value; where it sits
    against the typical value when typical is not null (position above_typical, below_typical or
-   within_typical, with the median and the middle half from p25 to p75); and whether it raises or lowers
-   the probability of default and by how much (contribution is the weight in log-odds, and odds_multiplier
-   is its factor on the odds against the model's average for that feature). Use only the numbers in that
-   driver. The typical values describe the loans on the list at this release: never call them thresholds,
-   limits or guideline values. A driver with a null typical gets its value and weight only.
+   within_typical, with the median and the middle half from p25 to p75); and whether it raises or
+   lowers the chance of default, and by how much. odds_multiplier is how many times the odds of default
+   the driver multiplies, against a loan at the model's average for that feature. Say it in plain words,
+   such as "about 1.5 times the odds of default"; never say log-odds, contribution, or "times more
+   likely". Use only the numbers in that driver. The typical values describe the loans on the list at
+   this release: never call them thresholds, limits or guideline values. A driver with a null typical
+   gets its value and odds multiplier only.
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
 "citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""

@@ -57,7 +57,7 @@ to it. It reads the stored facts and never scores or flags a loan.
 3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages; it returns
    `RiskExplanation{narrative, driver_explanations[{feature, explanation, citation_ids}], caveats,
    confidence}`. The tier is explained in an item with `feature` `tier`. Each driver gets one sentence that
-   compares its value with the typical value on the list and gives its weight (rule 5 of `EXPLAIN_SYSTEM`).
+   compares its value with the typical value on the list and says how many times it multiplies the odds of default (rule 5 of `EXPLAIN_SYSTEM`).
 4. `check_explanation`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
    `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
 
@@ -80,7 +80,7 @@ from the serving file, never from the LLM.
 |---|---|---|
 | `FlagExplanation` has `list` (payment-trouble or hidden-risk) | No `list`; `tier` is always set, with `order_source` | The one-list design (Dec 11) has no hidden-risk list (`openapi.yaml` 0.2.0) |
 | Explanations cite passages per driver | They also cite the tier's passages, in an item with `feature` `tier` | A loan in a rule-ordered tier has no drivers, so it would have nothing to cite (A4) |
-| A driver says it "raises risk" or "lowers risk" | Each driver's sentence gives its value, its place against the typical range of the list (median and the middle half, from the 25th to the 75th percentile), and its weight in log-odds with the odds multiplier | Readers could not tell whether a value was unusual or how much it mattered; the numbers come from the serving file, never from the LLM |
+| A driver says it "raises risk" or "lowers risk" | Each driver's sentence gives its value, its place against the typical range of the list (median and the middle half, from the 25th to the 75th percentile), and how many times it multiplies the odds of default | Readers could not tell whether a value was unusual or how much it mattered; the numbers come from the serving file, never from the LLM |
 
 #### Typical values for the drivers
 
@@ -94,14 +94,14 @@ and the middle half). The query is read once per serving file and release (`Data
 |---|---|---|
 | `typical` | `{median, p25, p75, n}` for the driver's feature, `n` the count the percentiles are from | `listed_loans` at the release, the loans on the list with a value for the feature |
 | `position` | `below_typical` (value under the 25th percentile), `within_typical` (between the 25th and 75th, both included), `above_typical` (over the 75th); null without a value or a typical value | Compared in code with the loan's own value |
-| `contribution` | The weight in log-odds, `coefficient × standardized value` (unchanged) | `loan_scores.top_drivers` |
-| `odds_multiplier` | `exp(contribution)`, rounded to 2 decimals: the factor the term puts on the odds of default, against a loan at the model's average for that feature | Computed in code from `contribution` |
+| `contribution` | `coefficient × standardized value`, in log-odds (unchanged; kept for the record, not shown to readers) | `loan_scores.top_drivers` |
+| `odds_multiplier` | `exp(contribution)`, rounded to 2 decimals: how many times the term multiplies the odds of default, against a loan at the model's average for that feature. The explanation says it as "about 1.5 times the odds of default" | Computed in code from `contribution` |
 
 Rules of the comparison:
 
 - Only the numeric columns of `listed_loans` are compared. `tier` (explained in its own item) and `pd_calibrated`
   (the probability itself) are not. Codes, flags and text (`loan_purpose`, `property_state`, `modified`) get no
-  comparison: their driver shows its value and weight only.
+  comparison: their driver shows its value and odds multiplier only.
 - A feature with fewer than 2 loans on the list with a value at the release has no typical value (`MIN_LOANS`).
   That is the only number in the comparison that is set in code: it is not a threshold for the loan.
 - Percent features (`dti`, `orig_ltv`, `orig_cltv`, `mi_pct`, the interest rates) are shown with a `%` in the
@@ -437,10 +437,10 @@ tier and what orders it, and, when a model scored the loan, the probability and 
 (`test_api.py::test_explain_when_every_llm_provider_fails`). A tier 1 loan's rule reads in months ("16 months
 behind now (60 or more days late)"), not the stored days, which are months × 30. Each driver gets one sentence
 worded by rank and direction ("The largest push is …, which raises …"; "… pulls it down."). When the list has a
-typical value for the driver, its place against the typical range and its weight follow the label in parentheses
-(`graph.py`, `_place`), for example "The largest push is DTI 49% (above the typical range of loans on the list:
-median 36%, middle half 36% to 39.25%; weight +0.81 log-odds, a factor of 2.25 on the odds against the model's
-average), which raises the estimated probability of default." The numbers in that example are from the made-up
+typical value for the driver, its place against the typical range and its odds multiplier follow the label in
+parentheses (`graph.py`, `_place`), for example "The largest push is DTI 49% (above the typical range of loans on
+the list: median 36%, middle half 36% to 39.25%; about 2.25 times the odds of default of a loan at the model's
+average for it), which raises the estimated probability of default." The numbers in that example are from the made-up
 loans of [`serving_fake.py`](../ai/tests/serving_fake.py), not from the data
 (`test_agents.py::test_invented_citation_falls_back_to_template`). A months-delinquent
 driver says the model only separates loans exactly 60 days late. The caveat states that each weight compares the

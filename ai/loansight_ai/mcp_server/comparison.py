@@ -3,7 +3,7 @@
 For every numeric column of ``listed_loans`` the typical value is the median and the 25th and 75th
 percentile of the loans on the list at one release (``quantile_cont``), with the count the percentiles
 are based on. ``get_loan`` attaches the typical value of each driver's feature to the driver, with the
-loan's value's position against it and the driver's weight as an odds multiplier. Nothing here is a
+loan's value's position against it and the driver's odds multiplier. Nothing here is a
 threshold written in code: every number comes from the serving file at the release the loan is read at.
 """
 
@@ -68,8 +68,8 @@ def position(value: Any, typical: dict[str, Any] | None) -> str | None:
 
 
 def odds_multiplier(contribution: float) -> float:
-    """exp(contribution): how much this term multiplies the odds of default (its log-odds weight as a
-    factor). A term of 0 leaves the odds unchanged."""
+    """exp(contribution): how many times this term multiplies the odds of default, against a loan at the
+    model's average for the feature. A term of 0 gives 1, which leaves the odds unchanged."""
     return round(math.exp(contribution), 2)
 
 

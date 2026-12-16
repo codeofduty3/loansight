@@ -759,8 +759,8 @@ _POSITION_WORDS = {"below_typical": "below", "above_typical": "above", "within_t
 
 
 def _place(d: dict) -> str:
-    """The driver's value against the typical range of the list and its weight as an odds factor, in a
-    parenthesis after the label. Empty when the list has no typical value for the feature."""
+    """The driver's value against the typical range of the list and how many times it multiplies the odds
+    of default, in a parenthesis after the label. Empty when the list has no typical value for the feature."""
     typical, where = d.get("typical"), _POSITION_WORDS.get(d.get("position") or "")
     if not typical or not where:
         return ""
@@ -768,8 +768,7 @@ def _place(d: dict) -> str:
     return (
         f" ({where} the typical range of loans on the list: median {display(feature, typical['median'])}, "
         f"middle half {display(feature, typical['p25'])} to {display(feature, typical['p75'])}; "
-        f"weight {d['contribution']:+.2f} log-odds, a factor of {d['odds_multiplier']:g} on the odds "
-        "against the model's average)"
+        f"about {d['odds_multiplier']:g} times the odds of default of a loan at the model's average for it)"
     )
 
 

@@ -404,7 +404,7 @@ async def test_invented_citation_falls_back_to_template(env):
     assert "3.1%" in s["answer"]
     assert s["explanation"]["driver_explanations"][0]["explanation"] == (
         "The largest push is DTI 49% (above the typical range of loans on the list: median 36%, middle half "
-        "36% to 39.25%; weight +0.81 log-odds, a factor of 2.25 on the odds against the model's average), "
+        "36% to 39.25%; about 2.25 times the odds of default of a loan at the model's average for it), "
         "which raises the estimated probability of default."
     )
     assert citations(s) == []
