@@ -291,6 +291,7 @@ paths:
       summary: Risk Explainer — plain-English explanation of why a loan is on the list, with sources
       description: |
         One call to `llm-large` (plus one rewrite if the output fails validation or grounding), usually 5–10 seconds.
+        An answered explanation is kept for the loan, the release and the serving file, so asking again returns the same explanation at once, with `usage.cache_hits` 1 and no model call. A template fallback is not kept.
         Every number in the narrative must appear in the loan's facts, and every citation must be one
         of the passages retrieved. If the LLM is unavailable or both attempts fail, the response is still
         200, with `status: fallback` and a template explanation built from the loan's facts alone.

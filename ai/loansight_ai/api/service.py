@@ -8,6 +8,7 @@ import hmac
 import logging
 import secrets
 import time
+from collections import OrderedDict
 
 from loansight_ai.agents.data_client import DataClient, MCPDataClient
 from loansight_ai.agents.graph import LoanSightAgents
@@ -18,6 +19,7 @@ from loansight_common.schemas import ServingPointer
 log = logging.getLogger(__name__)
 
 CONFIRM_TTL_S = 600  # openapi.yaml: a confirm_token is valid for 10 minutes, for this question only
+EXPLAIN_CACHE_SIZE = 500  # answered explanations kept in memory; the least recently asked are dropped first
 
 
 def mcp_env(settings: Settings) -> dict[str, str]:
@@ -40,6 +42,8 @@ class AIService:
         self.agents = LoanSightAgents(settings, self.gateway, self.data)
         self.agent_slots = asyncio.Semaphore(settings.max_concurrent_agent_requests)
         self._confirm_key = secrets.token_bytes(32)  # per process: a restart voids open tokens
+        # Answered /explain responses, by loan, release and serving file (see explain_key)
+        self._explain_cache: OrderedDict[tuple[str, str, str], dict] = OrderedDict()
 
     async def start(self) -> None:
         self.snapshot_pointer()  # fail fast if there is no serving snapshot
@@ -53,6 +57,24 @@ class AIService:
     def snapshot_pointer(self) -> ServingPointer:
         """``serving/current.json``: the live release, the serving file's SHA-256 and the model in use."""
         return ServingPointer.model_validate_json(self.s.serving_pointer.read_text())
+
+    def explain_key(self, loan_id: str, release: str | None) -> tuple[str, str, str]:
+        """The cache key of an explanation: the loan, the release (the live one by default) and the serving
+        file's SHA-256, so a new release or a changed file is never answered from the old explanation."""
+        ptr = self.snapshot_pointer()
+        return (loan_id, release or ptr.live_release, ptr.sha256)
+
+    def explain_cached(self, key: tuple[str, str, str]) -> dict | None:
+        if (hit := self._explain_cache.get(key)) is None:
+            return None
+        self._explain_cache.move_to_end(key)
+        return hit
+
+    def explain_store(self, key: tuple[str, str, str], body: dict) -> None:
+        self._explain_cache[key] = body
+        self._explain_cache.move_to_end(key)
+        while len(self._explain_cache) > EXPLAIN_CACHE_SIZE:
+            self._explain_cache.popitem(last=False)
 
     def _confirm_sig(self, expires: int, question: str, release: str) -> str:
         msg = f"{expires}\n{release}\n{question.strip()}".encode()

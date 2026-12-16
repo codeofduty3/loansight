@@ -75,6 +75,7 @@ from the serving file, never from the LLM.
 | `max_tokens` | 8,000, the gateway's `MAX_TOKENS` for every agent call | Reasoning models count their hidden reasoning in it: at 2,000, Gemini 4 Hydrogen used it all in 26 calls of its 60-question run in the provider comparison and returned no text |
 | Rewrites | 1 (`MAX_REWRITES`) | Then the template, which is always safe |
 | Response cache | Scoped by the serving file's SHA-256 | A repeated `/explain` at the same data costs no tokens ([Model configuration](#model-configuration-litellm)) |
+| Explanation cache | An answered `/explain` is kept in memory for the loan, release and serving file (`EXPLAIN_CACHE_SIZE`, 500, least recently asked dropped first). A template fallback is not kept | The app's page keeps the explanation within a browser session; this keeps it across refreshes and new tabs, with no model call and no data lookup. It lasts until the API restarts or a new serving file is switched in |
 
 | Proposal 5.5 | As built | Why |
 |---|---|---|
