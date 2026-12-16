@@ -263,7 +263,7 @@ The rules and the model produce the flags and their order. The agents explain th
 
 **LLM access.** LiteLLM maps the aliases `llm-small` and `llm-large` to a provider in `llm_config.yaml`: OpenAI `gpt-6-luna` by default, Groq's gpt-oss and then OpenRouter as fallbacks, and Anthropic models as a one-line change. Replies are cached per release, and each request has a time limit. All outputs are Pydantic models, for example `FlagExplanation{tier, reason, order_source, pd_calibrated, top_drivers[], narrative, driver_explanations[], caveats, template}`.
 
-**What the API returns.** `/ask` and `/explain` share one response shape: a `trace_id`, a `status` (`answered`, `fallback`, `needs_confirmation`, `refused` or `error`), the release, the answer, whether it is grounded, whether a fallback was used, warnings, token usage and cost, and latency. `/ask` adds the route, SQL and rows; `/explain` adds the explanation and its citations. A fallback is still a normal response, so the app always has something to show.
+**What the API returns.** `/ask` and `/explain` share one response shape: a `trace_id`, a `status` (`answered`, `fallback`, `needs_confirmation`, `needs_clarification`, `refused` or `error`), the release, the answer, whether it is grounded, whether a fallback was used, warnings, token usage and cost, and latency. `/ask` adds the route, SQL and rows; `/explain` adds the explanation and its citations. A fallback is still a normal response, so the app always has something to show.
 
 ## Guardrails and human review
 Duration: 2:00

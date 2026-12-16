@@ -10,6 +10,8 @@ release = ui.require_release()
 rel = release["release"]
 c = ui.client()
 HISTORY = "ask_history"  # [{"question", "release", "reply"}], oldest first
+MAX_TURNS = 5  # AskRequest.history takes at most this many earlier turns
+MAX_ANSWER_CHARS = 4000  # AskTurn.answer
 SUGGESTIONS = (
     "How many loans moved to tier 1 since the last release?",
     "Default rate by acquisition year at the latest complete release",
@@ -25,11 +27,28 @@ st.caption(
 history: list[dict] = st.session_state.setdefault(HISTORY, [])
 
 
+def conversation(entries: list[dict]) -> list[dict]:
+    """The earlier turns the API takes with a question: the latest that were not refused. A refusal
+    carries no data, and a refused question is not part of the conversation."""
+    turns = [
+        {
+            "question": e["question"],
+            "answer": (e["reply"].get("answer") or "")[:MAX_ANSWER_CHARS],
+            "release": e["release"],
+        }
+        for e in entries
+        if e["reply"].get("status") != "refused"
+    ]
+    return turns[-MAX_TURNS:]
+
+
 def ask(question: str, confirm_token: str | None = None, replace: int | None = None) -> None:
-    """Send a question (or a confirmed one) and keep the reply in the conversation."""
+    """Send a question (or a confirmed one) and keep the reply in the conversation. The earlier turns go
+    with it, so a follow-up can refer to them; a confirmed question's own turn is not sent."""
+    earlier = conversation(history if replace is None else history[:replace])
     with st.spinner("Working… (usually under 10 seconds)"):
         try:
-            reply = ui.fetch(c.ask, question, rel, confirm_token)
+            reply = ui.fetch(c.ask, question, rel, confirm_token, earlier)
         except APIError as exc:
             reply = {"status": "error", "answer": f"The question was not accepted: {exc.detail}"}
     entry = {"question": question, "release": rel, "reply": reply}

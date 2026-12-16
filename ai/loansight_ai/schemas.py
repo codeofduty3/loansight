@@ -46,8 +46,13 @@ class RouteDecision(BaseModel):
 
 
 class SQLPlan(BaseModel):
-    sql: str = Field(min_length=6, max_length=5000)
+    """The Portfolio Analyst's plan: one query, or, when the question is too vague to write one, a single
+    clarifying question and no SQL (status needs_clarification). An empty ``sql`` without a question
+    fails validation in the data service like any bad query, and is fed back for a retry."""
+
+    sql: str = Field(default="", max_length=5000)
     rationale: str = Field(default="", max_length=600)
+    clarifying_question: str | None = Field(default=None, max_length=300)
 
 
 class Narrative(BaseModel):

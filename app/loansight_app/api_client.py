@@ -142,6 +142,18 @@ class LoanSightClient:
     def explain(self, loan_id: str, release: str | None = None) -> dict:
         return self.post("/explain", {"loan_id": loan_id, "release": release}, timeout=AGENT_TIMEOUT)
 
-    def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
-        body = {"question": question, "release": release, "confirm_token": confirm_token}
+    def ask(
+        self,
+        question: str,
+        release: str | None = None,
+        confirm_token: str | None = None,
+        history: list[dict] | None = None,
+    ) -> dict:
+        """``history``: the earlier turns, each {question, answer, release}, oldest first."""
+        body = {
+            "question": question,
+            "release": release,
+            "confirm_token": confirm_token,
+            "history": history or [],
+        }
         return self.post("/ask", body, timeout=AGENT_TIMEOUT)

@@ -22,6 +22,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "DriverExplanation": r.DriverExplanation,
     "FlagExplanation": r.FlagExplanation,
     "ExplainResponse": r.ExplainResponse,
+    "AskTurn": r.AskTurn,
     "AskRequest": r.AskRequest,
     "AskResponse": r.AskResponse,
 }
@@ -181,6 +182,16 @@ def test_limits_from_the_spec_are_enforced():
         r.FlagExplanation.model_validate(
             FLAG | {"top_drivers": [{"feature": "dti", "contribution": 0.1}] * 4}
         )
+
+
+def test_ask_history_is_a_bounded_list_of_strict_turns():
+    turn = {"question": "tiers", "answer": "Tier 1 has 10 loans.", "release": "2026-06"}
+    assert r.AskRequest(question="more", history=[turn] * r.MAX_HISTORY_TURNS).history[0].answer
+    with pytest.raises(ValidationError):
+        r.AskRequest(question="more", history=[turn] * (r.MAX_HISTORY_TURNS + 1))
+    with pytest.raises(ValidationError):
+        r.AskTurn.model_validate(turn | {"rows": [[1]]})
+    assert r.AskRequest(question="a").model_dump(mode="json")["history"] == []
 
 
 def test_requests_reject_unknown_fields():

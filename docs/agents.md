@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14
+**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -14,6 +14,14 @@ question that contains a 12-digit number is taken as a loan ID and goes straight
 LLM call. Any other question goes to the router model, which returns `RouteDecision{route, confidence,
 reason}` from a fixed prompt (`ROUTER_SYSTEM` in [`prompts.py`](../ai/loansight_ai/agents/prompts.py)). The
 response's `route` field says which way the question went.
+
+**Conversation.** `POST /ask` takes the earlier turns in `history` (`AskTurn`: the question, the answer text shown
+for it, and its release; oldest first; at most 5, and a longer list is refused with 422). The router and the
+Portfolio Analyst read them as data after the question's own words, so "those loans", "the 5 states" or "the same
+release" resolve against the turn they refer to. The router sees the earlier turns the same way, so a follow-up is
+routed like the question it refers to. The Risk Explainer does not use them: it takes a loan ID. The server keeps
+no session: the app sends the history with every question. The app sends the latest turns that were not refused, so
+a refused question never reaches the agents as context. The loan-ID shortcut reads only the current question.
 
 | Route | When | Goes to | Model alias |
 |---|---|---|---|
@@ -77,9 +85,13 @@ server checks and runs it, and the LLM describes the rows. The SQL, columns and 
 answer, so the analyst can check them.
 
 1. `plan_sql`: `llm-large` with `analyst_system` (rules, the schema from MCP `schema_overview`, 3 examples, then
-   the release) and the question; it returns `SQLPlan{sql, rationale}`. The schema prompt is built once per
-   serving file and rebuilt when `run_sql` reports a new `data_version`. A release that isn't served is
-   answered with the list of served releases, and no SQL is written.
+   the release) and the question, with the earlier turns before it; it returns `SQLPlan{sql, rationale,
+   clarifying_question}`. The schema prompt is built once per serving file and rebuilt when `run_sql` reports a
+   new `data_version`. A release that isn't served is answered with the list of served releases, and no SQL is
+   written. A question too vague to query (rule 12: no population, metric or period that a default can fill) gets
+   a `clarifying_question` instead of SQL: the response is `status: needs_clarification`, its `answer` is that one
+   question, and no query runs. The analyst's defaults (the viewed release, the whole list, the default-rate
+   definition) are used, not asked about. The user's reply comes back with the question as an earlier turn.
 2. `run_sql`: MCP `run_sql` ([MCP tools](#mcp-tools)). An error goes back to `plan_sql` with the failed SQL
    and the message, up to 3 attempts in all. A query on a gold table ends here with
    `status: needs_confirmation`, the SQL and `estimated_rows`, and runs when the same question comes back
@@ -94,6 +106,7 @@ answer, so the analyst can check them.
 | Setting | Value | Why |
 |---|---|---|
 | Model alias | `llm-large` (SQL and narrative) | SQL over this schema needs the larger model |
+| Earlier turns | At most 5 (`MAX_HISTORY_TURNS`), each answer at most 4,000 characters; the app sends the latest 5 that were not refused | The prompt stays small; a follow-up needs the last exchange or two. The rows are not sent back, only the answer text, so a follow-up that needs the rows reruns the query |
 | SQL attempts | 3 (`MAX_SQL_ATTEMPTS`) | AI spec 8: most validator errors are fixed on the first retry |
 | `LOANSIGHT_SQL_MAX_ROWS` | 200 | `LIMIT` ≤ 200 (`openapi.yaml`, proposal 5.5); `truncated` says when it cut the result |
 | `LOANSIGHT_SQL_ROWS_TO_LLM` | 50 | Proposal 5.5: the narrative sees at most 50 rows; the app shows them all |

@@ -113,6 +113,58 @@ def test_ask_on_the_gold_tables_runs_once_confirmed(tmp_path, monkeypatch):
         assert expired["status"] == "needs_confirmation"
 
 
+def _ask_client(settings, scripts):
+    llm = FakeLLM(scripts)
+    svc = AIService(settings, llm=llm, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
+    return llm, TestClient(create_app(svc))
+
+
+def test_ask_follow_up_sends_the_earlier_turns(settings):
+    llm, client = _ask_client(
+        settings, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]}
+    )
+    history = [
+        {"question": "How many active loans are there by state?", "answer": "CA has 1200.", "release": LIVE}
+    ]
+    with client as c:
+        body = c.post(
+            "/ask",
+            json={"question": "And only for CA?", "release": LIVE, "history": history},
+        ).json()
+    AskResponse.model_validate(body)
+    assert (body["status"], body["route"]) == ("answered", "analyst")
+    assert "CA has 1200." in llm.calls["plan_sql"][0]["user"]
+
+
+def test_ask_that_is_too_vague_returns_a_clarifying_question(settings):
+    ask_back = SQLPlan(sql="", clarifying_question="Which release do you mean?")
+    llm, client = _ask_client(settings, {"route": [ANALYST], "plan_sql": [ask_back]})
+    with client as c:
+        r = c.post("/ask", json={"question": "How many?"})
+    body = r.json()
+    assert r.status_code == 200
+    AskResponse.model_validate(body)
+    question = "Which release do you mean?"
+    assert (body["status"], body["answer"], body["sql"]) == ("needs_clarification", question, None)
+    assert (body["rows"], body["citations"], body["confirm_token"]) == ([], [], None)
+    assert "row_count" not in body
+    assert "narrate" not in llm.calls
+
+
+def test_ask_history_limits(client):
+    turn = {"question": "tiers", "answer": "Tier 1 has 10 loans.", "release": LIVE}
+    assert client.post("/ask", json={"question": "more", "history": [turn] * 6}).status_code == 422
+    bad_turns = [
+        turn | {"sql": "SELECT 1"},  # extra fields are refused
+        turn | {"answer": "x" * 4001},
+        turn | {"release": "2026-05"},
+    ]
+    for bad in bad_turns:
+        r = client.post("/ask", json={"question": "more", "history": [bad]})
+        assert r.status_code == 422, bad
+    assert client.post("/ask", json={"question": "more", "history": [turn] * 5}).status_code == 200
+
+
 def test_ask_about_one_loan_returns_its_explanation(client):
     body = client.post("/ask", json={"question": f"Why is loan {MODEL_1} flagged?"}).json()
     AskResponse.model_validate(body)

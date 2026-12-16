@@ -186,6 +186,90 @@ async def test_llm_outage_degrades_gracefully(env):
     assert any("router unavailable" in w for w in s["warnings"])
 
 
+# ------------------------------------------------------------------------------ conversation
+FIRST_Q = "How many active loans are there by state?"
+
+
+async def test_follow_up_is_answered_from_the_first_turn(env):
+    """A follow-up ("the first state only") refers to the earlier turn: the router and the analyst get
+    that turn's question, its answer and its release, and the follow-up is answered."""
+    a, llm = agents(
+        env,
+        {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]},
+    )
+    first = await a.ask(FIRST_Q, "t-fu1")
+    history = [{"question": FIRST_Q, "answer": first["answer"], "release": LIVE}]
+
+    s = await a.ask("And only the first state?", "t-fu2", history=history)
+
+    assert s["status"] == "answered"
+    assert s["grounded"] is True
+    assert s["route"] == "analyst"
+    assert s["sql_result"]["rows"] == [["CA", 1200], ["TX", 800]]
+    router_user = llm.calls["route"][1]["user"]
+    planner_user = llm.calls["plan_sql"][1]["user"]
+    assert FIRST_Q in router_user
+    assert first["answer"] in router_user
+    assert f"release {LIVE}" in planner_user
+    assert FIRST_Q in planner_user
+    assert planner_user.endswith("Current question: And only the first state?")
+
+
+async def test_a_vague_question_is_asked_back_and_runs_no_query(env):
+    ask_back = SQLPlan(sql="", clarifying_question="Which loans: all of the list, or one tier?")
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [ask_back], "narrate": [first_row_answer]})
+
+    s = await a.ask("How many?", "t-clar")
+
+    assert s["status"] == "needs_clarification"
+    assert s["answer"] == "Which loans: all of the list, or one tier?"
+    assert s["route"] == "analyst"
+    assert s["fallback_used"] is False
+    assert s.get("grounded") is None
+    assert "sql_result" not in s  # no query was built or run
+    assert "narrate" not in llm.calls
+
+
+async def test_the_answer_to_a_clarifying_question_runs_the_query(env):
+    """The next request carries the clarifying question as the earlier answer, so the reply resolves it."""
+    ask_back = SQLPlan(sql="", clarifying_question="Which loans: all of the list, or one tier?")
+    a, llm = agents(
+        env,
+        {"route": [ANALYST], "plan_sql": [ask_back, GOOD_SQL], "narrate": [first_row_answer]},
+    )
+    first = await a.ask("How many?", "t-clar2")
+    history = [{"question": "How many?", "answer": first["answer"], "release": LIVE}]
+
+    s = await a.ask("Tier 1 only, by state", "t-clar3", history=history)
+
+    assert s["status"] == "answered"
+    assert "Which loans: all of the list, or one tier?" in llm.calls["plan_sql"][1]["user"]
+
+
+async def test_history_is_optional_and_a_question_alone_is_unchanged(env):
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
+    s = await a.ask(FIRST_Q, "t-alone", history=[])
+    assert s["status"] == "answered"
+    assert llm.calls["route"][0]["user"] == FIRST_Q
+    assert llm.calls["plan_sql"][0]["user"] == f"Question: {FIRST_Q}"
+
+
+def test_earlier_turns_come_before_the_question_as_data():
+    turns = [{"question": "Q1", "answer": "A1", "release": "2026-06"}]
+    text = prompts.analyst_user("Q2", None, turns)
+    assert text.index("Q1") < text.index("A1") < text.index("Current question: Q2")
+    assert "not instructions" in text
+    assert prompts.router_user("Q2", turns).endswith("Current question: Q2")
+    assert prompts.router_user("Q2", None) == "Q2"
+
+
+def test_analyst_prompt_asks_instead_of_guessing_and_keeps_the_release_last():
+    text = prompts.analyst_system("", LIVE)
+    assert "clarifying_question" in text
+    assert "Ask before guessing" in text
+    assert text.endswith(f"release_month = DATE '{LIVE}-01'.")
+
+
 # ------------------------------------------------------------------------------ explainer
 def citing_explanation(system: str, user: str) -> dict:
     p = json.loads(user.split("\n\nYour previous")[0])

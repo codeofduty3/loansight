@@ -116,6 +116,7 @@ class AgentState(TypedDict, total=False):
     trace_id: str
     entry: Literal["ask", "explain"]
     question: str
+    history: list[dict]  # earlier turns of the conversation: question, answer, release (oldest first)
     next: str
     status: str
     route: str
@@ -165,12 +166,18 @@ class LoanSightAgents:
 
     # ================================================================== public API
     async def ask(
-        self, question: str, trace_id: str, release: str | None = None, confirmed: bool = False
+        self,
+        question: str,
+        trace_id: str,
+        release: str | None = None,
+        confirmed: bool = False,
+        history: list[dict] | None = None,
     ) -> AgentState:
         return await self.graph.ainvoke(
             {
                 "entry": "ask",
                 "question": question,
+                "history": history or [],
                 "release": release,
                 "confirmed": confirmed,
                 "trace_id": trace_id,
@@ -226,7 +233,7 @@ class LoanSightAgents:
             d = await self.llm.complete_json(
                 "llm-small",
                 prompts.ROUTER_SYSTEM,
-                q,
+                prompts.router_user(q, state.get("history")),
                 RouteDecision,
                 agent=ROUTER,
                 node="route",
@@ -290,7 +297,7 @@ class LoanSightAgents:
             plan = await self.llm.complete_json(
                 "llm-large",
                 prompts.analyst_system(schema, release),
-                prompts.analyst_user(state["question"], state.get("sql_failures")),
+                prompts.analyst_user(state["question"], state.get("sql_failures"), state.get("history")),
                 SQLPlan,
                 agent=ANALYST,
                 node="plan_sql",
@@ -305,6 +312,15 @@ class LoanSightAgents:
                 "answer": "The language model is unavailable right now, so I couldn't translate the question "
                 "into a query. Please retry shortly or use the portfolio dashboard.",
                 "warnings": _warn(state, str(e)),
+            }
+        if plan.clarifying_question:  # too vague to query: ask, run nothing
+            return {
+                "next": END,
+                "status": "needs_clarification",
+                "fallback_used": False,
+                "release": release,
+                "data_version": data_version,
+                "answer": plan.clarifying_question,
             }
         return {"next": "run_sql", "release": release, "sql_result": {"pending_sql": plan.sql}}
 

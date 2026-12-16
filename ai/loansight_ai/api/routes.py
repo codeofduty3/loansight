@@ -68,7 +68,8 @@ async def _run_agent(svc: AIService, coro):
 @router.post("/ask", response_model=AskResponse, operation_id="ask")
 async def ask(body: AskRequest, request: Request, response: Response) -> AskResponse:
     """The router sends the question to the Portfolio Analyst (question -> SQL -> grounded answer) or the
-    Risk Explainer. Always one AskResponse; ``status`` says what happened."""
+    Risk Explainer. ``history`` gives the earlier turns, so a follow-up can refer to them. Always one
+    AskResponse; ``status`` says what happened."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
     release = body.release or svc.snapshot_pointer().live_release
@@ -80,7 +81,14 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
     )
     try:
         s = await _run_agent(
-            svc, svc.agents.ask(body.question, tid, release=body.release, confirmed=confirmed)
+            svc,
+            svc.agents.ask(
+                body.question,
+                tid,
+                release=body.release,
+                confirmed=confirmed,
+                history=[t.model_dump() for t in body.history],
+            ),
         )
     except TimeoutError:
         ms = _log("/ask", tid, t0, status="error", error="timeout")
