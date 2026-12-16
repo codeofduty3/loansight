@@ -56,7 +56,7 @@ to it. It reads the stored facts and never scores or flags a loan.
    ([How the Risk Explainer searches it](#guidance-index-rag)); at most 6 distinct passages.
 3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages; it returns
    `RiskExplanation{narrative, driver_explanations[{feature, explanation, citation_ids}], caveats,
-   confidence}`. The tier is explained in an item with `feature` `tier`. Each driver gets one sentence that
+   confidence}`. The tier is explained in an item with `feature` `tier`. Each fact appears once: the narrative gives the tier, rank and probability; the `tier` item gives the payment record; each driver item gives a fact no other item states (rules 2 and 5 of `EXPLAIN_SYSTEM`). Each driver gets one sentence that
    compares its value with the typical value on the list and says what its weight does to the odds of default, in percent. The LLM writes each sentence in its own words and copies the numbers exactly (rule 5 of `EXPLAIN_SYSTEM`).
 4. `check_explanation`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
    `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
