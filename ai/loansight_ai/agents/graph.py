@@ -710,8 +710,12 @@ def flag_explanation(state: AgentState) -> FlagExplanation:
 
 
 _FIRST_DRIVER = {
-    "increases_risk": "The largest push is {label}{place}, which raises the estimated probability of default.",
-    "decreases_risk": "The largest offset is {label}{place}, which lowers the estimated probability of default.",
+    "increases_risk": (
+        "The largest push is {label}{place}, which raises the estimated probability of default."
+    ),
+    "decreases_risk": (
+        "The largest offset is {label}{place}, which lowers the estimated probability of default."
+    ),
 }
 _LATER_DRIVER = {
     "increases_risk": "{label}{place} also raises it.",

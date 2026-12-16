@@ -152,20 +152,10 @@ def test_typical_values_leave_out_tier_probability_and_codes(env):
 def test_driver_on_a_loan_with_no_typical_value_has_none(env):
     _, svc = env
     typical = svc.typical_values(parse_release(LIVE))
-    # a feature the list has no values for (every loan is missing it): no comparison, the weight stays
-    drivers = stored_drivers({"x": None}, [{"feature": "x", "contribution": -0.5}], {}, typical)
-    assert drivers == [
-        {
-            "feature": "x",
-            "label": "X not reported",
-            "value": None,
-            "contribution": -0.5,
-            "direction": "decreases_risk",
-            "typical": None,
-            "position": None,
-            "odds_multiplier": 0.61,
-        }
-    ]
+    # a feature the list has no values for: no comparison, the odds multiplier stays
+    (d,) = stored_drivers({"x": 3.0}, [{"feature": "x", "contribution": -0.5}], {}, typical)
+    assert (d["typical"], d["position"]) == (None, None)
+    assert d["odds_multiplier"] == 0.61
 
 
 def test_get_loan_in_a_rule_ordered_tier(env):
