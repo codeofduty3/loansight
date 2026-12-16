@@ -270,6 +270,11 @@ with right:
                     tags.append(":orange-badge[Template explanation]")
                 st.markdown(" ".join(tags))
                 st.write(explanation.get("narrative") or answer.get("answer", ""))
+                drivers = explanation.get("driver_explanations") or []
+                if drivers:
+                    st.markdown("**Drivers**")
+                    for d in drivers:
+                        st.markdown(f"- {d['explanation']}")
                 for cite in answer.get("citations") or []:
                     st.caption(f"[{cite['doc']} · {cite['section_id']}]({cite['url']}) {cite['title']}")
 

@@ -101,3 +101,44 @@ def test_explainer_server_error_stays_in_its_panel():
     assert any("Explanation unavailable" in w.value for w in at.warning)
     assert not any("not responding" in e.value for e in at.error)
     assert "Risk Explainer" in [h.value for h in at.subheader]
+
+
+class ExplainerWithDrivers(FakeClient):
+    """An explanation whose narrative leaves the drivers out, as the explainer's narrative may."""
+
+    def explain(self, loan_id: str, release: str | None = None) -> dict:
+        self._log("explain", loan_id=loan_id, release=release)
+        return {
+            "status": "answered",
+            "confidence": "medium",
+            "grounded": True,
+            "fallback_used": False,
+            "answer": "",
+            "explanation": {
+                "narrative": "The loan is on the list because it is 4 months behind now.",
+                "driver_explanations": [
+                    {
+                        "feature": "since_late",
+                        "explanation": "Up to 5 payments behind: 1.13 times the odds.",
+                        "citation_ids": [],
+                    },
+                    {
+                        "feature": "orig_interest_rate",
+                        "explanation": "Rate at origination 7.625%.",
+                        "citation_ids": [],
+                    },
+                ],
+            },
+            "citations": [],
+        }
+
+
+def test_explanation_shows_each_driver_sentence(fake):
+    lid = loan_id(1, 1)
+    at = open_app(ExplainerWithDrivers(), page=PAGE, loan_id=lid)
+    at.button(key="ld_explain").click().run()
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown)
+    assert "**Drivers**" in text
+    assert "- Up to 5 payments behind: 1.13 times the odds." in text
+    assert "- Rate at origination 7.625%." in text
