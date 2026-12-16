@@ -264,3 +264,48 @@ def test_unknown_spec_is_refused(fitted):
         )
     with pytest.raises(ValueError, match="not design columns"):
         m.column_index({c: [] for c in m.CATEGORICAL}, ["min_score", "no_such_column"])
+
+
+def test_varying_drivers_leave_out_terms_constant_in_the_tier(fitted):
+    """A term that is the same for every loan in a tier is never one of that tier's drivers (#172)."""
+    model, _, _, held = fitted
+    df = held.copy()
+    df["tier"] = 1  # one tier: every term that is constant across these loans must be left out
+    cols = m.CONSTANT_TOL
+    z = model._z(df)
+    const = z.std(axis=0) <= cols
+    # a driver is left out only when every one of its columns is constant in the tier
+    constant_groups = {
+        g
+        for g in set(model.drivers)
+        if all(const[k] for k in range(len(model.drivers)) if model.drivers[k] == g and model.coef[k] != 0)
+    }
+    drivers = model.top_drivers(df, varying_in_tier=True)
+    for row in drivers:
+        assert not {d["feature"] for d in row} & constant_groups
+        assert all(d["contribution"] != 0.0 for d in row)  # never padded with a left-out term
+
+
+def test_varying_drivers_match_the_varying_contributions(fitted):
+    model, _, _, held = fitted
+    df = held.head(200).copy()
+    groups, c = model.varying_contributions(df)
+    got = model.top_drivers(df, varying_in_tier=True)
+    for i, row in enumerate(got):
+        order = np.argsort(-c[i], kind="stable")[:3]
+        want = [(groups[j], float(c[i, j])) for j in order if c[i, j] != 0.0]
+        assert [(d["feature"], d["contribution"]) for d in row] == want
+
+
+def test_varying_drivers_do_not_change_the_score(fitted):
+    model, _, _, held = fitted
+    df = held.head(200)
+    before = model.logit(df).copy()
+    model.top_drivers(df, varying_in_tier=True)
+    assert np.array_equal(before, model.logit(df))
+
+
+def test_a_single_loan_tier_has_no_varying_drivers(fitted):
+    model, _, _, held = fitted
+    one = held.head(1).copy()
+    assert model.top_drivers(one, varying_in_tier=True) == [[]]

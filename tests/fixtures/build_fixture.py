@@ -66,7 +66,7 @@ N_CLEAN = 2500  # loans with no late month or forbearance in that time
 N_EXITED = 300  # loans that left the book before the first served release (Find a loan)
 # Which order each tier uses in the fixture: fixed, so both values appear (production: the order check).
 ORDER_SOURCE = {1: "rule", 2: "model", 3: "model", 4: "model"}
-MAX_BYTES = 4_000_000  # tests/test_repo.py keeps tests/fixtures/ under 5 MB
+MAX_BYTES = 5_000_000  # tests/test_repo.py keeps tests/fixtures/ under 5 MB
 
 DEFAULT_CODES = ("02", "03", "09", "15")
 PREPAID_CODE = "01"

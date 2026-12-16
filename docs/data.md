@@ -1,6 +1,6 @@
 # Data
 
-**Owner:** Julio · **Written in issues:** D1–D7 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2; `design_check` added in U2, Dec 14, `SCHEMA_VERSION` 5) and `export_serving` built (D7, Dec 14 2026) — the first real serving file comes from the risk backfill
+**Owner:** Julio · **Written in issues:** D1–D7 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2; `design_check` added in U2, Dec 14, `SCHEMA_VERSION` 5; `top_drivers` ranks only terms that vary within the tier, `SCHEMA_VERSION` 7, #172) and `export_serving` built (D7, Dec 14 2026) — the first real serving file comes from the risk backfill
 
 Where the data comes from, how it moves through bronze, silver and gold, and the checks that stop a bad run.
 
@@ -298,7 +298,7 @@ One row per loan on the payment-trouble list at each served release: everything 
 | `tier` | int | 1–4 |
 | `tier_reason` | string | Why the loan is in its tier, in plain words |
 | `pd_calibrated` | decimal | Probability of default in the next 12 months; null when no model scored the release |
-| `top_drivers` | list of (feature, contribution) | The three largest coefficient × standardized value terms; positive raises the probability. Null when no model scored the release |
+| `top_drivers` | list of (feature, contribution) | The three largest coefficient × standardized value terms among those that vary within the loan's tier, so a term the same for every loan in the tier (for example `tier` in tier 1, `since_late` in tiers 1 and 2) is never a driver there; fewer than three when the tier has fewer varying terms. Positive raises the probability. Null when no model scored the release. Ranked this way from `SCHEMA_VERSION` 7 (#172); before, the top three included those terms |
 | `default_next_12m` | bool | Defaulted within 12 months of the release; null for the live release |
 | `outcome` | string | `defaulted`, `prepaid`, `other_exit` or `active` (from `loan_outcomes`); `active` for the live release, which has no `loan_outcomes` partition |
 | `outcome_status` | string | `so_far` while the 12-month window is open, `complete` after; `so_far` for the live release |
@@ -365,7 +365,7 @@ Says which serving file is live. `export_serving` writes it last, after the file
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | int | `SCHEMA_VERSION` in `schemas.py` when the file was built (now 5: version 2 was the one-list contract, 3 added the five `L_trouble_v2` snapshot columns to `listed_loans`, 4 added `watchlist.rule_rank_in_tier`, 5 added `design_check`); the API refuses any other |
+| `schema_version` | int | `SCHEMA_VERSION` in `schemas.py` when the file was built (now 7: version 2 was the one-list contract, 3 added the five `L_trouble_v2` snapshot columns to `listed_loans`, 4 added `watchlist.rule_rank_in_tier`, 5 added `design_check`, 6 added `queue_results`, built at export (#159), 7 changed what `top_drivers` ranks (#172)); the API refuses any other |
 | `live_release` | string | The live release, `YYYY-MM` |
 | `served_releases` | list of strings | Every release in the file, oldest first with no repeats, ending with `live_release`. The real file serves every quarter from `2022-03`; gaps are allowed so the fixture can serve three releases that include one with complete outcomes |
 | `path` | string | The serving file, relative to the folder that holds `serving/` (the bucket root in S3, `tests/fixtures/` for the fixture), for example `serving/2026-06/loansight.duckdb` |
@@ -376,7 +376,7 @@ Says which serving file is live. `export_serving` writes it last, after the file
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 7,
   "live_release": "2026-06",
   "served_releases": ["2025-12", "2026-03", "2026-06"],
   "path": "serving/2026-06/loansight.duckdb",

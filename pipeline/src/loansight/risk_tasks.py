@@ -233,6 +233,27 @@ def model_in_use(registry: pd.DataFrame | None) -> tuple[str, str] | None:
     return in_use
 
 
+def scoring_model(release: str, registry: pd.DataFrame | None) -> tuple[str, str] | None:
+    """(model_version, artifact_path) that scores ``release``: its own model when that was promoted.
+
+    When the release's own model is missing or was not promoted, the newest promoted model trained
+    on this release or an earlier one scores it (never a model from a later release). A model from
+    a later release did not exist when the release was scored, so using it would be a look-ahead.
+    """
+    if registry is None or registry.empty:
+        return None
+    own = registry[registry["model_version"] == f"{release}_r1"].sort_values("trained_at")
+    if not own.empty and bool(own.iloc[-1]["promoted"]):
+        return (str(own.iloc[-1]["model_version"]), str(own.iloc[-1]["artifact_path"]))
+    earlier = registry[
+        registry["model_version"].str.split("_").str[0].le(release) & registry["promoted"].astype(bool)
+    ]
+    if earlier.empty:
+        return None
+    last = earlier.sort_values("trained_at").iloc[-1]
+    return (str(last["model_version"]), str(last["artifact_path"]))
+
+
 def _load_model(cfg: Settings, artifact_path: str):
     from loansight_risk.model import Model
 
@@ -313,12 +334,12 @@ def run_retrain(release: str, cfg: Settings | None = None, *, force: bool = Fals
 
 
 def run_scores(release: str, cfg: Settings | None = None) -> dict[str, Any]:
-    """gold/loan_scores for the release, scored by the model in use."""
+    """gold/loan_scores for the release, scored by the model that scored it (see :func:`scoring_model`)."""
     from loansight_risk import retrain as rt
 
     cfg = cfg or get_settings()
     con = connect(cfg)
-    current = model_in_use(registry_df(con, cfg))
+    current = scoring_model(release, registry_df(con, cfg))
     if current is None:
         raise RuntimeError(f"no model in the registry: run retrain before scoring {release}")
     model = _load_model(cfg, current[1])

@@ -289,3 +289,58 @@ def test_performance_view_reads_an_empty_code_as_false(local_lake, tmp_path, mon
         (True, False, "2019Q1"),
         (False, True, "2019Q1"),
     ]
+
+
+# ------------------------------------------------------------- scoring model per release --
+
+
+def _promoted_registry():
+    return _registry(
+        [
+            ("2022-06-01", "2022-03_r1", True, "s3://b/models/2022-03_r1/"),
+            ("2022-09-01", "2022-06_r1", True, "s3://b/models/2022-06_r1/"),
+            ("2025-09-01", "2025-09_r1", True, "s3://b/models/2025-09_r1/"),
+            ("2025-12-01", "2025-12_r1", True, "s3://b/models/2025-12_r1/"),
+        ]
+    )
+
+
+def test_scoring_model_is_the_releases_own_model():
+    from loansight.risk_tasks import scoring_model
+
+    # 2025-09 is scored with 2025-09_r1 even though 2025-12_r1 is the newest model in use.
+    assert scoring_model("2025-09", _promoted_registry()) == ("2025-09_r1", "s3://b/models/2025-09_r1/")
+
+
+def test_scoring_model_2022_03_is_scored_with_its_own_model():
+    from loansight.risk_tasks import scoring_model
+
+    assert scoring_model("2022-03", _promoted_registry()) == ("2022-03_r1", "s3://b/models/2022-03_r1/")
+
+
+def test_scoring_model_falls_back_to_an_earlier_model_never_a_later_one():
+    from loansight.risk_tasks import scoring_model
+
+    registry = _registry(
+        [
+            ("2025-09-01", "2025-09_r1", True, "s3://b/models/2025-09_r1/"),
+            ("2025-12-01", "2025-12_r1", False, "s3://b/models/2025-12_r1/"),
+            ("2026-03-01", "2026-03_r1", True, "s3://b/models/2026-03_r1/"),
+        ]
+    )
+    # 2025-12 refit lost its champion check: the champion as of 2025-12 scores it, not 2026-03.
+    assert scoring_model("2025-12", registry) == ("2025-09_r1", "s3://b/models/2025-09_r1/")
+
+
+def test_scoring_model_none_when_no_earlier_model_was_promoted():
+    from loansight.risk_tasks import scoring_model
+
+    registry = _registry([("2025-12-01", "2025-12_r1", False, "s3://b/models/2025-12_r1/")])
+    assert scoring_model("2025-12", registry) is None
+
+
+def test_scoring_model_none_without_a_registry():
+    from loansight.risk_tasks import scoring_model
+
+    assert scoring_model("2025-09", None) is None
+    assert scoring_model("2025-09", _registry([])) is None

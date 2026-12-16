@@ -599,6 +599,7 @@ components:
         top_drivers:
           type: array
           maxItems: 3
+          description: Up to three terms that vary within the loan's tier (terms the same for the whole tier are left out; #172)
           items: {$ref: '#/components/schemas/Driver'}
 
     Outcome:
