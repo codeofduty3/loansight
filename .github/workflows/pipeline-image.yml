@@ -1,0 +1,55 @@
+name: Pipeline image
+
+# Builds the pipeline image (Airflow, Spark and the pipeline code, with its Compose file inside) and
+# pushes it to ECR loansight-pipeline as sha-<commit> and as the branch name (staging or main).
+# The processing instance runs the tag in /opt/loansight/pipeline/image-tag (infra/processing.tf).
+# Signs in to AWS through OIDC as loansight-ci-pipeline-push; skipped until the repository variable
+# AWS_PIPELINE_PUSH_ROLE_ARN is set (terraform output ci_pipeline_push_role_arn).
+
+on:
+  push:
+    branches: [main, staging]
+    paths:
+      - pipeline/**
+      - common/**
+      - ai/loansight_ai/**  # in the image for daily_run's rag_refresh (D7)
+      - risk/loansight_risk/**  # in the image for the D7 risk tasks
+      - .dockerignore
+      - .github/workflows/pipeline-image.yml
+  workflow_dispatch:
+
+concurrency:
+  group: pipeline-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  push:
+    name: Build and push loansight-pipeline
+    if: vars.AWS_PIPELINE_PUSH_ROLE_ARN != '' && (github.ref_name == 'staging' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PIPELINE_PUSH_ROLE_ARN }}
+          aws-region: us-east-1
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: pipeline/docker/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/loansight-pipeline:sha-${{ github.sha }}
+            ${{ steps.ecr.outputs.registry }}/loansight-pipeline:${{ github.ref_name }}
+          cache-from: type=gha,scope=pipeline
+          cache-to: type=gha,mode=max,scope=pipeline

@@ -1,0 +1,6 @@
+[core]
+    autostage = true
+    remote = loansight
+    analytics = false
+['remote "loansight"']
+    url = s3://damg7245-codeofduty3/loansight/dvc

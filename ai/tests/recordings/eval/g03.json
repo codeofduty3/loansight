@@ -1,0 +1,22 @@
+{
+  "route": [
+    {
+      "route": "analyst",
+      "confidence": 0.95,
+      "reason": "The question asks for counts of troubled loans by risk tier, which is answerable from the LoanSight data."
+    }
+  ],
+  "plan_sql": [
+    {
+      "sql": "SELECT tier, COUNT(*) AS troubled_loans FROM watchlist WHERE release_month = DATE '2026-06-01' GROUP BY tier ORDER BY tier",
+      "rationale": "Count payment\u2011trouble loans per tier for the current release"
+    }
+  ],
+  "narrate": [
+    {
+      "answer": "The watchlist shows 105 troubled loans in tier\u202f1, 237 in tier\u202f2, 64 in tier\u202f3, and 651 in tier\u202f4.",
+      "caveats": null,
+      "confidence": "high"
+    }
+  ]
+}

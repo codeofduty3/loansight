@@ -1,0 +1,97 @@
+# RAG corpus: the Fannie Mae sources the Risk Explainer may cite, one entry per guide or document.
+# URLs come from each guide's own table of contents. `doc` is the name a citation shows (openapi.yaml Citation.doc).
+# Selling Guide topics map model drivers to sections (agents/graph.py DRIVER_TOPICS); Servicing Guide topics are
+# the payment-trouble tiers: delinquency (tiers 1, 2 and 4), forbearance (tier 3) and workout options (proposal 5.5).
+sources:
+  - doc: Selling Guide
+    base_url: https://selling-guide.fanniemae.com
+    sections:
+      - id: B3-5.1-01
+        path: /sel/b3-5.1-01/general-requirements-credit-scores
+        topics: [credit_score]
+      - id: B3-5.1-02
+        path: /sel/b3-5.1-02/determining-credit-score-mortgage-loan
+        topics: [credit_score]
+      - id: B3-6-02
+        path: /sel/b3-6-02/debt-income-ratios
+        topics: [dti]
+      - id: B2-1.2-01
+        path: /sel/b2-1.2-01/loan-value-ltv-ratios
+        topics: [ltv]
+      - id: B7-1-01
+        path: /sel/b7-1-01/provision-mortgage-insurance
+        topics: [mortgage_insurance, ltv]
+      - id: B7-1-02
+        path: /sel/b7-1-02/mortgage-insurance-coverage-requirements
+        topics: [mortgage_insurance, ltv]
+      - id: B2-1.3-03
+        path: /sel/b2-1.3-03/cash-out-refinance-transactions
+        topics: [cash_out, loan_purpose]
+      - id: B2-1.3-02
+        path: /sel/b2-1.3-02/limited-cash-out-refinance-transactions
+        topics: [loan_purpose]
+      - id: B2-1.1-01
+        path: /sel/b2-1.1-01/occupancy-types
+        topics: [occupancy]
+      - id: B5-6-01
+        path: /sel/b5-6-01/homeready-mortgage-loan-and-borrower-eligibility
+        topics: [special_program, first_time_homebuyer]
+      - id: B5-2-02
+        path: /sel/b5-2-02/manufactured-housing-loan-eligibility
+        topics: [property_type]
+  - doc: Servicing Guide
+    base_url: https://servicing-guide.fanniemae.com
+    sections:
+      - id: A4-2.1-01
+        path: /svc/a4-2.1-01/preventing-defaults-and-managing-delinquencies
+        topics: [delinquency]
+      - id: D2-1-01
+        path: /svc/d2-1-01/determining-if-borrowers-mortgage-payment-imminent-default
+        topics: [delinquency]
+      - id: D2-2-02
+        path: /svc/d2-2-02/outbound-contact-attempt-requirements
+        topics: [delinquency]
+      - id: D2-3.1-01
+        path: /svc/d2-3.1-01/determining-appropriate-workout-option
+        topics: [workout]
+      - id: D2-3.2-01
+        path: /svc/d2-3.2-01/forbearance-plan
+        topics: [forbearance, workout]
+      - id: D2-3.2-02
+        path: /svc/d2-3.2-02/repayment-plan
+        topics: [workout]
+      - id: D2-3.2-04
+        path: /svc/d2-3.2-04/payment-deferral
+        topics: [workout, forbearance]
+      - id: D2-3.2-06
+        path: /svc/d2-3.2-06/fannie-mae-flex-modification
+        topics: [workout]
+  # Single-Family Loan Performance Dataset and CRT Glossary and File Layout (11/9/2026 edition), one chunk per
+  # field. Its site blocks scripts, so the PDF is saved by hand as rag/raw/<file> and isn't committed; citations
+  # link to `url` and the field's page. topics: field position -> topics; fields not listed have none.
+  - doc: Loan Performance Glossary
+    id: GLOSSARY
+    url: https://capitalmarkets.fanniemae.com/media/6931/display
+    file: glossary.pdf
+    topics:
+      20: [ltv]  # Original Loan to Value Ratio (LTV)
+      21: [ltv]  # Original Combined Loan to Value Ratio (CLTV)
+      23: [dti]  # Debt-To-Income (DTI)
+      24: [credit_score]  # Borrower Credit Score at Origination
+      25: [credit_score]  # Co-Borrower Credit Score at Origination
+      26: [first_time_homebuyer]  # First Time Home Buyer Indicator
+      27: [loan_purpose, cash_out]  # Loan Purpose
+      28: [property_type]  # Property Type
+      30: [occupancy]  # Occupancy Status
+      34: [mortgage_insurance]  # Mortgage Insurance Percentage
+      40: [delinquency]  # Current Loan Delinquency Status
+      41: [delinquency]  # Loan Payment History
+      42: [workout]  # Modification Flag
+      51: [delinquency]  # Last Paid Installment Date
+      73: [mortgage_insurance]  # Mortgage Insurance Type
+      79: [special_program]  # Special Eligibility Program
+      102: [forbearance, workout]  # Borrower Assistance Plan
+      106: [workout]  # Alternative Delinquency Resolution
+      107: [workout]  # Alternative Delinquency Resolution Count
+      108: [workout]  # Total Deferral Amount
+      109: [workout]  # Payment Deferral Modification Event Indicator

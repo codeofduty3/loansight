@@ -1,0 +1,685 @@
+"""LoanSight agent graph (LangGraph): router, Portfolio Analyst, Risk Explainer.
+
+    START ─┬─(entry=ask)──► guard_input ──► route ─┬─► plan_sql ◄──┐ (≤3 attempts, error fed back)
+           │                    │ blocked          │       │       │
+           │                    ▼                  │   run_sql ────┘
+           │                   END                 │       │ ok
+           │                                       │   narrate ◄──┐ (1 rewrite with problems)
+           │                                       │       │      │
+           │                                       │ check_narrative ─► END (answer | table-only fallback)
+           │                                       │
+           │                                       │
+           └─(entry=explain)─────────────────────────────────┐ │
+                                                load_loan ◄──┘─┘ (MCP get_loan: list, tier or score + drivers)
+                                                      │
+                                                  retrieve  (MCP search_guidance: the tier, then each driver)
+                                                      │
+                                                   explain ◄──┐ (1 rewrite with problems)
+                                                      │       │
+                                              check_explanation ─► END (answer | template fallback)
+
+The LLM proposes at three kinds of node (route, plan_sql, narrate/explain), always through the LiteLLM
+gateway. Everything else is deterministic: SQL validation and execution (MCP server), retrieval (index),
+grounding / citation / decision-language checks (guardrails). Flags, tiers, scores and drivers come
+from the pipeline's serving file; the agents never score or flag a loan. Every failure has a defined fallback.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from typing import Any, Literal, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from loansight_ai.agents import prompts
+from loansight_ai.agents.data_client import DataClient
+from loansight_ai.config import Settings
+from loansight_ai.guardrails.input_guard import check_input
+from loansight_ai.guardrails.output_guard import check_output
+from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
+from loansight_ai.responses import Citation, Driver, FlagExplanation
+from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
+from loansight_common.labels import OUTCOME_WINDOW_MONTHS
+from loansight_common.schemas import ServingPointer
+
+log = logging.getLogger(__name__)
+
+MAX_SQL_ATTEMPTS = 3
+MAX_REWRITES = 1
+# Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
+DOMAIN_FACTS = f"{OUTCOME_WINDOW_MONTHS}-month default window; 90+ days delinquent"
+LOAN_ID_RE = re.compile(r"\b\d{12}\b")
+# Agent names logged with every LLM call (llm_calls.agent)
+ROUTER, ANALYST, EXPLAINER = "router", "portfolio_analyst", "risk_explainer"
+# Loan facts shown to the explainer LLM and used as grounding evidence
+LOAN_FACTS = (
+    "loan_id",
+    "acquisition_quarter",
+    "property_state",
+    "credit_score",
+    "orig_ltv",
+    "dti",
+    "orig_interest_rate",
+    "orig_upb",
+    "loan_purpose",
+    "occupancy_status",
+    "property_type",
+    "loan_age",
+    "current_upb",
+    "current_interest_rate",
+    "months_delinquent_now",
+    "late_months_12m",
+    "months_since_last_late",
+    "in_forbearance_now",
+    "forbearance_6m",
+    "modified",
+    "outcome",
+    "outcome_status",
+)
+
+# Tier -> (retrieval topics, query phrase). Proposal 5.5: the payment-trouble list searches the Servicing
+# Guide for the tier (delinquency, forbearance, workout options); the query is built here, never by the LLM.
+# Tiers are those of docs/model.md 6.1.
+TIER_TOPICS: dict[int, tuple[list[str], str]] = {
+    1: (["delinquency", "workout"], "60 or more days delinquent, workout options"),
+    2: (["delinquency", "workout"], "30 days delinquent, workout options"),
+    3: (["forbearance", "workout"], "forbearance plan, workout options after forbearance"),
+    4: (["delinquency"], "borrower current after a recent delinquency, preventing default"),
+}
+
+# Driver -> (retrieval topics, query phrase). Value-specific phrases for categorical drivers.
+DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
+    "credit_score": (["credit_score"], "minimum credit score requirements"),
+    "dti": (["dti"], "maximum debt-to-income ratio requirements"),
+    "orig_ltv": (
+        ["ltv", "mortgage_insurance"],
+        "maximum loan-to-value ratio and mortgage insurance above 80% LTV",
+    ),
+    "mi_pct": (["mortgage_insurance"], "mortgage insurance coverage requirements"),
+    "loan_purpose": (
+        ["cash_out", "loan_purpose"],
+        {"C": "cash-out refinance eligibility requirements", "R": "limited cash-out refinance requirements"},
+    ),
+    "occupancy_status": (
+        ["occupancy"],
+        {"I": "investment property occupancy requirements", "S": "second home occupancy requirements"},
+    ),
+    "property_type": (["property_type"], {"MH": "manufactured housing loan eligibility"}),
+    "special_eligibility": (["special_program"], {"H": "HomeReady mortgage eligibility"}),
+    "first_time_homebuyer": (["first_time_homebuyer"], {"Y": "first-time homebuyer requirements"}),
+}
+
+
+class AgentState(TypedDict, total=False):
+    trace_id: str
+    entry: Literal["ask", "explain"]
+    question: str
+    next: str
+    status: str
+    route: str
+    answer: str
+    warnings: list[str]
+    fallback_used: bool
+    grounded: bool | None
+    # analyst
+    confirmed: bool  # the user confirmed a query on the gold tables (the full tables in S3)
+    estimated_rows: int | None  # with status needs_confirmation: EXPLAIN's estimate of the rows read
+    sql_failures: list[dict]
+    sql_result: dict
+    data_version: str
+    narrate_problems: list[str]
+    narrate_rewrites: int
+    # explainer
+    release: str | None  # requested release (None: the live one); then the release that answered
+    lookup_error: str  # get_loan's error_code when the loan can't be explained at that release
+    facts: dict | None
+    loan_id: str | None
+    loan: dict | None
+    flag: dict | None
+    passages: list[dict]
+    explanation: dict | None  # RiskExplanation fields: narrative, driver_explanations, caveats
+    template: bool
+    confidence: str | None  # the answering LLM's own grade; low sets needs_review (openapi.yaml)
+    explain_problems: list[str]
+    explain_rewrites: int
+
+
+def _warn(state: AgentState, msg: str) -> list[str]:
+    return [*state.get("warnings", []), msg]
+
+
+def _pct(x: float | None) -> str:
+    return "n/a" if x is None else f"{100 * x:.1f}%"
+
+
+class LoanSightAgents:
+    def __init__(self, settings: Settings, llm: LLMClient, data: DataClient):
+        self.s = settings
+        self.llm = llm
+        self.data = data
+        # (data_version, live_release, served_releases, schema text)
+        self._schema: tuple[str, str, list[str], str] | None = None
+        self.graph = self._build()
+
+    # ================================================================== public API
+    async def ask(
+        self, question: str, trace_id: str, release: str | None = None, confirmed: bool = False
+    ) -> AgentState:
+        return await self.graph.ainvoke(
+            {
+                "entry": "ask",
+                "question": question,
+                "release": release,
+                "confirmed": confirmed,
+                "trace_id": trace_id,
+                "warnings": [],
+            }
+        )
+
+    async def explain(self, trace_id: str, loan_id: str, release: str | None = None) -> AgentState:
+        return await self.graph.ainvoke(
+            {
+                "entry": "explain",
+                "loan_id": loan_id,
+                "release": release,
+                "trace_id": trace_id,
+                "route": "explainer",
+                "warnings": [],
+            }
+        )
+
+    async def template_explanation(
+        self, trace_id: str, loan_id: str, release: str | None, warning: str
+    ) -> AgentState:
+        """The template explanation alone, without the LLM: the answer for an ``/explain`` that ran out
+        of time. A loan that can't be explained ends as in ``load_loan``."""
+        state: AgentState = {
+            "entry": "explain",
+            "loan_id": loan_id,
+            "release": release,
+            "trace_id": trace_id,
+            "route": "explainer",
+            "warnings": [warning],
+        }
+        state |= await self.load_loan(state)
+        if not state.get("flag"):
+            return state
+        return {**state, **self._template_explanation(state)}
+
+    def mermaid(self) -> str:
+        return self.graph.get_graph().draw_mermaid()
+
+    # ================================================================== shared nodes
+    async def guard_input(self, state: AgentState) -> AgentState:
+        r = check_input(state["question"], self.s.max_question_chars)
+        if not r.allowed:
+            return {"next": END, "status": "refused", "route": "guardrail", "answer": r.message}
+        return {"next": "route", "question": r.text}
+
+    async def route(self, state: AgentState) -> AgentState:
+        q = state["question"]
+        if m := LOAN_ID_RE.search(q):  # names a loan: straight to the Risk Explainer, no router call
+            return {"next": "load_loan", "route": "explainer", "loan_id": m.group(0)}
+        try:
+            d = await self.llm.complete_json(
+                "llm-small",
+                prompts.ROUTER_SYSTEM,
+                q,
+                RouteDecision,
+                agent=ROUTER,
+                node="route",
+                trace_id=state["trace_id"],
+            )
+        except LLMUnavailable as e:
+            return {
+                "next": "plan_sql",
+                "route": "analyst",
+                "warnings": _warn(state, f"router unavailable ({e}); treated as a data question"),
+            }
+        if d.route == "out_of_scope":
+            return {
+                "next": END,
+                "route": "out_of_scope",
+                "status": "refused",
+                "answer": "I can answer questions about the LoanSight loan portfolio "
+                "(the payment-trouble list, tiers, default rates, comparisons) and explain why a "
+                "specific loan is listed, by its loan ID. "
+                "That request is outside what I can help with.",
+            }
+        if d.confidence < self.s.router_min_confidence:
+            state_w = _warn(state, f"low routing confidence ({d.confidence:.2f})")
+        else:
+            state_w = state.get("warnings", [])
+        nxt = "plan_sql" if d.route == "analyst" else "load_loan"
+        return {"next": nxt, "route": d.route, "warnings": state_w}
+
+    # ================================================================== Portfolio Analyst
+    def _serving_sha(self) -> str | None:
+        """The SHA-256 in ``serving/current.json``: it changes when a new release is switched in."""
+        try:
+            return ServingPointer.model_validate_json(self.s.serving_pointer.read_text()).sha256
+        except (OSError, ValueError):
+            return None
+
+    async def _schema_text(self) -> tuple[str, str, list[str], str]:
+        sha = self._serving_sha()
+        if self._schema is None or (sha is not None and sha != self._schema[0]):
+            ov = await self.data.call("schema_overview")
+            if not ov.get("ok"):
+                raise RuntimeError(f"schema_overview failed: {ov.get('error_code')}: {ov.get('error')}")
+            self._schema = (
+                ov["data_version"],
+                ov["live_release"],
+                ov["served_releases"],
+                prompts.schema_text(ov),
+            )
+        return self._schema
+
+    async def plan_sql(self, state: AgentState) -> AgentState:
+        data_version, live_release, served, schema = await self._schema_text()
+        release = state.get("release") or live_release
+        if release not in served:
+            return {
+                "next": END,
+                "status": "answered",
+                "answer": f"Release {release} is not served; served releases: {', '.join(served)}.",
+            }
+        try:
+            plan = await self.llm.complete_json(
+                "llm-large",
+                prompts.analyst_system(schema, release),
+                prompts.analyst_user(state["question"], state.get("sql_failures")),
+                SQLPlan,
+                agent=ANALYST,
+                node="plan_sql",
+                trace_id=state["trace_id"],
+                cache_scope=data_version,
+            )
+        except LLMUnavailable as e:
+            return {
+                "next": END,
+                "status": "fallback",
+                "fallback_used": True,
+                "answer": "The language model is unavailable right now, so I couldn't translate the question "
+                "into a query. Please retry shortly or use the portfolio dashboard.",
+                "warnings": _warn(state, str(e)),
+            }
+        return {"next": "run_sql", "release": release, "sql_result": {"pending_sql": plan.sql}}
+
+    async def run_sql(self, state: AgentState) -> AgentState:
+        sql = state["sql_result"]["pending_sql"]
+        res = await self.data.call(
+            "run_sql", sql=sql, confirmed=state.get("confirmed", False), trace_id=state["trace_id"]
+        )
+        if res.get("data_version") and self._schema and res["data_version"] != self._schema[0]:
+            self._schema = None  # snapshot refreshed: rebuild the schema prompt next time
+        if res.get("ok"):
+            return {"next": "narrate", "sql_result": res, "data_version": res.get("data_version")}
+        if res.get("error_code") == "needs_confirmation":
+            n = res.get("estimated_rows")
+            about = f"about {n:,} rows" if n is not None else "an unknown number of rows"
+            return {
+                "next": END,
+                "status": "needs_confirmation",
+                "fallback_used": False,
+                "sql_result": {"sql_executed": res.get("sql_executed") or sql},
+                "estimated_rows": n,
+                "data_version": res.get("data_version"),
+                "answer": f"This query reads the full loan tables in S3 ({about}), which takes longer "
+                "than the serving file. Send the same question again with the confirm token to run it.",
+            }
+        failures = [
+            *state.get("sql_failures", []),
+            {
+                "sql": res.get("sql_executed") or sql,
+                "error_code": res.get("error_code"),
+                "error": res.get("error"),
+            },
+        ]
+        if len(failures) < MAX_SQL_ATTEMPTS and res.get("error_code") not in (
+            "mcp_unavailable",
+            "tool_timeout",
+        ):
+            return {"next": "plan_sql", "sql_failures": failures}
+        last = failures[-1]
+        return {
+            "next": END,
+            "status": "error",
+            "fallback_used": True,
+            "sql_failures": failures,
+            "sql_result": {"sql_executed": last["sql"]},
+            "data_version": res.get("data_version"),
+            "answer": f"I couldn't produce a valid query for this question after {len(failures)} attempts "
+            f"(last error: {last['error_code']}: {last['error']}). The last SQL tried is shown "
+            f"for manual review.",
+        }
+
+    async def narrate(self, state: AgentState) -> AgentState:
+        r = state["sql_result"]
+        rows = r["rows"][: self.s.sql_rows_to_llm]
+        try:
+            n = await self.llm.complete_json(
+                "llm-large",
+                prompts.NARRATE_SYSTEM,
+                prompts.narrate_user(
+                    state["question"],
+                    r["sql_executed"],
+                    r["columns"],
+                    rows,
+                    r["row_count"],
+                    r["truncated"],
+                    state.get("narrate_problems"),
+                ),
+                Narrative,
+                agent=ANALYST,
+                node="narrate",
+                trace_id=state["trace_id"],
+                cache_scope=r.get("data_version") or "",
+            )
+        except LLMUnavailable as e:
+            return {
+                "next": END,
+                "status": "fallback",
+                "fallback_used": True,
+                "grounded": None,
+                "confidence": None,
+                "answer": "Query results are below; the summary is unavailable because the language model "
+                "could not be reached.",
+                "warnings": _warn(state, str(e)),
+            }
+        text = n.answer + (f" {n.caveats}" if n.caveats else "")
+        return {"next": "check_narrative", "answer": text, "confidence": n.confidence}
+
+    async def check_narrative(self, state: AgentState) -> AgentState:
+        r = state["sql_result"]
+        # The SQL counts as evidence: the narrator sees it, and its numbers (the release month, a DTI
+        # threshold) say what was asked. Without it nearly every answer naming the release was rewritten.
+        evidence = [
+            r["rows"][: self.s.sql_rows_to_llm],
+            state["question"],
+            r["row_count"],
+            r["sql_executed"],
+            DOMAIN_FACTS,
+        ]
+        chk = check_output(state["answer"], evidence)
+        if chk.ok:
+            return {"next": END, "status": "answered", "grounded": True}
+        if state.get("narrate_rewrites", 0) < MAX_REWRITES:
+            return {
+                "next": "narrate",
+                "narrate_problems": chk.problems,
+                "narrate_rewrites": state.get("narrate_rewrites", 0) + 1,
+            }
+        return {
+            "next": END,
+            "status": "fallback",
+            "fallback_used": True,
+            "grounded": False,
+            "confidence": None,
+            "answer": "Query results are below. The generated summary was withheld because it failed the "
+            "grounding check.",
+            "warnings": _warn(state, "; ".join(chk.problems)),
+        }
+
+    # ================================================================== Risk Explainer
+    async def load_loan(self, state: AgentState) -> AgentState:
+        """The loan's facts and why it is listed (MCP get_loan, from the serving file). No scoring here."""
+        loan_id = state.get("loan_id")
+        if not loan_id:
+            return {
+                "next": END,
+                "status": "answered",
+                "answer": "To explain a loan's risk I need its 12-digit loan ID, for example "
+                "'explain loan 100000012345'.",
+            }
+        res = await self.data.call(
+            "get_loan", loan_id=loan_id, release=state.get("release"), trace_id=state["trace_id"]
+        )
+        if not res.get("ok"):
+            known = res.get("error_code") in ("not_found", "not_listed", "release_not_served")
+            return {
+                "next": END,
+                "status": "answered" if known else "error",
+                "lookup_error": res.get("error_code"),
+                "answer": res.get("error", "loan lookup failed"),
+            }
+        loan, listing = res["loan"], res.get("listing") or {}
+        flag = {
+            "release": res["release"],
+            "rank": listing.get("rank"),
+            "tier": loan.get("tier"),
+            "rank_in_tier": listing.get("rank_in_tier"),
+            "order_source": listing.get("order_source"),
+            "reason": listing.get("reason"),
+            "tier_reason": loan.get("tier_reason"),
+            "pd_calibrated": loan.get("pd_calibrated"),
+            "drivers": res["drivers"],
+        }
+        code_text = res.get("code_text", {})
+        facts = {k: (f"{code_text[k]} ({loan[k]})" if k in code_text else loan.get(k)) for k in LOAN_FACTS}
+        return {
+            "next": "retrieve",
+            "release": res["release"],
+            "loan": loan,
+            "flag": flag,
+            "facts": facts,
+            "data_version": res.get("data_version"),
+        }
+
+    async def retrieve(self, state: AgentState) -> AgentState:
+        drivers = state["flag"]["drivers"][:4]
+        calls = []
+        if tier := TIER_TOPICS.get(state["flag"]["tier"]):
+            topics, phrase = tier
+            calls.append(
+                self.data.call(
+                    "search_guidance", query=phrase, k=3, topics=topics, trace_id=state["trace_id"]
+                )
+            )
+        for d in drivers:
+            spec = DRIVER_TOPICS.get(d["feature"])
+            if not spec:
+                continue
+            topics, phrase = spec
+            if isinstance(phrase, dict):
+                phrase = phrase.get(str(d.get("value")))
+            if phrase:
+                calls.append(
+                    self.data.call(
+                        "search_guidance", query=phrase, k=2, topics=topics, trace_id=state["trace_id"]
+                    )
+                )
+        if not calls:
+            return {"next": "explain", "passages": []}
+        results = await asyncio.gather(*calls)
+        passages, seen, warnings = [], set(), state.get("warnings", [])
+        for r in results:
+            if not r.get("ok"):
+                warnings = [
+                    *warnings,
+                    f"guidance retrieval unavailable ({r.get('error_code')}); explanation has no citations",
+                ]
+                continue
+            for c in r["chunks"]:
+                if c["chunk_id"] not in seen:
+                    seen.add(c["chunk_id"])
+                    passages.append(c)
+        return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
+
+    async def explain_node(self, state: AgentState) -> AgentState:
+        fl = state["flag"]
+        try:
+            ex = await self.llm.complete_json(
+                "llm-small",
+                prompts.EXPLAIN_SYSTEM,
+                prompts.explain_user(
+                    state["facts"],
+                    fl,
+                    fl["drivers"],
+                    state.get("passages", []),
+                    state.get("explain_problems"),
+                ),
+                RiskExplanation,
+                agent=EXPLAINER,
+                node="explain",
+                trace_id=state["trace_id"],
+                cache_scope=state.get("data_version") or "",
+            )
+        except LLMUnavailable as e:
+            return {**self._template_explanation(state), "warnings": _warn(state, str(e))}
+        return {"next": "check_explanation", "explanation": ex.model_dump()}
+
+    async def check_explanation(self, state: AgentState) -> AgentState:
+        ex = RiskExplanation.model_validate(state["explanation"])
+        text = " ".join([ex.narrative, *(d.explanation for d in ex.driver_explanations), ex.caveats or ""])
+        fl = state["flag"]
+        passages = state.get("passages", [])
+        evidence = [
+            state["facts"],
+            {k: fl.get(k) for k in prompts.FLAG_FIELDS},
+            fl["drivers"],
+            [p["text"] for p in passages],
+            DOMAIN_FACTS,
+        ]
+        cited = [c for d in ex.driver_explanations for c in d.citation_ids]
+        chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
+        if chk.ok:
+            return {
+                "next": END,
+                "status": "answered",
+                "grounded": True,
+                "template": False,
+                "confidence": ex.confidence,
+                "answer": ex.narrative,
+            }
+        if state.get("explain_rewrites", 0) < MAX_REWRITES:
+            return {
+                "next": "explain",
+                "explain_problems": chk.problems,
+                "explain_rewrites": state.get("explain_rewrites", 0) + 1,
+            }
+        return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(chk.problems))}
+
+    def _template_explanation(self, state: AgentState) -> AgentState:
+        """Built only from the loan's facts in the serving file (proposal 5.5): the rule and tier, its place
+        in the tier, and the stored probability and top 3 drivers in plain words when a model scored it.
+        No narrative is generated, so ``grounded`` is null."""
+        fl = state["flag"]
+        order = "the model's probability" if fl["order_source"] == "model" else "the payment rules"
+        narrative = (
+            f"Loan {state['loan_id']} is on the payment-trouble list at release {fl['release']}, "
+            f"tier {fl['tier']} of 4: {fl['tier_reason'] or fl['reason']}. It is number "
+            f"{fl['rank_in_tier']} in its tier, which is ordered by {order}."
+        )
+        drivers = []
+        if fl["pd_calibrated"] is not None:
+            narrative += (
+                f" Its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
+                f"{_pct(fl['pd_calibrated'])}."
+            )
+            for d in fl["drivers"][:3]:
+                verb = "raises" if d["direction"] == "increases_risk" else "lowers"
+                drivers.append(
+                    {
+                        "feature": d["feature"],
+                        "explanation": f"{d['label']} {verb} the estimated probability of default.",
+                    }
+                )
+        return {
+            "next": END,
+            "status": "fallback",
+            "fallback_used": True,
+            "grounded": None,
+            "template": True,
+            "explanation": {
+                "narrative": narrative,
+                "driver_explanations": drivers,
+                "caveats": "Template explanation: the narrative generator was unavailable or failed "
+                "validation.",
+            },
+            "answer": narrative,
+        }
+
+    # ================================================================== graph
+    def _build(self):
+        g = StateGraph(AgentState)
+        nodes = {
+            "guard_input": self.guard_input,
+            "route": self.route,
+            "plan_sql": self.plan_sql,
+            "run_sql": self.run_sql,
+            "narrate": self.narrate,
+            "check_narrative": self.check_narrative,
+            "load_loan": self.load_loan,
+            "retrieve": self.retrieve,
+            "explain": self.explain_node,
+            "check_explanation": self.check_explanation,
+        }
+        for name, fn in nodes.items():
+            g.add_node(name, fn)
+        g.add_conditional_edges(
+            START,
+            lambda s: "load_loan" if s.get("entry") == "explain" else "guard_input",
+            ["load_loan", "guard_input"],
+        )
+        routes: dict[str, list[str]] = {
+            "guard_input": ["route", END],
+            "route": ["plan_sql", "load_loan", END],
+            "plan_sql": ["run_sql", END],
+            "run_sql": ["narrate", "plan_sql", END],
+            "narrate": ["check_narrative", END],
+            "check_narrative": ["narrate", END],
+            "load_loan": ["retrieve", END],
+            "retrieve": ["explain"],
+            "explain": ["check_explanation", END],
+            "check_explanation": ["explain", END],
+        }
+        for src, targets in routes.items():
+            g.add_conditional_edges(src, _next, targets)
+        return g.compile()
+
+
+def _next(state: AgentState) -> Any:
+    return state.get("next", END)
+
+
+def flag_explanation(state: AgentState) -> FlagExplanation:
+    """The ``FlagExplanation`` of an explained loan: facts from the serving file, narrative from the LLM
+    or the template. A release is identified by its data-as-of month, so ``data_as_of`` is the release."""
+    fl, ex = state["flag"], state["explanation"]
+    return FlagExplanation(
+        loan_id=state["loan_id"],
+        release=fl["release"],
+        data_as_of=fl["release"],
+        tier=fl["tier"],
+        reason=fl["tier_reason"] or fl["reason"],
+        order_source=fl["order_source"],
+        pd_calibrated=fl["pd_calibrated"],
+        top_drivers=[
+            Driver(feature=d["feature"], label=d["label"], contribution=d["contribution"])
+            for d in fl["drivers"][:3]
+        ],
+        narrative=ex["narrative"],
+        driver_explanations=ex["driver_explanations"],
+        caveats=ex.get("caveats"),
+        template=state["template"],
+    )
+
+
+def citations(state: AgentState) -> list[Citation]:
+    """The retrieved passages the explanation cites, in retrieval order."""
+    cited = {c for d in state["explanation"]["driver_explanations"] for c in d.get("citation_ids", [])}
+    return [
+        Citation(
+            chunk_id=p["chunk_id"],
+            doc=p["doc"],
+            section_id=p["section_id"],
+            title=p["title"],
+            url=p["url"],
+            page=p.get("page"),
+        )
+        for p in state.get("passages", [])
+        if p["chunk_id"] in cited
+    ]

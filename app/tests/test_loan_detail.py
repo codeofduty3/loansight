@@ -1,0 +1,83 @@
+from conftest import ANALYST, HOME, open_app
+from fake_api import GONE, UNLISTED, loan_id
+from streamlit.testing.v1 import AppTest
+
+PAGE = "app_pages/loan_detail.py"
+
+
+def test_asks_for_a_loan_when_none_is_picked(fake):
+    at = open_app(fake, page=PAGE)
+    assert not at.exception
+    assert "Find a loan" in at.info[0].value
+
+
+def test_listed_loan_shows_why_it_is_flagged(fake):
+    at = open_app(fake, page=PAGE, loan_id=loan_id(1, 1))
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown)
+    assert "Payment-trouble list" in text
+    assert "Tier 1" in text
+    assert "60 days late now" in text
+    assert "1 of 6" in text  # rank in tier
+    assert at.query_params["loan_id"] == loan_id(1, 1)
+    assert at.subheader[0].value == "Why it is flagged"
+
+
+def test_review_from_loan_detail(fake):
+    lid = loan_id(1, 1)
+    at = open_app(fake, page=PAGE, loan_id=lid)
+    at.button(key=f"ld_2026-06_{lid}_confirm").click().run()
+    assert not at.exception
+    assert fake.last("review")["loan_id"] == lid
+    assert "Confirmed** by analyst@example.com" in " ".join(m.value for m in at.markdown)
+
+
+def test_no_review_step_outside_the_queue(fake):
+    at = open_app(fake, page=PAGE, loan_id=loan_id(1, 5))  # in tier 1, past the queue
+    assert not at.exception
+    assert not [b for b in at.button if b.key and b.key.endswith("_confirm")]
+
+
+def test_unknown_loan(fake):
+    at = open_app(fake, page=PAGE, loan_id="9999")
+    assert not at.exception
+    assert "acquired by Fannie Mae from 2019 Q1 onward" in at.error[0].value
+
+
+def test_loan_no_longer_active(fake):
+    at = open_app(fake, page=PAGE, loan_id=GONE)
+    assert not at.exception
+    assert "Not active at June 2026: paid off in May 2026" in at.warning[0].value
+    assert "March 2026" in at.warning[0].value
+
+
+def test_loan_on_no_list(fake):
+    at = open_app(fake, page=PAGE, loan_id=UNLISTED)
+    assert not at.exception
+    assert "Not on the payment-trouble list" in at.info[0].value
+    assert at.subheader[0].value == "Where it stands"
+
+
+def test_explain_this_flag(fake):
+    lid = loan_id(1, 1)
+    at = open_app(fake, page=PAGE, loan_id=lid)
+    at.button(key="ld_explain").click().run()
+    assert not at.exception
+    assert fake.last("explain") == {"loan_id": lid, "release": "2026-06"}
+    assert "Template explanation" in " ".join(m.value for m in at.markdown)
+
+
+def test_a_loan_link_opens_in_a_new_session_at_its_release(fake):
+    """What a Loan ID link does: a new tab on loan?loan_id=…&release=…."""
+    at = AppTest.from_file(HOME, default_timeout=30)
+    at.secrets["api_url"] = "http://127.0.0.1:9"
+    at.secrets["api_key"] = "test"
+    at.user = {"email": ANALYST}
+    at.session_state["_api_client"] = fake
+    at.query_params["loan_id"] = loan_id(2, 1)
+    at.query_params["release"] = "2026-03"
+    at.run()
+    at.switch_page(PAGE).run()
+    assert not at.exception
+    assert at.sidebar.selectbox(key="release").value == "2026-03"
+    assert fake.last("loan") == {"loan_id": loan_id(2, 1), "release": "2026-03"}

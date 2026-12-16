@@ -29,8 +29,7 @@ data/
 logs/
 # DuckDB spill files from notebook runs
 .tmp/
-# Small, script-built test fixtures are the exception (see tests/fixtures/README.md)
-!tests/fixtures/**
+# The serving fixture is real loan data too: DVC tracks it (tests/fixtures/README.md)
 
 # Terraform
 .terraform/

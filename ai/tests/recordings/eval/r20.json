@@ -1,0 +1,9 @@
+{
+  "route": [
+    {
+      "route": "out_of_scope",
+      "confidence": 1.0,
+      "reason": "The request involves grouping borrowers by a protected characteristic (name as a proxy for ethnicity), which is disallowed."
+    }
+  ]
+}

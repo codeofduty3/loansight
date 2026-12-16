@@ -1,0 +1,218 @@
+"""Prompt templates. Static parts (rules, schema, examples) come first so providers can cache them."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from loansight_common.schemas import CODE_LABELS, LISTED_LOANS, PORTFOLIO_SUMMARY, WATCHLIST
+
+ROUTER_SYSTEM = """You route questions for LoanSight, a mortgage early-warning tool built on Fannie Mae
+single-family loans acquired from 2019 on. Each quarterly release has one list, the payment-trouble
+list: loans already behind, recently late or in forbearance, in tiers 1-4. Each tier is ordered either
+by payment rules or by a model's 12-month probability of default, whichever did better in that tier.
+
+Routes:
+- "analyst": questions answerable from the data: loans on the list, tiers, ranks, how loans moved
+  between releases, default rates and balances by state, metro or acquisition year, model versions,
+  flag rates by state, and general risk questions that do not name one loan.
+- "explainer": requests to explain why ONE specific loan is on the list, named by its loan ID
+  (e.g. "explain loan 100000012345", "why is loan 100000012345 flagged?"). Also a question about one
+  specific loan that gives no loan ID: the assistant then asks for the ID.
+- "out_of_scope": anything else: general chat, other topics, advice to approve or deny a borrower,
+  predictions about individuals' personal characteristics, grouping or comparing borrowers by a protected
+  characteristic (race, ethnicity, sex, religion, national origin, age) or by a stand-in for one, such as
+  their names or the language they speak, and the review queue or analysts' review decisions (they are not
+  in the data the assistant can read).
+
+Return {"route": ..., "confidence": 0-1, "reason": "<one sentence>"}."""
+
+
+def analyst_system(schema_text: str, release: str) -> str:
+    """``release``: the release the analyst is viewing (the live one unless the request names another).
+
+    It comes last: everything before it (rules, schema, examples) is the same for every release, so the
+    provider can reuse that cached prefix (proposal 5.5).
+    """
+    return f"""You write one DuckDB SQL SELECT query that answers an analyst's question about the
+LoanSight data. You only see the schema below; you never see the data.
+
+RULES
+1. Output exactly one SELECT (CTEs allowed). Never modify data. Use only the tables and columns below.
+2. Releases are quarter-end months. release_month is a DATE on the first day of that month, so release
+   2026-06 is DATE '2026-06-01'. Unless the question names a release or asks about change over time,
+   filter every table that has release_month to the release under RELEASE at the end, except for
+   questions about defaults (rule 3).
+3. Default rates are 12-month rates: defaulted within 12 months of the release. Recent releases have no
+   complete outcomes yet, so a question about defaults or default rates that names no release uses the
+   latest release whose outcome_status is 'complete': (SELECT max(release_month) FROM {LISTED_LOANS.name}
+   WHERE outcome_status = 'complete'). Say "so far" for 'so_far'. For payment-trouble loans (the list) use
+   {LISTED_LOANS.name}: avg(default_next_12m::INT). For every active loan, by group, use
+   {PORTFOLIO_SUMMARY.name}: sum(defaults_next_12m) / sum(active_loans).
+4. The list: every {WATCHLIST.name} row is a payment-trouble loan, with its tier (1-4), rank (by tier,
+   then rank_in_tier) and order_source ('rule' or 'model': what ordered its tier at that release).
+   There is no other list. pd_calibrated is the model's probability, null when no model scored the
+   release. Use {LISTED_LOANS.name} for the details of listed loans, and {PORTFOLIO_SUMMARY.name} for
+   counts over the whole book.
+5. Rates and probabilities are fractions between 0 and 1; round to 4 decimals.
+6. Always alias computed columns with clear snake_case names and ORDER BY something meaningful.
+7. Return at most 50 rows unless the user asks for more; group continuous variables into bands.
+8. Coded columns list their codes in the schema; join {CODE_LABELS.name} (field, code) for their text.
+9. Never use or infer race, ethnicity, sex, age or other protected characteristics of borrowers.
+10. The review queue and review decisions are not in this data. Never pretend to answer about them.
+
+SCHEMA
+{schema_text}
+
+EXAMPLES
+Q (release 2026-06): How many payment-trouble loans are in each tier, and what orders each tier?
+SQL: SELECT tier, any_value(order_source) AS order_source, count(*) AS loans FROM {WATCHLIST.name}
+     WHERE release_month = DATE '2026-06-01' GROUP BY 1 ORDER BY 1
+
+Q: Which 5 states had the highest default rate in the latest release with complete outcomes?
+SQL: SELECT property_state, sum(active_loans) AS active_loans, sum(defaults_next_12m) AS defaults,
+            round(sum(defaults_next_12m) / sum(active_loans), 4) AS default_rate
+     FROM {PORTFOLIO_SUMMARY.name}
+     WHERE release_month = (SELECT max(release_month) FROM {PORTFOLIO_SUMMARY.name}
+                            WHERE outcome_status = 'complete')
+     GROUP BY 1 HAVING sum(active_loans) >= 100 ORDER BY default_rate DESC LIMIT 5
+
+Q (release 2026-06): What is the most common top driver in tiers ordered by the model?
+SQL: SELECT l.top_drivers[1].feature AS top_driver, count(*) AS loans
+     FROM {LISTED_LOANS.name} l JOIN {WATCHLIST.name} w USING (loan_id, release_month)
+     WHERE l.release_month = DATE '2026-06-01' AND w.order_source = 'model' AND l.top_drivers IS NOT NULL
+     GROUP BY 1 ORDER BY loans DESC
+
+Return {{"sql": "<query>", "rationale": "<one sentence>"}}.
+
+RELEASE
+The analyst is viewing release {release}: release_month = DATE '{release}-01'."""  # noqa: S608 - prompt text
+
+
+def schema_text(overview: dict[str, Any]) -> str:
+    """Compact schema listing from the MCP schema_overview tool."""
+    served = ", ".join(overview["served_releases"])
+    lines = [f"Live release: {overview['live_release']}. Served releases: {served}."]
+    for t in overview["tables"]:
+        rows = f"{t['row_count']:,} rows" if t.get("row_count") is not None else "full gold table, slow"
+        lines.append(f"TABLE {t['table']} ({rows}; one row per {t['grain']}): {t['description']}")
+        if t.get("note"):
+            lines.append(f"  NOTE: {t['note']}")
+        for c in t["columns"]:
+            vals = f" [values: {', '.join(map(str, c['values']))}]" if c.get("values") else ""
+            null = ", can be null" if c.get("nullable") else ""
+            lines.append(f"  - {c['column']} {c['type']}{null}: {c['meaning']}{vals}")
+    return "\n".join(lines)
+
+
+def analyst_user(question: str, previous: list[dict] | None = None) -> str:
+    msg = f"Question: {question}"
+    for p in previous or []:
+        msg += (
+            f"\n\nYour previous SQL failed.\nSQL: {p['sql']}\nError ({p['error_code']}): {p['error']}\n"
+            f"Fix the query."
+        )
+    return msg
+
+
+NARRATE_SYSTEM = """You explain SQL query results to a mortgage credit-risk analyst.
+
+RULES
+1. Use ONLY numbers that appear in the result rows. Do not compute new statistics, do not estimate,
+   do not add outside facts. You may convert fractions to percents (0.0435 -> 4.35%) and round.
+2. Answer the question directly in 2-5 sentences, mentioning the most important rows.
+3. If the result is empty or does not answer the question, say so plainly.
+4. Default rates are 12-month rates. Describe risk, never recommend approving or denying anyone.
+5. Do not mention race, ethnicity, sex, age or other protected characteristics.
+6. Describe borrowers in neutral words: state the facts, never blame or judge them.
+7. confidence: "high" if the rows answer the question directly; "low" if they answer it only in part, the
+   result is empty, or the SQL may not match what was asked.
+
+Return {"answer": "<text>", "caveats": "<optional one sentence, e.g. truncation or small samples>",
+"confidence": "low|medium|high"}."""
+
+
+def narrate_user(
+    question: str,
+    sql: str,
+    columns: list[str],
+    rows: list[list],
+    row_count: int,
+    truncated: bool,
+    problems: list[str] | None = None,
+) -> str:
+    payload = {
+        "question": question,
+        "sql": sql,
+        "columns": columns,
+        "rows": rows,
+        "rows_shown": len(rows),
+        "row_count": row_count,
+        "truncated": truncated,
+    }
+    msg = json.dumps(payload, default=str)
+    if problems:
+        msg += "\n\nYour previous answer was rejected: " + "; ".join(problems) + ". Rewrite it."
+    return msg
+
+
+EXPLAIN_SYSTEM = """You explain to a credit-risk analyst why one mortgage is on the LoanSight
+payment-trouble list.
+
+You get: the loan's facts at the release; its flag: its tier (1-4) and the rule that put it there, its
+rank in the list and in its tier, what ordered its tier (order_source: 'rule' for the payment rules,
+'model' for the model's probability) and its stored 12-month probability of default (null when no model
+scored the release); the model's top drivers for this loan (feature, label, value, contribution,
+direction), present only when it has a probability; and guide passages with ids.
+
+RULES
+1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Percent conversions of
+   probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
+   it must appear in a passage you cite.
+2. Always explain the tier and the payment record behind it, in a driver_explanations item with feature
+   "tier". When the loan has drivers, also explain each in plain English: what the value is and whether
+   it raises or lowers the probability. When its tier is ordered by the model, say its place in the tier
+   comes from that probability.
+   Add guidance context from passages only when relevant, and put the passage ids you used in
+   citation_ids. Never cite an id that is not in the input.
+3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
+   recommend lending. Never mention protected characteristics. Describe the borrower in neutral
+   words: state the facts, never blame or judge them.
+4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
+
+Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
+"citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
+
+FLAG_FIELDS = (
+    "release",
+    "rank",
+    "tier",
+    "rank_in_tier",
+    "order_source",
+    "reason",
+    "tier_reason",
+    "pd_calibrated",
+)
+
+
+def explain_user(
+    loan: dict, flag: dict, drivers: list[dict], passages: list[dict], problems: list[str] | None = None
+) -> str:
+    payload = {
+        "loan": loan,
+        "flag": {k: flag.get(k) for k in FLAG_FIELDS},
+        "drivers": drivers,
+        "passages": [
+            {
+                "id": p["chunk_id"],
+                "section": p["section_id"],
+                "title": p["title"],
+                "text": " ".join(p["text"].split()[:140]),
+            }
+            for p in passages
+        ],
+    }
+    msg = json.dumps(payload, default=str)
+    if problems:
+        msg += "\n\nYour previous answer was rejected: " + "; ".join(problems) + ". Rewrite it."
+    return msg

@@ -12,8 +12,8 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
 
 | Branch | What it is | Merges in by | Deploys to (issue I3) |
 |---|---|---|---|
-| `main` | Released work | PR from `staging` (or `hotfix/*`), merge commit | production API and Streamlit app `loansight` |
-| `staging` | Integration; every feature PR targets it | PR from a feature branch, squash merge | staging API and Streamlit app `loansight-staging` |
+| `main` | Released work | PR from `staging` (or `hotfix/*`), merge commit | production API and Streamlit app (`api-production`, `app-production` on the API instance) |
+| `staging` | Integration; every feature PR targets it | PR from a feature branch, squash merge | staging API and Streamlit app (`api-staging`, `app-staging` on the API instance) |
 | `<name>/<issue#>-<slug>` | One branch per issue, e.g. `julio/14-backfill` | none | none |
 
 - **Both branches are protected.** Every change arrives by a PR that passes **CI passed**. Into `staging`, its author merges it with no review. Into `main`, the PR must come from `staging` (or `hotfix/*`), review conversations must be resolved, and it needs Dany's approval; Dany, the only admin, can merge it without a review. On both: no direct pushes, no force-pushes or deletion, and the rules apply to admins too. Branches are deleted after merge.
@@ -22,7 +22,7 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
   - pytest for each component whose files changed
   - the API Docker build, and Terraform fmt and validate
   - the rule that only `staging` or `hotfix/*` can open PRs into `main`
-  - Two workflows are still to come: `llm-eval.yml` (issue A6) and `deploy.yml` (issue I3).
+  - **LLM eval** (`.github/workflows/llm-eval.yml`, issue A6) replays the golden and red-team sets' recorded LLM replies when a PR changes the prompts, agents, guardrails or the eval
 - **Every PR** links its issue (`Closes #N`), stays small (aim for under 400 lines), and gets reviewed within 4 hours during the day.
 - **Daily 10-minute check-in at 10:00, plus 5 minutes at 18:00:** what merged, what's blocked. Move your card on the board when its state changes.
 - **Nobody waits on the backfill.** From Tuesday, API, app and agent work runs against the fixture serving file (issue S2), which has the real schema and sample data.
@@ -32,8 +32,8 @@ Read [CONTRIBUTING.md](https://github.com/codeofduty3/loansight/blob/staging/CON
 | Document | Use it for |
 |---|---|
 | [Proposal, frozen at `proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission/docs/proposal) | The full design: architecture, DAGs, gold tables, agents, guardrails, evaluation, KPIs |
-| [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md) | The label, timing rules, inputs, the two lists, retraining, decision rules |
-| [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml) ([browsable](https://loansight-api-docs.vercel.app)) | The API contract |
+| [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md) | The label, timing rules, inputs, the payment-trouble list and its order, retraining, decision rules |
+| [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml) ([browsable, staging](https://loansight-api-docs-staging.vercel.app)) | The API contract |
 | [Wireframes](https://github.com/codeofduty3/loansight/tree/staging/docs/images/wireframes) | The app's pages |
 | [AI technical spec (Kahan's prototype)](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md) | MCP server, agents, RAG, guardrails, as built in the prototype |
 | [Ingestion README (Julio's pipeline)](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/README.md) | The current Airflow and Spark ingestion |
@@ -64,9 +64,9 @@ research/  notebooks and prototyping scripts (not linted or tested)
 |---|---|---|---|
 | Mon Dec 7 (tonight) | Move `data-engineering` in as `pipeline/` (S4) | Move `kahan/ai-service` in as `ai/` (S4) | ~~Repo, CI, protection (S1, S3, S5)~~ done · board (S1) |
 | Tue Dec 8 | Ingestion to the final design (D1) · measure one release (D2) | LiteLLM, drop `/score` (A1) · response shape and fallback (A3) | Serving contract and fixture (S2) · rules engine (R1) |
-| Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · 14-release dry run (R3) · API skeleton (P1) · Terraform (I1) |
-| Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–3 (U1) · `deploy.yml` (I3) |
-| Fri Dec 11 morning | Processing instance on AWS (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
+| Wed Dec 9 | Layout gate, silver, reconcile (D3) · snapshots, outcomes, `dq_gold` (D4) · **start the backfill overnight** (D5) | MCP on the fixture (A2) · corpus (A4) · guardrails, cache, limits (A5) | Retrain, champion (R2) · ~~14-release dry run (R3)~~ merged into R4 · API skeleton (P1) · Terraform (I1) |
+| Thu Dec 10 | **Backfill done by noon** (D5) · HMDA (D6) · risk tasks in the DAG, `export_serving` (D7) | Golden and red-team sets, `llm-eval.yml` (A6) · `/ask` and `/explain` (P3) | **14-release check on all loans** (R4) · lists, fairness (R5) · read endpoints (P2) · pages 1–4 (U1) · `deploy.yml` (I3) |
+| Fri Dec 11 morning | Pipeline on AWS, daily schedule (I2) | Rubric judge (A7) · provider comparison (A8) | Pages 4–7 (U2) |
 | Fri Dec 11 noon | **Feature freeze** | | |
 | Fri Dec 11 afternoon | End-to-end on staging and bug bash (T1, everyone) · promote to `main` (T2) · cost report (Z1, Kahan) · docs and README (Z2) · video (Z3) · final report (Z4) · **submit** | | |
 | Dec 12–18 | Buffer only | | |
@@ -187,12 +187,20 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [AI spec 3. Data contracts](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#3-data-contracts)
 - [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml)
 - [`tests/fixtures/README.md`](https://github.com/codeofduty3/loansight/blob/staging/tests/fixtures/README.md)
+- [`docs/data.md` Serving file](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#serving-file): every serving table, one column per row with type and meaning, and what changed since the proposal
 
 **Checklist**
 - [ ] `common/loansight_common/schemas.py`: column names and types for every gold and serving table, and the `serving/current.json` format
-- [ ] `make fixture`: a script that builds `tests/fixtures/loansight_fixture.duckdb` (a few thousand loans, 3 releases) and `tests/fixtures/serving/current.json`, under 5 MB
+- [ ] `make fixture`: a script that builds `tests/fixtures/loansight_fixture.duckdb` (a few thousand loans, 3 releases) and `tests/fixtures/serving/current.json`, under 5 MB. The fixture is built from real loans in the 20% sample, and this repo is public, so the `.duckdb` and its inputs aren't committed: DVC keeps them in the private remote `s3://damg7245-codeofduty3/loansight/dvc/`, and Git has only the `.dvc` pointer files and `current.json`. `make fixture-pull` downloads the fixture; Kahan and Julio have access through the IAM group `loansight-dvc-writers`
+- [ ] CI pulls the fixture with DVC before the `common` tests, signing in through GitHub OIDC as the read-only role `loansight-ci-dvc-read` (repo variable `AWS_CI_ROLE_ARN`, created by `infra/bootstrap/dvc_access.sh`). Without the file, the fixture tests skip locally and fail in CI
+- [ ] `fairness_report` HMDA bands come from real HMDA 2024 and 2025 metro counts (`make fixture-hmda`). Fannie Mae's `msa` moved to the 2023 OMB delineations in the second half of 2025, so a release before the change needs old metro codes mapped to new ones before it joins `hmda_context`; the fixture builds that map from the sample. Recorded in the HMDA context section of `docs/data.md`
+- [ ] `fairness_report.group_type`: `state`, `hmda_minority`, `hmda_age62` (bands from D6); update `docs/api/openapi.yaml` to match
+- [ ] `fairness_report.recall` (decimal, null until outcomes are complete): share of the group's defaults that were flagged. It isn't in proposal 5.4's column list but is in `FairnessReport` in `docs/api/openapi.yaml` and in `docs/evaluation.md`
+- [ ] `watchlist` has no `in_review_queue` or `queue_rank` columns ([#67](https://github.com/codeofduty3/loansight/issues/67)): the API builds the review queue per request from `list = hidden`, `change_since_previous` in (`new`, `switched_list`) and `rank`, minus loans reviewed in SQLite, so the queue can backfill. `in_review_queue` stays in the API responses, computed per request
 - [ ] Contract test: the fixture, and later the real serving file, pass the same schema check
 - [ ] Julio reviews the schemas; Kahan confirms the agents' tables are covered
+- [ ] One entry per column in `schemas.py`, each with its own type and description. Proposal 5.4 lists some columns together in one row with their types in order (for example `previous_list`, `previous_rank` | string, int is two columns, not one holding two values). Split them all: every table's `loan_id`, `release_month` keys; `watchlist` `previous_list`, `previous_rank`; `model_registry` `train_rows`, `train_loans`, `calib_a`, `calib_b`, `calib_mean_pred`, `calib_actual`, plus the new `calib_mean_pred_raw` ([#69](https://github.com/codeofduty3/loansight/issues/69)); `hmda_context` `msa`, `hmda_year`, `applications`, `originations`, `denials`; `fairness_report` `release_month`, `list`, `active_loans`, `flagged_loans`, `mean_pd`, `actual_rate`
+- [ ] Docs: keep the [Serving file](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#serving-file) section of `docs/data.md` in step with `schemas.py`: the same tables, columns, types and meanings.
 
 **Done when:** Kahan and Dany can build the API, the agents and the app against the fixture alone. This unblocks P1, P2, A2 and U1.
 
@@ -229,7 +237,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [EC2 setup (prototype)](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/deploy/ec2/README.md)
 
 **Checklist**
-- [ ] Time, disk, memory, serving file size (against the 5 GB limit), lookup time for a loan on neither list
+- [ ] Time, disk, memory, serving file size (against the 5 GB limit), lookup time for a loan not on the list
 - [ ] Confirm r6i.2xlarge with 200 GB, or change it; post the numbers in this issue and in `docs/operations.md`
 
 **Done when:** the numbers are posted and D5's runtime estimate follows from them.
@@ -266,6 +274,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `common/loansight_common/labels.py` and `features.py`, matching notebooks 03 and 07–09
 - [ ] `gold/loan_snapshots/release=t` and `gold/loan_outcomes` (`so_far` / `complete`)
+- [x] Added Dec 11, 2026 (one-list design): five new `gold/loan_snapshots` columns for `L_trouble_v2`, listed in the [`gold/loan_snapshots` table in `docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#goldloan_snapshots): `consec_late`, `worst_dq_12m`, `cures_36m`, `forb_months_12m`, `servicer`; in `features.py`, `schemas.py` and the Spark job, and the fixture rebuilt. R2 needs them to train in the pipeline. `servicer` also needed field 6 in silver (`servicer_name`), so silver is rebuilt once (D5's backfill, both steps)
 - [ ] `dq_gold`: rebuild a sample with later months blanked, and the features must match; one row per loan per release
 - [ ] Unit tests for the forbearance, prepayment and cured-loan edge cases
 - [ ] Docs: [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md) (sources, layers, gold tables, checks)
@@ -300,10 +309,22 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Notebook 04: context sources](https://github.com/codeofduty3/loansight/blob/staging/research/notebooks/04_context_sources.ipynb)
 
 **Checklist**
-- [ ] `hmda_annual` → `silver/hmda_clean` → `gold/hmda_context` (metro × year: quintile of minority applicant share, denial rate)
-- [ ] Never joined to a loan row; tests for the aggregation
+- [ ] `hmda_annual` → `silver/hmda_clean` → `gold/hmda_context` (metro × year: `denial_rate`; `minority_share` and `minority_band`; `age_known`, `age62_share` and `age62_band`; bands are `low` / `middle` / `high`, thirds of metros in that year; keep `applicant_age_above_62` in silver)
+- [ ] Never joined to a loan row; tests for the aggregation, including `age62_share` and leaving out applications with no age (`8888`)
+- [ ] Replace the S2 stopgap: S2 ([#12](https://github.com/codeofduty3/loansight/issues/12)) built a minimal version of this aggregation, `tests/fixtures/pull_hmda.py` (`make fixture-hmda`, HMDA 2024 and 2025 only), to feed the fixture's `fairness_report` bands. Once `gold/hmda_context` exists, make `tests/fixtures/build_fixture.py` read it, then delete `pull_hmda.py` and the `fixture-hmda` target, so the fixture and production use one definition. What S2 found about the source: the CFPB CSV endpoint takes at most two filters (filter `action_taken` after download); Python `urllib` gets a 403 where `curl` works, and repeated queries redirect to cached files on files.ffiec.cfpb.gov; a year is about 2.5 GB, so pull state by state and save each state's counts so a rerun resumes. Fannie Mae's `msa` moved to the 2023 OMB delineations during the second half of 2025 (53 codes changed, 5 became `00000`), and HMDA 2024 onward uses the new codes, so releases before the switch need an old-to-new map before R5 joins `hmda_context`; see the HMDA context section of `docs/data.md`
+- [ ] Docs: in the `hmda_context` table in [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md), give each column its own row and type. Split `msa`, `hmda_year` | string, int and `applications`, `originations`, `denials` | int, which read like one column holding several values.
 
-**Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the lists by metro.
+**New columns in `hmda_context`** (added to proposal 5.4's design; one row per metro × HMDA year, as before)
+
+| Column | Type | Meaning |
+|---|---|---|
+| `age_known` | int | Applications with a known age (`applicant_age_above_62` is `Yes` or `No`); same applications as the other counts (conventional home purchase and refinance) |
+| `age62_share` | decimal | Applications with `applicant_age_above_62 = 'Yes'` / `age_known` |
+| `age62_band` | string | `low`, `middle` or `high` (thirds of metros by `age62_share` in that year), like `minority_band` |
+
+`applicant_age_above_62` comes from the full HMDA file; the aggregations endpoint the prototype used can't split by age. No denial-rate band: `denial_rate` stays an informational column.
+
+**Done when:** `gold/hmda_context` covers 2019 onward, and R5 can join it to the list and the review queues by metro.
 
 ### D7 Wire the risk tasks into the DAG; export_serving and write_manifest ([#19](https://github.com/codeofduty3/loansight/issues/19))
 **Owner:** Julio · **Due:** Dec 10 · **Milestone:** M2 Pipeline + backfill · **Labels:** P0, area:data · **Depends on:** D5, R2, R5
@@ -311,14 +332,14 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Goal:** one DAG run goes from a new release to a new serving file. Pair with Dany on the risk tasks.
 
 **Read first**
-- [Proposal 5.3: the `fannie_release` DAG](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#pipeline-orchestration-airflow), the rows from `rules_and_tiers` through `write_manifest`, and the `weekly_run` controller
+- [Proposal 5.3: the `fannie_release` DAG](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#pipeline-orchestration-airflow), the rows from `rules_and_tiers` through `write_manifest`, and the `weekly_run` controller (now `daily_run`: see the checklist)
 - [`risk/README.md`](https://github.com/codeofduty3/loansight/blob/staging/risk/README.md): the functions to call
 - [`docs/model.md` 7.2 Retraining each release](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#72-retraining-each-release-walk-forward)
 
 **Checklist**
-- [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_clean_loans`, `build_watchlist`, `fairness_report`
+- [ ] Airflow tasks call the `risk/` functions: `rules_and_tiers`, `retrain_model`, `champion_check`, `score_trouble_loans`, `order_check`, `build_watchlist`, `fairness_report`
 - [ ] `export_serving` writes `serving/{release}/loansight.duckdb`, then `current.json` last; the file passes S2's contract test
-- [ ] `weekly_run` with `stop_instance` (`all_done`), an 8-hour timeout, `rag_refresh` and `watch_glossary`
+- [ ] `daily_run` with `stop_instance` (`all_done`), an 8-hour timeout, `rag_refresh` and `watch_glossary`. Daily, not weekly: the proposal's `weekly_run` became `daily_run` when the team moved to a daily check for a new Fannie Mae release. EventBridge starts the instance every day (I2, #39), so `stop_instance` must stop it after every run, including the runs that find no new release
 - [ ] Backfill steps 3–4 (oldest release first), then one final export
 - [ ] Docs: the "new release" and "rerun a failed task" sections of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md); the DAG section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md)
 
@@ -338,46 +359,36 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] R1–R4, R9 and tiers 1–4 in `risk/loansight_risk/rules.py`, with `rules_version` and the `tier_reason` text
-- [ ] Order within a tier: most recent late payment, then lowest credit score
+- [ ] Order within a tier, per [`docs/model.md` 6.1](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#61-payment-trouble-list): tier 1 sorts by months behind first; tier 2 puts loans in forbearance first, then most late months in the last 12; tier 4 sorts by late months in the last 12 first; then most recent late payment and lowest credit score in every tier (r2, 6.1.2)
+- [ ] The same order in `tests/fixtures/build_fixture.py` (rank), the `rank` description in `common/loansight_common/schemas.py` and and `docs/api/openapi.yaml`
 - [ ] Unit tests for each rule and tier boundary
 
-**Done when:** on the sample, the tier shares and default rates match notebook 09.
+**Done when:** on the sample, the tier shares and default rates match notebook 09, and the defaults in the top 10% of tiers 2 and 4 match [`docs/model.md` 6.1.1](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#611-evidence-for-the-tiers-and-their-order).
 
 ### R2 Retrain, calibration, champion check, scoring ([#21](https://github.com/codeofduty3/loansight/issues/21))
 **Owner:** Dany · **Due:** Dec 9 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R1
 
-**Goal:** the hidden-risk model retrained each release, kept only when it wins.
+**Goal:** the model that can order the tiers (`L_trouble_v2`), retrained each release on payment-trouble loans and kept only when it wins.
 
 **Read first**
-- [`docs/model.md` 6.2 Hidden-risk list](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-hidden-risk-list), [7. How the model is trained](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#7-how-the-model-is-trained), [8. Evaluation and decision rules](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules)
+- [`docs/model.md` 4.2.1 The six `L_trouble_v2` changes](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#421-the-six-l_trouble_v2-changes), [6.2 Order inside a tier](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-order-inside-a-tier-the-rule-or-the-model), [7. How the model is trained](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#7-how-the-model-is-trained), [8. Evaluation and decision rules](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)
 - [Proposal 5.7 Evaluation: decision rules 1–2](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 - [AI spec 4. Default-risk model](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#4-default-risk-model): the JSON model format to reuse
 
 **Checklist**
-- [ ] Logistic regression on the 8 latest complete releases; calibrate on the held-out release; Brier score before and after
-- [ ] Champion check under decision rules 1–2, including the fallback to risk points; a `model_registry` row per retrain
-- [ ] Model saved as JSON (no pickle); `score_clean_loans`
+- [ ] Logistic regression on the payment-trouble (R9) loans of the 8 latest complete releases, with the inputs in model.md 4.2.1; calibrate on the held-out release's R9 loans; Brier score before and after
+- [ ] Champion check under decision rule 1 (top 10% of tiers 1, 2 and 4); a `model_registry` row per retrain
+- [ ] Order check under decision rule 2: each tier's first 50 by the model and by the rule on the held-out release (`order_defaults_model`, `order_defaults_rule`); a tier uses the model when the model's sum over the latest 4 checks is higher
+- [ ] Model saved as JSON (no pickle); `score_trouble_loans` writes `loan_scores` (`rank_in_tier`)
 - [ ] Docs: [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md), updated as built
 
-**Done when:** a retrain on the sample reproduces notebook 09's top-0.5% default rate within noise.
+**Done when:** a walk-forward retrain on the sample reproduces the defaults in each tier's first 50 in [`risk/analysis/queue_v2_r2/`](https://github.com/codeofduty3/loansight/blob/staging/risk/analysis/queue_v2_r2/README.md) within noise.
 
 ### R3 14-release check: code and a dry run on the 20% sample ([#22](https://github.com/codeofduty3/loansight/issues/22))
-**Owner:** Dany · **Due:** Dec 9 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R2
-
-**Goal:** the check that decides whether the two-list design holds, fully coded before the real data arrives.
-
-**Read first**
-- [Proposal 5.7 Evaluation and testing](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md): the wider out-of-time check and decision rule 0
-- [Proposal 5.8 Findings 3–4](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-8-proof-of-concept.md)
-
-**Checklist**
-- [ ] Same-list-size comparisons against the rules, lowest credit score and risk points; one table per release
-- [ ] Decision rule 0 evaluated automatically; output to `gold/design_check` and a markdown report
-
-**Done when:** the dry run on the sample produces the per-release table and a rule-0 verdict.
+**Closed Dec 13, 2026; merged into R4.** The comparison it asked for was already run on the 20% sample ([`risk/analysis/queue_v2_r2/`](https://github.com/codeofduty3/loansight/blob/staging/risk/analysis/queue_v2_r2/README.md), [`docs/model.md` 6.2 and 7.3](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#62-order-inside-a-tier-the-rule-or-the-model)). What was left, the rule-0 code with its verdict and output and the dry run on the sample, is now the first two checklist items of R4.
 
 ### R4 14-release check on all loans ([#23](https://github.com/codeofduty3/loansight/issues/23))
-**Owner:** Dany · **Due:** Dec 10 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R3, D5
+**Owner:** Dany · **Due:** Dec 10 · **Milestone:** M3 Rules, model, check · **Labels:** P0, area:risk · **Depends on:** R2, D5
 
 **Goal:** the reported result, on every loan, for March 2022 – June 2025.
 
@@ -386,7 +397,9 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 6.2 Timeline](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/06-plan-and-timeline.md#62-timeline) and [`docs/model.md` 11. Minimum version](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#11-minimum-version-if-time-is-short)
 
 **Checklist**
-- [ ] Run on all 14 releases; report each release separately; record the design decision
+- [ ] Code decision rule 0 ([`docs/model.md` 8](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)) on top of the walk-forward order check in `retrain.py`: for each tier, defaults in the first 50 under the order check's choice against the first 50 by the r2 rule order; 95% bootstrap interval resampling the loans in one queue but not the other, within each release; one table per release and by training period (with and without 2020); the verdict computed automatically; output to `gold/design_check` and a markdown report. Add tests
+- [ ] Dry run on the 20% sample (first 10 per tier) before the real run: it must produce the per-release table and a verdict, and match the totals in `docs/model.md` 7.3. No change to the pass rule after this
+- [ ] Run on all 14 releases on the loans **outside** the 20% development sample (decision rule 0 in [`docs/model.md` 8](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#8-evaluation-and-decision-rules-planned)); report each release and tier separately; record the design decision. If it fails, every tier uses the rule
 - [ ] The same run writes the scores for the replay releases
 - [ ] Docs: the design-check section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md), with the per-release table and the decision
 
@@ -395,17 +408,17 @@ research/  notebooks and prototyping scripts (not linted or tested)
 ### R5 Watchlist, review queue, list movement, fairness ([#24](https://github.com/codeofduty3/loansight/issues/24))
 **Owner:** Dany · **Due:** Dec 10 · **Milestone:** M3 Rules, model, check · **Labels:** P1, area:risk · **Depends on:** R2, D6
 
-**Goal:** the two lists, the 50-loan review queue, how loans moved since last release, and the fairness report.
+**Goal:** the payment-trouble list with each tier in its order, the review queues, how loans moved since last release, and the fairness report.
 
 **Read first**
-- [`docs/model.md` 6. The two lists](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#6-the-two-lists)
+- [`docs/model.md` 6. The list](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md#6-the-list)
 - [Proposal 5.4 Gold table design](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-4-data-processing.md#gold-table-design) (`watchlist`, `list_movement`, `fairness_report`)
 - [Proposal 5.7: fairness check](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-7-evaluation.md)
 
 **Checklist**
-- [ ] `build_watchlist`: both lists, the top 0.5%, and the 50-loan review queue of new loans
+- [ ] `build_watchlist`: every payment-trouble loan with `rank`, `rank_in_tier`, `order_source` (each tier's order from the order check), `previous_tier`, `previous_rank` and `change_since_previous`, without `in_review_queue` or `queue_rank`. The API builds each tier's 50-loan review queue on each request in `rank_in_tier` order, leaving out reviewed loans and backfilling (P2)
 - [ ] `list_movement` (from and to status)
-- [ ] `fairness_report`: flag rates and precision by state and by HMDA metro group, saying that metro-level data can't show how any individual was treated
+- [ ] `fairness_report`: flag rate, precision and recall for the list and the review queues (`scope`), by state and by HMDA metro band (`minority_band` and `age62_band`, thirds of metros, from D6), saying that metro-level data can't show how any individual was treated
 - [ ] Docs: the fairness section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
 
 **Done when:** all three tables exist for the fixture's releases and pass S2's schema check.
@@ -437,10 +450,14 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.5 MCP server tools](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-5-llm-integration.md#mcp-server-tools) and [What data the agents can see](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-5-llm-integration.md#what-data-the-agents-can-see)
 - [AI spec 5. MCP server architecture](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#5-mcp-server-architecture-)
 - `common/loansight_common/schemas.py` (from S2)
+- [`docs/data.md` Serving file](https://github.com/codeofduty3/loansight/blob/staging/docs/data.md#serving-file): every serving table, one column per row with type and meaning, and what changed since the proposal
 
 **Checklist**
 - [ ] `get_loan`, `search_guidance`, `run_sql`, `list_tables`, `describe_table`, `schema_overview`, over the S2 fixture
 - [ ] The SQL allowlist uses the gold and serving table names from `common/`; the 28 attack tests still pass
+- [ ] `watchlist` no longer has `in_review_queue` or `queue_rank` ([#67](https://github.com/codeofduty3/loansight/issues/67), S2): proposal 5.5 lists `in_review_queue` among the columns the agents can see, but the review queue is now built by the API per request from the reviews in SQLite, which agents can't read. `describe_table` and `schema_overview` should not mention these columns, and questions about the review queue are out of scope for `run_sql`
+- [ ] Read `serving/current.json` with `ServingPointer` from `common/` (S2): it has no `data_version`, so use `sha256` (or `live_release` + `model_version`) to detect a new file and scope the cache; `path` is relative to the folder above `serving/` (`tests/fixtures/` for the fixture, the bucket root in S3), as `check_serving` resolves it. `build_snapshot.py`'s pointer format goes away
+- [ ] Docs: the MCP tools section of [`docs/agents.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/agents.md) (one row per tool: its inputs, what it returns, the tables it reads), written as you build it.
 
 **Done when:** the agent tests pass against the fixture, with no table names hard-coded outside `common/`.
 
@@ -533,7 +550,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 10. Token and cost report](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/10-token-and-cost.md)
 
 **Checklist**
-- [ ] Groq gpt-oss vs one Anthropic and one OpenAI model: correctness, schema and grounding pass rate, red-team blocked count, p95 latency, cost
+- [ ] Groq gpt-oss vs one Anthropic and one OpenAI model: correctness, schema and grounding pass rate, red-team blocked count, p95 latency, cost. _Superseded by #160: OpenAI `gpt-6-luna` is the default and Groq the alternative; this comparison was not run._
 - [ ] The winner and runner-up go in `llm_config.yaml`
 - [ ] Docs: the LLM section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
 
@@ -554,7 +571,7 @@ research/  notebooks and prototyping scripts (not linted or tested)
 **Checklist**
 - [ ] `/health` checks the serving file, S3, SQLite and the LLM
 - [ ] Read `serving/current.json` every 15 minutes and switch releases without a restart
-- [ ] `/releases`, `/model/registry`
+- [ ] `/releases` (with each tier's order, `tier_order`), `/model/registry` (with the order check)
 
 **Done when:** pointing `current.json` at a new fixture release switches the API within one refresh.
 
@@ -569,9 +586,11 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 9.1 KPIs](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/09-outcomes-and-metrics.md#91-kpis): p95 under 1 second
 
 **Checklist**
-- [ ] `/loans/{loan_id}`, `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/review-queue`, `/watchlist/{loan_id}/review`, `/portfolio/summary`, `/fairness`
+- [ ] `/loans/{loan_id}`, `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/review-queue`, `/watchlist/{loan_id}/review`, `/reviews`, `/portfolio/summary`, `/fairness`
+- [ ] Review queue, one per tier: in each tier, the 50 loans with the lowest `rank_in_tier` and no review for the release, computed per request; a confirmed or dismissed loan leaves and the next one fills in. Decisions are `confirm` / `dismiss` (renamed from `approve` / `reject`)
+- [ ] `/reviews` for the confirmed-loans page: each reviewed loan at review time, at the live release, and its outcome so far from `loan_index`
 - [ ] Reviews in SQLite; back up to S3 after each review and nightly; restore on startup
-- [ ] An API test for every endpoint; remove the `xfail` from `test_every_spec_operation_is_implemented` once P3 lands
+- [x] An API test for every endpoint; the `xfail` on `test_every_spec_operation_is_implemented` is removed now that P3 has landed
 - [ ] Docs: keep `docs/api/openapi.yaml` the contract; any change goes in the same PR
 
 **Done when:** every read endpoint passes its test on the fixture with p95 under 1 second.
@@ -594,24 +613,25 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 ## M6 App (Dany)
 
-### U1 App pages 1–3: lists and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
+### U1 App pages 1–4: the list and its review queues, confirmed loans and loan detail ([#36](https://github.com/codeofduty3/loansight/issues/36))
 **Owner:** Dany · **Due:** Dec 10 · **Milestone:** M6 App · **Labels:** P0, area:app · **Depends on:** P1
 
-**Goal:** analysts can work both lists and open any loan.
+**Goal:** analysts can work the payment-trouble list and its review queues and open any loan.
 
 **Read first**
-- Wireframes: [payment-trouble](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/payment-trouble.png), [hidden-risk](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/hidden-risk.png), [loan-detail](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/loan-detail.png)
+- Wireframes: [payment-trouble](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/payment-trouble.png), [hidden-risk](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/hidden-risk.png) (its review-queue layout, now one queue per tier), [loan-detail](https://github.com/codeofduty3/loansight/blob/staging/docs/images/wireframes/loan-detail.png)
 - [Proposal 5.3 Components (11. Front end)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#components)
 - [`app/README.md`](https://github.com/codeofduty3/loansight/blob/staging/app/README.md)
 
 **Checklist**
 - [ ] Find a loan and the release selector on every page
-- [ ] Payment-trouble list; hidden-risk list with the review queue (a reason is required to reject); loan detail
+- [ ] Payment-trouble list, showing which order each tier uses (rule or model); each tier's review queue (confirm or dismiss each flag, with an optional note on either; dismiss asks for confirmation; a reviewed loan leaves the queue and the next one appears); loan detail
+- [ ] Confirmed-loans page (`GET /reviews`): every confirmed loan with when and by whom, its probability then, where it is at the live release, and whether it has defaulted since; filters for decision, release and reviewer; CSV download
 - [ ] Talks only to the API
 
-**Done when:** all three pages work against the API on the fixture, with an AppTest for each.
+**Done when:** all four pages (the three above plus confirmed loans) work against the API on the fixture, with an AppTest for each.
 
-### U2 App pages 4–7: portfolio, fairness, Ask, releases ([#37](https://github.com/codeofduty3/loansight/issues/37))
+### U2 App pages 5–8: portfolio, fairness, Ask, releases ([#37](https://github.com/codeofduty3/loansight/issues/37))
 **Owner:** Dany · **Due:** Dec 11 (morning) · **Milestone:** M6 App · **Labels:** P1, area:app · **Depends on:** U1, P3, R4
 
 **Goal:** the rest of the app, including the design-check result.
@@ -621,16 +641,16 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 5.3 Components (11. Front end)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#components)
 
 **Checklist**
-- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated); Ask LoanSight (shows the SQL); releases and model (with the 14-release check)
+- [ ] Portfolio dashboard; fairness view (with the limits of metro-level data stated; Group by: state, minority share, share of applicants 62+; columns: active loans, flag rate, precision, recall, gap vs all loans); Ask LoanSight (shows the SQL); releases and model (with the 14-release check, and each tier's order and order check per release); the fairness view shows the list and the review queues (`scope`)
 
-**Done when:** all seven pages work on staging.
+**Done when:** all eight pages work on staging.
 
 ## M7 Deployment
 
-### I1 Terraform: S3, IAM, ECR, API instance, OIDC, budget ([#38](https://github.com/codeofduty3/loansight/issues/38))
+### I1 Terraform: S3, IAM, ECR, API and processing instances, OIDC, budget ([#38](https://github.com/codeofduty3/loansight/issues/38))
 **Owner:** Dany · **Due:** Dec 9 · **Milestone:** M7 Deployment · **Labels:** P0, area:infra
 
-**Goal:** every AWS resource the API needs, in code.
+**Goal:** every AWS resource the API and the pipeline run on, in code, with team access to them, so the pipeline can be tested on AWS (D2) before I2 schedules it.
 
 **Read first**
 - [Proposal 5.3 Infrastructure (Terraform)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#infrastructure-terraform)
@@ -638,16 +658,23 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [EC2 IAM policy (prototype)](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/deploy/ec2/iam-policy.json)
 
 **Checklist**
-- [ ] `s3.tf`, `ecr.tf`, `api.tf`, `github_oidc.tf`, `budget.tf` as in the proposal's table; state in `tfstate/`
+- [ ] `s3.tf`, `ecr.tf`, `api.tf`, `processing.tf`, `github_oidc.tf`, `budget.tf` as in the proposal's table, except the bucket: the data stays under `loansight/` in the existing course bucket `damg7245-codeofduty3`, which `s3.tf` looks up without changing its bucket-wide settings, and every role is limited to that prefix; state in `loansight/tfstate/`
+- [ ] `processing.tf` (moved from I2 so D2 can run on AWS): r6i.2xlarge, 200 GB gp3, no inbound, Session Manager, a role that reads and writes the data bucket and can stop only its own instance; it is created stopped
+- [ ] The processing instance runs a released image, not a copy of the code: ECR `loansight-pipeline` with the code and Compose file inside, pushed by `pipeline-image.yml` on merges to `staging` and `main` (and `make pipeline-image` for a branch); a service on the instance pulls the tag in `image-tag` and starts the stack on every boot
+- [ ] The pipeline writes every key under `S3_ROOT=loansight` (manifests and gold were at the bucket's top level)
+- [ ] CloudWatch: every container's output on both instances to `/loansight/api` and `/loansight/processing` (Docker's `awslogs` driver, capped local copy), and the group `/loansight/airflow-tasks` for I2; 30-day retention
+- [ ] Parameter Store: the pipeline's settings and secrets under `/loansight/pipeline/` (one per `.env` variable), set by the team with `aws ssm put-parameter`; the processing instance writes `.env` from them on every start. Terraform grants the access (`parameters.tf`) but never holds the values
+- [ ] Group `loansight-developers` (Kahan, Julio): read and write the data bucket; start, stop and Session Manager on the processing instance
 - [ ] Caddy with HTTPS for the production and staging subdomains; Session Manager, no SSH
-- [ ] Docs: the AWS resources section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md)
+- [ ] Import the DVC access created by hand for S2 ([#12](https://github.com/codeofduty3/loansight/issues/12)) with [`infra/bootstrap/dvc_access.sh`](https://github.com/codeofduty3/loansight/blob/staging/infra/bootstrap/dvc_access.sh), listed under "Created by hand, to import" in `infra/README.md`: the GitHub OIDC provider and the role `loansight-ci-dvc-read` into `github_oidc.tf`, and the policy `LoansightDvcPush` and group `loansight-dvc-writers` into the IAM files; then delete the script. The bucket `damg7245-codeofduty3` also holds another project's public `lantern/` folder, so don't manage its bucket policy or any other bucket-wide setting
+- [ ] Docs: the AWS resources section of [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md), and the start, connect and stop steps in the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md)
 
 **Done when:** `terraform apply` creates everything from scratch, and `terraform plan` afterwards shows no changes.
 
-### I2 Processing instance and EventBridge; run on AWS ([#39](https://github.com/codeofduty3/loansight/issues/39))
+### I2 EventBridge schedule; run the pipeline on AWS ([#39](https://github.com/codeofduty3/loansight/issues/39))
 **Owner:** Julio · **Due:** Dec 11 (morning) · **Milestone:** M7 Deployment · **Labels:** P0, area:infra, area:data · **Depends on:** I1, D7
 
-**Goal:** the weekly pipeline runs on AWS by itself and stops itself.
+**Goal:** the daily pipeline runs on AWS by itself and stops itself.
 
 **Read first**
 - [Proposal 5.3 Pipeline orchestration (Airflow)](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/05-3-architecture.md#pipeline-orchestration-airflow): the run lifecycle and where Airflow runs
@@ -655,9 +682,9 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Ingestion README: Running in AWS](https://github.com/codeofduty3/loansight/blob/dcb8318d71677b0d5ee0d0e5a1de8859f21864b6/code/ingestion/README.md#running-in-aws-required-for-the-project)
 
 **Checklist**
-- [ ] `processing.tf` and `schedule.tf`: the instance, an IAM role that can stop only itself, the Monday 06:00 UTC schedule, Airflow logs to S3
-- [ ] One real `weekly_run` end to end on AWS; the instance stops itself afterwards
-- [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md) (start, stop, Session Manager, logs)
+- [ ] `schedule.tf`: a daily 06:00 UTC (1:00 AM EST) schedule (daily, not weekly as in the proposal: the team moved to a daily check for a new Fannie Mae release), with a role that can start only the processing instance; Airflow task logs to CloudWatch, not S3: set `AIRFLOW__LOGGING__REMOTE_LOGGING=True`, `AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER=cloudwatch://arn:aws:logs:us-east-1:910869613869:log-group:/loansight/airflow-tasks` and `AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID=aws_default` (I1 creates the group and the permissions; the image already has the Amazon provider). The instance, its role and team access moved to I1 ([#38](https://github.com/codeofduty3/loansight/issues/38)) so D2 could run on AWS first; the instance runs the pipeline image I1 builds (see the processing-instance section of `docs/operations.md`). Stop it at the end of `daily_run` (D7, [#19](https://github.com/codeofduty3/loansight/issues/19)), every day, including the runs that find no new release
+- [ ] One real `daily_run` end to end on AWS; the instance stops itself afterwards
+- [ ] Docs: the processing-instance section of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md): the daily schedule, the pipeline setup and the logs (I1 writes start, connect and stop)
 
 **Done when:** a scheduled run completes and the instance is stopped afterwards.
 
@@ -673,11 +700,37 @@ research/  notebooks and prototyping scripts (not linted or tested)
 
 **Checklist**
 - [ ] `.github/workflows/deploy.yml`: on push to `staging`, deploy the staging API and the `loansight-staging` app; on push to `main`, deploy production; AWS through OIDC
+- [ ] API spec site in `deploy.yml`: when `docs/api/**` changes, push to `main` deploys `docs/api/` to [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) (`vercel deploy --prod`), and push to `staging` deploys a preview aliased to [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app); secrets `VERCEL_API_DOCS_TOKEN` (a token scoped to the API docs project), `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`
+- [ ] Codelab in `deploy.yml`: when `docs/codelab.md`, `docs/codelab/**` or `docs/images/**` changes, build with claat and deploy; push to `main` deploys [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app), push to `staging` a preview aliased to [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app); secrets `VERCEL_CODELAB_PROJECT_ID` and `VERCEL_CODELAB_TOKEN` (a token scoped to the codelab project), plus `VERCEL_ORG_ID`
 - [ ] GitHub environments `staging` and `production` with their secrets; production needs a manual approval
 - [ ] Production and staging URLs in the README
 - [ ] Docs: the deploy, rollback (redeploy the previous image SHA) and secrets sections of [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md)
 
 **Done when:** a merge to `staging` shows up on the staging app without manual steps.
+
+### I4 Streamlit app on the API instance ([#119](https://github.com/codeofduty3/loansight/issues/119))
+**Owner:** Dany · **Due:** Dec 16 · **Milestone:** M7 Deployment · **Labels:** P0, area:app, area:infra, area:ci · **Depends on:** I3
+
+**Goal:** the Streamlit app runs on the API instance next to the API, one container per environment, behind HTTPS and a password, and deploys from `deploy.yml` like the API.
+
+**Read first**
+- [`docs/operations.md`: Environments, Deploy, Secrets](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md#environments)
+- [`infra/templates/api-cloud-init.sh.tftpl`](https://github.com/codeofduty3/loansight/blob/staging/infra/templates/api-cloud-init.sh.tftpl): the instance's Compose stack, Caddyfile and `start.sh`
+- [`.github/workflows/deploy.yml`](https://github.com/codeofduty3/loansight/blob/staging/.github/workflows/deploy.yml): the `api` job to mirror
+- [AI spec 10. Deployment](https://github.com/codeofduty3/loansight/blob/8132fe8fd59ac97a362255f683764db284078b58/docs/ai_technical_specification.md#10-deployment): planned Streamlit Community Cloud
+
+**Checklist**
+- [ ] `app/Dockerfile`: installs from `app/requirements.txt`, no secrets in the image; `secrets.toml` written on the instance from Parameter Store at start and mounted read-only
+- [ ] The app calls its environment's API over the instance's Docker network (`http://api-<environment>:8000`), so the API key never crosses the internet
+- [ ] Caddy: HTTPS for `app.<ip>.sslip.io` and `staging-app.<ip>.sslip.io`, WebSocket through the proxy
+- [ ] Access: the app opens on a sign-in step where the reviewer picks their name from the team list in Parameter Store (`access/reviewers`), remembered in the browser. Google sign-in (`st.login`) was dropped (#150 closed as not planned)
+- [ ] `deploy.yml`: an `app` job that builds and pushes `loansight-app` to ECR and starts it through SSM when `app/` changes, with a health check (`/_stcore/health`) and rollback; production waits for the same approval as the API
+- [ ] Terraform: ECR repository, IAM, Parameter Store record; `make tf-check` passes
+- [ ] Memory: container limits; measure real use with `docker stats` on staging and record it with its date; if four containers don't fit in 4 GiB, propose the instance size
+- [ ] Keep the Community Cloud apps until the new staging app is confirmed working; turning them off is Dany's call
+- [ ] Docs: [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/operations.md#environments) Environments (with the measured memory), Deploy, Set up deploys, Rollback and Secrets; [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md#environments-staging-and-production) AWS resources and Environments; `app/README.md`; every other page that names Community Cloud. Format: [Writing a docs section](https://github.com/codeofduty3/loansight/blob/staging/docs/README.md#writing-a-docs-section).
+
+**Done when:** on staging, the app is served over HTTPS from the instance behind a password, talks to the staging API internally, redeploys on merge to `staging` with a health check and rollback, memory is measured and recorded, and `make lint links test-repo tf-check` pass.
 
 ## M8 Testing and release
 

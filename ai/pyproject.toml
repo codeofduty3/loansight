@@ -1,0 +1,43 @@
+[project]
+name = "loansight-ai"
+version = "0.1.0"
+description = "LoanSight LLM layer: LLM gateway, MCP data server, RAG, LangGraph agents, guardrails, LLM evaluation"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "loansight-common",  # table schemas and the serving-file contract; installed from ../common, not PyPI
+  "duckdb==2.0.1",
+  "pandas==3.1.2",
+  "pyarrow==26.0.1",
+  "numpy==2.3.5",
+  "pydantic>=2.8",
+  "pydantic-settings>=2.4",
+  "sqlglot>=25",
+  "mcp>=2.0",  # MCPServer API (mcp.server.mcpserver)
+  "langgraph>=0.4",
+  "litellm==1.111.1",  # LLM gateway (Router, callbacks); pinned exactly: supply-chain risk
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "fastembed>=0.4",
+  "httpx",
+  "pyyaml",
+  "beautifulsoup4",
+  "pypdf>=6",  # reads the loan performance glossary (a PDF) for the guidance index
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["loansight_ai*"]
+
+[tool.setuptools.package-data]
+"loansight_ai.llm" = ["llm_config.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

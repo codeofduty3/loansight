@@ -1,0 +1,408 @@
+#!/bin/bash
+# API instance first boot (infra/api.tf). Installs Docker, writes the Compose stack and start.sh to
+# /opt/loansight and installs the loansight-api service, which runs start.sh on every boot: it
+# starts Caddy, writes each environment's secrets from Parameter Store (/loansight/api/<environment>/
+# for the API, /loansight/app/<environment>/ for the Streamlit app) and starts the API and app
+# containers. deploy.yml runs start.sh through SSM to deploy a new image.
+set -euxo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io docker-compose-v2 amazon-ecr-credential-helper
+snap install aws-cli --classic
+systemctl enable --now docker
+
+# Every container's output goes to CloudWatch, one stream per container. "non-blocking" keeps a
+# container running if CloudWatch is slow; Docker also keeps a capped local copy for docker logs.
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "log-driver": "awslogs",
+  "log-opts": {
+    "awslogs-region": "${region}",
+    "awslogs-group": "${log_group}",
+    "tag": "{{.Name}}",
+    "mode": "non-blocking",
+    "max-buffer-size": "4m"
+  }
+}
+JSON
+systemctl restart docker
+
+# The host's own logs: start.sh's output (it also writes start.log, below) and cloud-init's first-boot
+# output. The CloudWatch agent sends them to this instance's group, one stream per instance and file.
+# If the agent can't be installed, the script goes on without it.
+mkdir -p /var/log/loansight
+if wget -q https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb -O /tmp/amazon-cloudwatch-agent.deb \
+  && dpkg -i /tmp/amazon-cloudwatch-agent.deb; then
+  cat > /opt/aws/amazon-cloudwatch-agent/etc/host-logs.json <<'AGENT'
+{
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          { "file_path": "/var/log/loansight/start.log", "log_group_name": "${log_group}", "log_stream_name": "{instance_id}/start" },
+          { "file_path": "/var/log/cloud-init-output.log", "log_group_name": "${log_group}", "log_stream_name": "{instance_id}/cloud-init" }
+        ]
+      }
+    }
+  }
+}
+AGENT
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/host-logs.json -s
+else
+  echo "CloudWatch agent not installed: the host's logs stay on the instance" >&2
+fi
+
+# docker pulls from ECR with the instance role.
+mkdir -p /root/.docker
+cat > /root/.docker/config.json <<'JSON'
+{ "credHelpers": { "${ecr_registry}": "ecr-login" } }
+JSON
+
+mkdir -p /opt/loansight/data/production /opt/loansight/data/staging
+chown -R 10001:10001 /opt/loansight/data   # the API image runs as uid 10001
+# Each app's secrets.toml, written by start.sh. The app image runs as uid 10001 too.
+mkdir -p /opt/loansight/app/production /opt/loansight/app/staging
+chown -R 10001:10001 /opt/loansight/app
+chmod 700 /opt/loansight/app/production /opt/loansight/app/staging
+cd /opt/loansight
+
+cat > Caddyfile <<'CADDY'
+{
+	email ${acme_email}
+}
+
+${production_host} {
+	reverse_proxy api-production:8000
+}
+
+${staging_host} {
+	reverse_proxy api-staging:8000
+}
+
+# The Streamlit apps. Caddy proxies them as they are; reverse_proxy carries Streamlit's WebSocket
+# (/_stcore/stream) too. Team members pick their name in the app; see app/loansight_app/ui.py.
+${app_production_host} {
+	reverse_proxy app-production:8501
+}
+
+${app_staging_host} {
+	reverse_proxy app-staging:8501
+}
+CADDY
+
+# The image tags come from /opt/loansight/.env (PRODUCTION_TAG, STAGING_TAG for the API,
+# PRODUCTION_APP_TAG, STAGING_APP_TAG for the app), which start.sh writes when deploy.yml names a
+# tag. The secrets files are written by start.sh from Parameter Store. All containers share the
+# project's network, so each app calls its API at http://api-<environment>:8000 and the API key
+# never leaves the instance.
+cat > compose.yaml <<'COMPOSE'
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  api-production:
+    image: ${ecr_repository}:$${PRODUCTION_TAG:-production}
+    restart: unless-stopped
+    mem_limit: ${api_mem_limit}
+    env_file:
+      - path: production.env
+      - path: production.secrets.env
+        required: false   # start.sh writes it before it starts api-production
+    volumes: ["./data/production:/srv/data"]
+
+  api-staging:
+    image: ${ecr_repository}:$${STAGING_TAG:-staging}
+    restart: unless-stopped
+    mem_limit: ${api_mem_limit}
+    env_file:
+      - path: staging.env
+      - path: staging.secrets.env
+        required: false   # start.sh writes it before it starts api-staging
+    volumes: ["./data/staging:/srv/data"]
+
+  app-production:
+    image: ${ecr_app_repository}:$${PRODUCTION_APP_TAG:-production}
+    restart: unless-stopped
+    mem_limit: ${app_mem_limit}
+    volumes: ["./app/production/secrets.toml:/srv/app/.streamlit/secrets.toml:ro"]
+
+  app-staging:
+    image: ${ecr_app_repository}:$${STAGING_APP_TAG:-staging}
+    restart: unless-stopped
+    mem_limit: ${app_mem_limit}
+    volumes: ["./app/staging/secrets.toml:/srv/app/.streamlit/secrets.toml:ro"]
+
+volumes:
+  caddy-data:
+  caddy-config:
+COMPOSE
+
+# Settings that aren't secret (api/loansight_api/config.py). Both environments read the same serving
+# pointer; each keeps its own SQLite file under /opt/loansight/data/<environment>.
+for env in production staging; do
+  cat > "$env.env" <<ENV
+LOANSIGHT_ENV=$env
+LOANSIGHT_SERVING_POINTER=s3://${bucket}/${data_prefix}/serving/current.json
+LOANSIGHT_RAG_POINTER=s3://${bucket}/${data_prefix}/rag/current.json
+LOANSIGHT_GOLD_ROOT=s3://${bucket}/${data_prefix}/gold
+LOANSIGHT_SILVER_ROOT=s3://${bucket}/${data_prefix}/silver
+LOANSIGHT_BACKUP_ROOT=s3://${bucket}/${data_prefix}/backups/$env
+LOANSIGHT_S3_BUCKET=${bucket}
+LOANSIGHT_SERVING_CACHE_DIR=data/serving
+LOANSIGHT_SQLITE_PATH=data/loansight.sqlite
+AWS_DEFAULT_REGION=${region}
+ENV
+done
+
+cat > write_secrets.py <<'WRITE'
+"""Write an environment's secrets file from its settings in Parameter Store.
+
+stdin is the JSON from `aws ssm get-parameters-by-path`. Each parameter's last path segment is the
+variable name (/loansight/api/staging/OPENAI_API_KEY sets OPENAI_API_KEY). Compose reads the file after
+<environment>.env, so a parameter can also change a setting from that file. Exits 3, writing
+nothing, if LOANSIGHT_API_KEY isn't set: the API doesn't start without it.
+"""
+
+import json
+import os
+import re
+import sys
+
+out = sys.argv[1]
+params = {}
+for p in json.load(sys.stdin).get("Parameters", []):
+    name = p["Name"].rsplit("/", 1)[-1]
+    value = p["Value"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        sys.exit(p["Name"] + ": the last part of the name must be a variable name")
+    if "'" in value or "\n" in value:
+        sys.exit(p["Name"] + ": a value can't contain a single quote or a line break")
+    params[name] = value
+if "LOANSIGHT_API_KEY" not in params:
+    sys.exit(3)
+lines = ["# Written by start.sh from Parameter Store. Change the parameters, not this file."]
+# Single quotes: Compose takes the value as written, with no $ interpolation.
+lines += [name + "='" + params[name] + "'" for name in sorted(params)]
+os.umask(0o077)
+with open(out + ".tmp", "w") as f:
+    f.write("\n".join(lines) + "\n")
+os.replace(out + ".tmp", out)
+print("wrote " + out + ": " + ", ".join(sorted(params)))
+WRITE
+
+cat > write_app_secrets.py <<'WRITE'
+"""Write a Streamlit app's secrets.toml from Parameter Store.
+
+  write_app_secrets.py toml <out> <api_url> <api_params.json>   stdin: /loansight/app/<environment>/
+
+toml: api_url is the environment's API on the instance's Docker network, api_key its
+LOANSIGHT_API_KEY (from api_params.json, what start.sh read from /loansight/api/<environment>/).
+Every other parameter under /loansight/app/<environment>/ goes in too, the path below the
+environment giving its TOML table: /loansight/app/staging/auth/client_id sets client_id in [auth]
+(Streamlit's sign-in). analyst_email is for local runs only and is refused. Exits 3, writing nothing, if LOANSIGHT_API_KEY isn't set.
+"""
+
+import json
+import os
+import re
+import sys
+
+KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+BCRYPT = re.compile(r"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}")
+RESERVED = {"api_url", "api_key", "analyst_email"}
+
+
+def parameters(stream):
+    return json.load(stream).get("Parameters", [])
+
+
+def write(out, lines, uid=None):
+    os.umask(0o077)
+    with open(out + ".tmp", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if uid is not None:  # the app container runs as uid 10001 and only reads it
+        os.chown(out + ".tmp", uid, uid)
+        os.chmod(out + ".tmp", 0o400)
+    os.replace(out + ".tmp", out)
+
+
+def toml_string(value):
+    # A JSON string is a TOML basic string, once DEL is escaped too.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def emit(node, path, lines):
+    scalars = sorted(k for k, v in node.items() if not isinstance(v, dict))
+    tables = sorted(k for k, v in node.items() if isinstance(v, dict))
+    if path and scalars:
+        lines += ["", "[" + ".".join(path) + "]"]
+    lines += [k + " = " + toml_string(node[k]) for k in scalars]
+    for k in tables:
+        emit(node[k], path + [k], lines)
+
+
+def toml(out, api_url, api_params_path):
+    with open(api_params_path) as f:
+        api = {p["Name"].rsplit("/", 1)[-1]: p["Value"] for p in parameters(f)}
+    if "LOANSIGHT_API_KEY" not in api:
+        sys.exit(3)
+    tree = {"api_url": api_url, "api_key": api["LOANSIGHT_API_KEY"]}
+    names = []
+    for p in parameters(sys.stdin):
+        parts = p["Name"].split("/")[4:]  # below /loansight/app/<environment>/
+        if not parts or not all(KEY.fullmatch(part) for part in parts):
+            sys.exit(p["Name"] + ": each part of the name below the environment must be a TOML bare key")
+        if parts[0] in RESERVED:
+            sys.exit(p["Name"] + ": " + parts[0] + " is set by start.sh or is for local runs only")
+        node = tree
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                sys.exit(p["Name"] + ": " + part + " is both a value and a table")
+        if isinstance(node.get(parts[-1]), dict):
+            sys.exit(p["Name"] + ": " + parts[-1] + " is both a value and a table")
+        node[parts[-1]] = p["Value"]
+        names.append(".".join(parts))
+    lines = ["# Written by start.sh from Parameter Store. Change the parameters, not this file."]
+    emit(tree, [], lines)
+    write(out, lines, uid=10001 if os.geteuid() == 0 else None)
+    print("wrote " + out + ": " + ", ".join(["api_url", "api_key"] + sorted(names)))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["toml"] and len(sys.argv) == 5:
+        toml(*sys.argv[2:])
+    else:
+        sys.exit("usage: write_app_secrets.py toml <out> <api_url> <api_params.json>")
+WRITE
+
+cat > start.sh <<'START'
+#!/bin/bash
+# Start Caddy and the API and app containers, with each environment's secrets read again from
+# Parameter Store (/loansight/api/<environment>/, /loansight/app/<environment>/).
+#   start.sh                               everything, on the tags in .env (the loansight-api service, on boot)
+#   start.sh staging                       one environment's API and app, on their tags in .env (after changing a parameter)
+#   start.sh api-staging staging-<commit>  one container, on that image: deploy.yml, or a rollback
+#   start.sh app-staging staging-<commit>
+#   start.sh staging staging-<commit>      the same as api-staging (deploy.yml before the app moved here)
+# With nothing named, a container that can't start doesn't stop the others, and the script exits 0.
+set -euo pipefail
+# Output goes to the journal as before and to start.log, which the CloudWatch agent sends (cloud-init above).
+exec > >(tee -a /var/log/loansight/start.log) 2>&1
+cd /opt/loansight
+export AWS_DEFAULT_REGION=${region}
+export PATH="$PATH:/snap/bin"
+
+# One run at a time: deploy.yml's API and app jobs can call it together, and the service on boot.
+exec 9> .start.lock
+flock 9
+
+usage() {
+  echo "usage: start.sh [production|staging [tag]] | start.sh api-<environment>|app-<environment> [tag]" >&2
+  exit 2
+}
+tag=""
+if [ $# -eq 0 ]; then
+  services="api-production app-production api-staging app-staging"
+else
+  case "$1" in
+    production|staging) if [ $# -gt 1 ]; then services="api-$1"; else services="api-$1 app-$1"; fi ;;
+    api-production|api-staging|app-production|app-staging) services=$1 ;;
+    *) usage ;;
+  esac
+  if [ $# -gt 1 ]; then tag=$2; fi
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+docker compose up -d caddy
+
+failed=0
+for svc in $services; do
+  kind=$(echo "$svc" | cut -d- -f1)
+  env=$(echo "$svc" | cut -d- -f2)
+  # The tag's variable in .env: STAGING_TAG for api-staging, STAGING_APP_TAG for app-staging.
+  var=$(echo "$env" | tr '[:lower:]' '[:upper:]')
+  if [ "$kind" = app ]; then var="$var"_APP_TAG; else var="$var"_TAG; fi
+  # A tag given here wins over .env for this run; it is saved to .env only once its container is healthy.
+  if [ -n "$tag" ]; then export "$var=$tag"; fi
+
+  # Both need the API's settings: the API its secrets file, the app its api_key. Captured through a
+  # pipe and written by bash: run through SSM, the aws snap writes nothing to a file it is
+  # redirected to (exit 0, 0 bytes), though it writes to a pipe.
+  status=0
+  api_json=$(aws ssm get-parameters-by-path --path "/loansight/api/$env/" --recursive --with-decryption --output json) \
+    || status=$?
+  if [ "$status" = 0 ]; then printf '%s\n' "$api_json" > "$tmp/api-$env.json"; fi
+  if [ "$status" = 0 ] && [ "$kind" = api ]; then
+    python3 write_secrets.py "$env.secrets.env" < "$tmp/api-$env.json" || status=$?
+  elif [ "$status" = 0 ]; then
+    aws ssm get-parameters-by-path --path "/loansight/app/$env/" --recursive --with-decryption --output json \
+      | python3 write_app_secrets.py toml "app/$env/secrets.toml" "http://api-$env:8000" "$tmp/api-$env.json" \
+      || status=$?
+  fi
+  if [ "$status" = 3 ]; then
+    echo "$svc: not started, /loansight/api/$env/LOANSIGHT_API_KEY isn't set in Parameter Store (docs/operations.md#secrets)" >&2
+    failed=1
+    continue
+  elif [ "$status" != 0 ]; then
+    echo "$svc: not started, its settings in Parameter Store couldn't be read" >&2
+    failed=1
+    continue
+  fi
+
+  # The app reads secrets.toml, a mounted file, only when it starts: recreate it every time.
+  recreate=""
+  if [ "$kind" = app ]; then recreate="--force-recreate"; fi
+  # Wait for the image's health check within 3 minutes: the API's /health answers 200 or 503,
+  # the app's /_stcore/health answers 200.
+  if docker compose pull "$svc" && docker compose up -d --no-deps $recreate --wait --wait-timeout 180 "$svc"; then
+    if [ -n "$tag" ]; then
+      touch .env
+      { grep -v "^$var=" .env || true; echo "$var=$tag"; } > .env.tmp
+      mv .env.tmp .env
+    fi
+    echo "$svc: running $(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q "$svc")")"
+  else
+    echo "$svc: the container didn't become healthy; see its log: docker compose logs --tail 50 $svc" >&2
+    failed=1
+    if [ -n "$tag" ]; then
+      echo "$svc: going back to the image in .env" >&2
+      unset "$var"
+      docker compose up -d --no-deps $recreate "$svc" || true
+    fi
+  fi
+done
+
+if [ $# -gt 0 ]; then exit "$failed"; fi
+exit 0
+START
+chmod +x start.sh
+
+cat > /etc/systemd/system/loansight-api.service <<'UNIT'
+[Unit]
+Description=LoanSight API and app (Caddy, and the production and staging API and app containers)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/loansight/start.sh
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now loansight-api

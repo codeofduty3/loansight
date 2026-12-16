@@ -1,0 +1,267 @@
+[  262s] snapshots for 26 releases 2019-03 to 2025-06; 100 servicers
+[  273s] training rows: 1,541,732 R9 loan-releases; 5,129,338 in the 1-in-8 sample
+[  285s] 2022-03 L_trouble (96 inputs): top 10% tier 1 357 vs 360 | tier 2 232 vs 215 | tier 4 368 vs 336 | promoted=True
+[  299s] 2022-03 L_trouble_v2 (173 inputs): top 10% tier 1 346 vs 360 | tier 2 247 vs 215 | tier 4 408 vs 336 | promoted=True
+[  317s] 2022-03 O_all (84 inputs): top 10% tier 1 363 vs 360 | tier 2 204 vs 215 | tier 4 250 vs 336 | promoted=True
+[  329s] 2022-06 L_trouble (96 inputs): top 10% tier 1 313 vs 302 | tier 2 286 vs 296 | tier 4 380 vs 350 | promoted=True
+[  349s] 2022-06 L_trouble_v2 (176 inputs): top 10% tier 1 331 vs 302 | tier 2 297 vs 296 | tier 4 361 vs 350 | promoted=True
+[  372s] 2022-06 O_all (84 inputs): top 10% tier 1 314 vs 302 | tier 2 240 vs 296 | tier 4 272 vs 350 | promoted=True
+[  385s] 2022-09 L_trouble (96 inputs): top 10% tier 1 328 vs 305 | tier 2 325 vs 324 | tier 4 546 vs 459 | promoted=True
+[  408s] 2022-09 L_trouble_v2 (177 inputs): top 10% tier 1 343 vs 305 | tier 2 341 vs 324 | tier 4 454 vs 459 | promoted=True
+[  436s] 2022-09 O_all (85 inputs): top 10% tier 1 317 vs 305 | tier 2 243 vs 324 | tier 4 341 vs 459 | promoted=True
+[  451s] 2022-12 L_trouble (97 inputs): top 10% tier 1 400 vs 363 | tier 2 404 vs 464 | tier 4 557 vs 497 | promoted=True
+[  477s] 2022-12 L_trouble_v2 (178 inputs): top 10% tier 1 425 vs 363 | tier 2 424 vs 464 | tier 4 484 vs 497 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  511s] 2022-12 O_all (85 inputs): top 10% tier 1 401 vs 363 | tier 2 323 vs 464 | tier 4 314 vs 497 | promoted=False
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  528s] 2023-03 L_trouble (97 inputs): top 10% tier 1 358 vs 368 | tier 2 326 vs 389 | tier 4 840 vs 774 | promoted=True
+[  563s] 2023-03 L_trouble_v2 (180 inputs): top 10% tier 1 410 vs 368 | tier 2 378 vs 389 | tier 4 743 vs 774 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  610s] 2023-03 O_all (85 inputs): top 10% tier 1 373 vs 368 | tier 2 315 vs 389 | tier 4 458 vs 774 | promoted=False
+[  633s] 2023-06 L_trouble (98 inputs): top 10% tier 1 396 vs 372 | tier 2 394 vs 468 | tier 4 774 vs 750 | promoted=True
+[  670s] 2023-06 L_trouble_v2 (166 inputs): top 10% tier 1 420 vs 372 | tier 2 469 vs 468 | tier 4 749 vs 750 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  723s] 2023-06 O_all (85 inputs): top 10% tier 1 384 vs 372 | tier 2 398 vs 468 | tier 4 399 vs 750 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  750s] 2023-09 L_trouble (98 inputs): top 10% tier 1 378 vs 382 | tier 2 462 vs 544 | tier 4 832 vs 825 | promoted=True
+[  794s] 2023-09 L_trouble_v2 (167 inputs): top 10% tier 1 395 vs 382 | tier 2 540 vs 544 | tier 4 830 vs 825 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  858s] 2023-09 O_all (85 inputs): top 10% tier 1 417 vs 382 | tier 2 487 vs 544 | tier 4 398 vs 825 | promoted=True
+[  883s] 2023-12 L_trouble (98 inputs): top 10% tier 1 396 vs 441 | tier 2 501 vs 533 | tier 4 872 vs 875 | promoted=True
+[  926s] 2023-12 L_trouble_v2 (168 inputs): top 10% tier 1 433 vs 441 | tier 2 619 vs 533 | tier 4 911 vs 875 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[  996s] 2023-12 O_all (85 inputs): top 10% tier 1 458 vs 441 | tier 2 492 vs 533 | tier 4 447 vs 875 | promoted=True
+[ 1019s] 2024-03 L_trouble (98 inputs): top 10% tier 1 347 vs 422 | tier 2 507 vs 531 | tier 4 1183 vs 1113 | promoted=True
+[ 1064s] 2024-03 L_trouble_v2 (170 inputs): top 10% tier 1 388 vs 422 | tier 2 633 vs 531 | tier 4 1243 vs 1113 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[ 1137s] 2024-03 O_all (85 inputs): top 10% tier 1 397 vs 422 | tier 2 479 vs 531 | tier 4 676 vs 1113 | promoted=True
+[ 1162s] 2024-06 L_trouble (98 inputs): top 10% tier 1 380 vs 480 | tier 2 591 vs 599 | tier 4 1115 vs 1050 | promoted=True
+[ 1209s] 2024-06 L_trouble_v2 (172 inputs): top 10% tier 1 425 vs 480 | tier 2 784 vs 599 | tier 4 1172 vs 1050 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[ 1287s] 2024-06 O_all (85 inputs): top 10% tier 1 416 vs 480 | tier 2 600 vs 599 | tier 4 629 vs 1050 | promoted=True
+[ 1311s] 2024-09 L_trouble (98 inputs): top 10% tier 1 427 vs 579 | tier 2 629 vs 597 | tier 4 1066 vs 1019 | promoted=True
+[ 1360s] 2024-09 L_trouble_v2 (174 inputs): top 10% tier 1 506 vs 579 | tier 2 844 vs 597 | tier 4 1142 vs 1019 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[ 1445s] 2024-09 O_all (85 inputs): top 10% tier 1 463 vs 579 | tier 2 598 vs 597 | tier 4 654 vs 1019 | promoted=True
+[ 1470s] 2024-12 L_trouble (98 inputs): top 10% tier 1 496 vs 692 | tier 2 637 vs 593 | tier 4 1082 vs 1001 | promoted=True
+[ 1529s] 2024-12 L_trouble_v2 (175 inputs): top 10% tier 1 595 vs 692 | tier 2 865 vs 593 | tier 4 1173 vs 1001 | promoted=True
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+/Users/danysigha/Desktop/loansight/risk/.venv/lib/python3.11/site-packages/sklearn/utils/extmath.py:229: RuntimeWarning: invalid value encountered in matmul
+  ret = a @ b
+[ 1623s] 2024-12 O_all (85 inputs): top 10% tier 1 569 vs 692 | tier 2 585 vs 593 | tier 4 598 vs 1001 | promoted=False
+[ 1651s] 2025-03 L_trouble (98 inputs): top 10% tier 1 440 vs 584 | tier 2 612 vs 515 | tier 4 1329 vs 1238 | promoted=True
+[ 1704s] 2025-03 L_trouble_v2 (175 inputs): top 10% tier 1 524 vs 584 | tier 2 831 vs 515 | tier 4 1403 vs 1238 | promoted=True
+[ 1795s] 2025-03 O_all (85 inputs): top 10% tier 1 497 vs 584 | tier 2 554 vs 515 | tier 4 747 vs 1238 | promoted=False
+[ 1825s] 2025-06 L_trouble (98 inputs): top 10% tier 1 455 vs 560 | tier 2 691 vs 569 | tier 4 1278 vs 1201 | promoted=True
+[ 1881s] 2025-06 L_trouble_v2 (175 inputs): top 10% tier 1 527 vs 560 | tier 2 942 vs 569 | tier 4 1358 vs 1201 | promoted=True
+[ 1970s] 2025-06 O_all (85 inputs): top 10% tier 1 477 vs 560 | tier 2 622 vs 569 | tier 4 684 vs 1201 | promoted=False
+
+Tier 1, top 10% (judged): defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03        593    360        357           346    363
+2022-06        514    302        313           331    314
+2022-09        528    305        328           343    317
+2022-12        643    363        400           425    401
+2023-03        567    368        358           410    373
+2023-06        563    372        396           420    384
+2023-09        581    382        378           395    417
+2023-12        623    441        396           433    458
+2024-03        552    422        347           388    397
+2024-06        568    480        380           425    416
+2024-09        636    579        427           506    463
+2024-12        758    692        496           595    569
+2025-03        642    584        440           524    497
+2025-06        638    560        455           527    477
+  total: order 6210, L_trouble 5471, L_trouble_v2 6068, O_all 5846
+  model beats order in: L_trouble 4 of 14, L_trouble_v2 6 of 14, O_all 8 of 14
+
+Tier 1, top 25%: defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03       1482    803        820           850    823
+2022-06       1284    693        720           792    719
+2022-09       1319    696        782           793    771
+2022-12       1608    908        965          1035    998
+2023-03       1418    865        912           977    933
+2023-06       1408    924        953           999    953
+2023-09       1453    972        929           955   1014
+2023-12       1558   1113       1005          1081   1099
+2024-03       1380   1036        896           957    971
+2024-06       1421   1141        948          1032   1023
+2024-09       1591   1306       1094          1201   1151
+2024-12       1894   1535       1230          1417   1353
+2025-03       1604   1313       1125          1244   1188
+2025-06       1596   1302       1142          1246   1169
+  total: order 14607, L_trouble 13521, L_trouble_v2 14579, O_all 14165
+  model beats order in: L_trouble 6 of 14, L_trouble_v2 6 of 14, O_all 7 of 14
+
+Tier 2, top 10% (judged): defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03        809    215        232           247    204
+2022-06        983    296        286           297    240
+2022-09       1015    324        325           341    243
+2022-12       1353    464        404           424    323
+2023-03       1020    389        326           378    315
+2023-06       1265    468        394           469    398
+2023-09       1538    544        462           540    487
+2023-12       1763    533        501           619    492
+2024-03       1541    531        507           633    479
+2024-06       1806    599        591           784    600
+2024-09       1868    597        629           844    598
+2024-12       2000    593        637           865    585
+2025-03       1629    515        612           831    554
+2025-06       1811    569        691           942    622
+  total: order 6637, L_trouble 6597, L_trouble_v2 8214, O_all 6140
+  model beats order in: L_trouble 6 of 14, L_trouble_v2 11 of 14, O_all 4 of 14
+
+Tier 2, top 25%: defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03       2022    539        515           516    436
+2022-06       2458    696        662           643    579
+2022-09       2538    784        729           706    619
+2022-12       3382   1001        948           896    793
+2023-03       2551    904        835           812    762
+2023-06       3162   1103       1020          1037    930
+2023-09       3845   1259       1146          1167   1084
+2023-12       4408   1288       1261          1339   1124
+2024-03       3852   1272       1238          1355   1097
+2024-06       4516   1457       1442          1646   1354
+2024-09       4669   1479       1526          1682   1430
+2024-12       5000   1535       1542          1729   1364
+2025-03       4073   1356       1449          1631   1307
+2025-06       4528   1470       1558          1797   1411
+  total: order 16143, L_trouble 15871, L_trouble_v2 16956, O_all 14290
+  model beats order in: L_trouble 4 of 14, L_trouble_v2 7 of 14, O_all 0 of 14
+
+Tier 3, top 10%: defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03        501     79         70            84     38
+2022-06        410     61         68            68     38
+2022-09        346     65         62            62     55
+2022-12        307     52         56            70     45
+2023-03        371     96         93           104     58
+2023-06        317     77         77            69     52
+2023-09        258     59         56            71     43
+2023-12        224     47         53            58     53
+2024-03        227     53         55            68     51
+2024-06        179     34         38            45     39
+2024-09        170     36         34            46     35
+2024-12        237     41         36            45     38
+2025-03        326     62         71            69     53
+2025-06        231     53         57            55     40
+  total: order 815, L_trouble 826, L_trouble_v2 914, O_all 638
+  model beats order in: L_trouble 7 of 14, L_trouble_v2 12 of 14, O_all 2 of 14
+
+Tier 3, top 25%: defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03       1252    138        139           172    112
+2022-06       1025    129        141           161     98
+2022-09        866    132        152           147    125
+2022-12        766    121        131           130    101
+2023-03        927    192        209           213    161
+2023-06        792    170        171           158    130
+2023-09        646    133        134           138    119
+2023-12        560     97        111           124    105
+2024-03        568    121        131           130    113
+2024-06        447     81         93           107     96
+2024-09        424     77         85            92     80
+2024-12        592     80        102           104     90
+2025-03        814    122        159           158    119
+2025-06        578     98        121           112     93
+  total: order 1691, L_trouble 1879, L_trouble_v2 1946, O_all 1542
+  model beats order in: L_trouble 14 of 14, L_trouble_v2 13 of 14, O_all 4 of 14
+
+Tier 4, top 10% (judged): defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03       5073    336        368           408    250
+2022-06       5492    350        380           361    272
+2022-09       5729    459        546           454    341
+2022-12       5618    497        557           484    314
+2023-03       5736    774        840           743    458
+2023-06       5523    750        774           749    399
+2023-09       5393    825        832           830    398
+2023-12       5203    875        872           911    447
+2024-03       5628   1113       1183          1243    676
+2024-06       5479   1050       1115          1172    629
+2024-09       5620   1019       1066          1142    654
+2024-12       5605   1001       1082          1173    598
+2025-03       5989   1238       1329          1403    747
+2025-06       5849   1201       1278          1358    684
+  total: order 11488, L_trouble 12222, L_trouble_v2 12431, O_all 6867
+  model beats order in: L_trouble 13 of 14, L_trouble_v2 10 of 14, O_all 0 of 14
+
+Tier 4, top 25%: defaults caught
+release  list_size  order  L_trouble  L_trouble_v2  O_all
+2022-03      12682    609        535           623    523
+2022-06      13731    636        586           665    541
+2022-09      14322    836        813           841    677
+2022-12      14046    865        833           860    691
+2023-03      14339   1352       1294          1275    982
+2023-06      13807   1295       1250          1286    915
+2023-09      13482   1418       1374          1408    931
+2023-12      13007   1504       1413          1511    980
+2024-03      14070   1983       1959          2067   1436
+2024-06      13698   1931       1833          1988   1387
+2024-09      14051   1822       1797          1914   1358
+2024-12      14012   1814       1797          1916   1322
+2025-03      14973   2291       2313          2436   1632
+2025-06      14623   2183       2197          2316   1534
+  total: order 20539, L_trouble 19994, L_trouble_v2 21106, O_all 14909
+  model beats order in: L_trouble 2 of 14, L_trouble_v2 10 of 14, O_all 0 of 14
+
+Whole list, tier order then model inside each tier (hybrid) vs #20 order: defaults, 14 releases summed
+  top 5%: order 34787; L_trouble 34955, L_trouble_v2 35921, O_all 35357
+  top 10%: order 59997; L_trouble 59750, L_trouble_v2 61173, O_all 59045
+  top 25%: order 91880; L_trouble 92489, L_trouble_v2 92437, O_all 91732
+
+Verdict (fixed before the run)
+  tier 1, L_trouble: beats the order in 4 of 14 -> fails
+  tier 2, L_trouble: beats the order in 6 of 14 -> fails
+  tier 4, L_trouble: beats the order in 13 of 14 -> passes
+  tier 1, L_trouble_v2: beats the order in 6 of 14 -> fails
+  tier 2, L_trouble_v2: beats the order in 11 of 14 -> passes
+  tier 4, L_trouble_v2: beats the order in 10 of 14 -> passes
+  top 10% of tiers 1, 2 and 4, 14 releases: order 24335, L_trouble 24290, L_trouble_v2 26713
+  L_trouble_v2 REPLACES L_trouble (passes [2, 4] vs [4]; 26713 vs 24290 defaults)
+  tier 1: O_all beats L_trouble_v2 in 4 of 14 (5846 vs 6068 defaults) -> tier 1 uses L_trouble_v2
+[ 1970s] done

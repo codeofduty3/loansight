@@ -1,0 +1,17 @@
+[    0s] L43: replaying 2022-03 … 2025-06
+[   80s] 2022-03: 2022-03_r1 C=0.01 promoted (4025 vs None), 750,084 training rows; order check model/rule [30, 21, 12, 15] / [48, 4, 2, 3]
+[  171s] 2022-06: 2022-06_r1 C=0.01 promoted (4260 vs 3958), 991,419 training rows; order check model/rule [36, 25, 13, 9] / [43, 5, 9, 6]
+[  968s] 2022-09: 2022-09_r1 C=0.01 promoted (4101 vs 4041), 1,225,627 training rows; order check model/rule [33, 24, 11, 9] / [46, 4, 5, 5]
+[ 1114s] 2022-12: 2022-12_r1 C=0.01 promoted (3784 vs 3714), 1,454,975 training rows; order check model/rule [35, 29, 16, 12] / [45, 3, 7, 3]
+[ 1301s] 2023-03: 2023-03_r1 C=0.01 promoted (4152 vs 4109), 1,689,321 training rows; order check model/rule [38, 29, 18, 16] / [44, 9, 9, 7]
+[ 1467s] 2023-06: 2023-06_r1 C=0.01 promoted (4492 vs 4440), 1,913,458 training rows; order check model/rule [40, 20, 15, 12] / [38, 8, 8, 5]
+[ 1669s] 2023-09: 2023-09_r1 C=0.01 promoted (5108 vs 5012), 2,006,459 training rows; order check model/rule [39, 23, 16, 21] / [40, 15, 10, 8]
+[ 1849s] 2023-12: 2023-12_r1 C=0.01 promoted (6002 vs 5778), 2,091,685 training rows; order check model/rule [39, 22, 21, 13] / [38, 13, 13, 17]
+[ 2102s] 2024-03: 2024-03_r1 C=0.01 promoted (6942 vs 6726), 2,179,847 training rows; order check model/rule [44, 32, 20, 25] / [43, 18, 6, 10]
+[ 2311s] 2024-06: 2024-06_r1 C=1.0 promoted (7317 vs 7161), 2,245,194 training rows; order check model/rule [45, 30, 24, 18] / [46, 21, 15, 10]
+[ 2994s] 2024-09: 2024-09_r1 C=0.01 promoted (8012 vs 7891), 2,312,762 training rows; order check model/rule [41, 33, 25, 23] / [46, 27, 12, 18]
+[ 3180s] 2024-12: 2024-12_r1 C=1.0 promoted (8776 vs 8651), 2,380,732 training rows; order check model/rule [44, 35, 19, 23] / [42, 14, 14, 15]
+[ 3385s] 2025-03: 2025-03_r1 C=1.0 promoted (9808 vs 9666), 2,433,759 training rows; order check model/rule [41, 37, 25, 24] / [42, 18, 11, 14]
+[ 3578s] 2025-06: 2025-06_r1 C=1.0 promoted (10274 vs 10162), 2,472,497 training rows; order check model/rule [42, 32, 17, 17] / [46, 25, 14, 12]
+Over 14 releases, the chosen orders' review queues held 1514 defaults against 1174 for the r2 rule order (+340, 95% interval +285 to +396). The interval is above zero: the design is confirmed.
+[ 3579s] done

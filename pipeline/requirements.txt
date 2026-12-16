@@ -1,0 +1,21 @@
+# Installed on top of the Airflow image, pinned by the Airflow constraints file.
+apache-airflow-providers-apache-spark
+pyspark
+boto3
+requests
+# Pinned to the version the API and risk pin (their pyproject files): export_serving
+# writes the serving file with it, and a newer DuckDB can write a storage format
+# that older readers refuse. Also the 20% loan sampling in the train_stack DAG.
+duckdb==2.0.1
+# daily_run's rag_refresh (ai/loansight_ai/rag): guide pages, the glossary PDF
+# and local embeddings. fastembed and pypdf aren't in the Airflow constraints;
+# the rest resolve against them.
+fastembed
+pypdf
+beautifulsoup4
+httpx
+pandas
+pydantic-settings
+# The D7 risk tasks (risk/loansight_risk): the model fit and scoring.
+scikit-learn
+pyarrow

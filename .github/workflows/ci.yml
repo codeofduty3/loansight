@@ -38,12 +38,16 @@ jobs:
               - .github/workflows/ci.yml
               - scripts/ci/**
               - ruff.toml
-            common: [common/**]
+            # common, api and ai test on the serving fixture, so a fixture change runs them too.
+            # The API runs the agents from ai/, so an ai change tests the API too.
+            common: [common/**, tests/fixtures/**]
             risk: [common/**, risk/**]
-            api: [common/**, api/**, docs/api/openapi.yaml]
+            api: [common/**, ai/**, api/**, docs/api/openapi.yaml, tests/fixtures/**]
             app: [app/**]
-            pipeline: [common/**, pipeline/**]
-            ai: [common/**, ai/**]
+            # ai/loansight_ai and risk/loansight_risk are in the pipeline image
+            # (daily_run's rag_refresh and the D7 risk tasks).
+            pipeline: [common/**, pipeline/**, ai/loansight_ai/**, risk/loansight_risk/**]
+            ai: [common/**, ai/**, tests/fixtures/**]
             infra: [infra/**]
       - id: select
         env:
@@ -101,6 +105,9 @@ jobs:
     if: needs.changes.outputs.components != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write  # OIDC sign-in to AWS for the DVC pull below
     strategy:
       fail-fast: false
       matrix:
@@ -115,6 +122,21 @@ jobs:
             ${{ matrix.component }}/pyproject.toml
             ${{ matrix.component }}/requirements*.txt
             common/pyproject.toml
+      # The serving fixture is real loan data, kept in the DVC remote (tests/fixtures/README.md).
+      # common checks its contract; ai runs the MCP tools and agents on it.
+      # Until the repo variable AWS_CI_ROLE_ARN exists (I1), these steps skip and the fixture tests skip too.
+      - name: Sign in to AWS for the fixture
+        if: contains(fromJSON('["common", "ai", "api"]'), matrix.component) && vars.AWS_CI_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Pull the serving fixture
+        if: contains(fromJSON('["common", "ai", "api"]'), matrix.component) && vars.AWS_CI_ROLE_ARN != ''
+        run: |
+          pip install -q "$(grep -E '^dvc\[s3\]==' requirements-dev.txt)"
+          dvc pull tests/fixtures/loansight_fixture.duckdb.dvc
+          echo "LOANSIGHT_REQUIRE_FIXTURE=1" >> "$GITHUB_ENV"
       - run: scripts/ci/test_component.sh ${{ matrix.component }}
 
   docker:
@@ -140,7 +162,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
 
   terraform:
-    name: Terraform fmt and validate
+    name: Terraform fmt, validate and test
     needs: changes
     if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
@@ -155,6 +177,7 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - run: terraform test  # infra/tests: mocked provider, no AWS access
 
   # The one check branch protection requires. It passes when every job above passed or was skipped
   # because nothing it covers changed, so path-filtered jobs never block a PR by not running.

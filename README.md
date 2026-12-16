@@ -2,19 +2,22 @@
 
 [![CI](https://github.com/codeofduty3/loansight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/codeofduty3/loansight/actions/workflows/ci.yml)
 
-**Mortgage default early warning on public Fannie Mae data.** Each quarterly Fannie Mae release, LoanSight flags the active loans most likely to default in the next 12 months. It produces two lists:
+**Mortgage default early warning on public Fannie Mae data.** Each quarterly Fannie Mae release, LoanSight flags the active loans most likely to default in the next 12 months. It produces one list, the **payment-trouble list**: loans that are late now, were late in the last 12 months, or were recently in forbearance.
 
-- **Payment-trouble list:** loans that are late now, were late in the last 12 months, or were recently in forbearance. Simple payment rules pick them and sort them into severity tiers.
-- **Hidden-risk list:** loans with clean payment records, ranked by a model on their loan details. The top 0.5% form a watch list, and analysts review the 50 highest-ranked new loans each release.
+- **Tiers:** simple payment rules pick the loans and sort them into four severity tiers, from 60+ days late (tier 1) to current but late in the last 12 months (tier 4).
+- **Order inside a tier:** either a fixed rule order or a model's probability of default, whichever caught more defaults in that tier's first 50 loans on recent releases.
+- **Review queues:** analysts review the 50 highest-ranked loans in each tier.
 
-Analysts work the lists in a Streamlit app. They can see why each loan was flagged and ask questions in plain English; agents answer with read-only SQL and cite Fannie Mae's guides.
+Analysts work the list in a Streamlit app. They can see why each loan was flagged and ask questions in plain English; agents answer with read-only SQL and cite Fannie Mae's guides.
 
 > **Status:** in development; everything is planned to be done by Friday, December 11, 2026 (the deadline is December 18). Work is tracked on the [LoanSight build board](https://github.com/orgs/codeofduty3/projects/1), with one [task issue](https://github.com/codeofduty3/loansight/issues?q=is%3Aissue+type%3ATask) per piece of work and the overview in [`docs/project-plan.md`](docs/project-plan.md).
 
 | | |
 |---|---|
-| **App** | Production and staging links are added when they're deployed (issue I3) |
-| **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) |
+| **App** | Staging: [staging-app.98-91-144-139.sslip.io](https://staging-app.98-91-144-139.sslip.io), rebuilt on every merge to `staging`. Production: [app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io), deployed on the first merge to `main` (not yet released). No password: anyone with the link can open them, and each reviewer picks their name at a sign-in step before the app opens, which the browser then remembers ([Environments](docs/operations.md#environments)) |
+| **API** | Staging: [staging-api.98-91-144-139.sslip.io/docs](https://staging-api.98-91-144-139.sslip.io/docs) · Production: `https://api.98-91-144-139.sslip.io`, from the first merge to `main` · requests need an API key ([Secrets](docs/operations.md#secrets)) |
+| **API spec** | [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · **This is the staging spec, the contract we are building against. It switches to the production link after release.** |
+| **Codelab** | [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) · [`docs/codelab.md`](docs/codelab.md) · **This is the staging Codelab, rebuilt from `docs/codelab.md` on every merge to `staging`. It switches to the production link after release.** |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
 | **Proof of concept** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [`research/`](research/README.md) |
 | **Ask the repo** | Open an issue and comment `/ask <question>` (or add the `agent:ask` label); a read-only [agentic workflow](.github/workflows/ask-repo.md) on OpenAI (Codex) answers in one comment, citing the files it used |
@@ -24,7 +27,7 @@ Analysts work the lists in a Streamlit app. They can see why each loan was flagg
 
 ![LoanSight architecture](docs/images/architecture/loansight_architecture.png)
 
-Airflow downloads each release to S3. Spark builds typed silver tables and per-release gold tables (snapshots, outcomes, flags, scores, lists), then exports a read-only DuckDB serving file. A FastAPI service serves the lists and runs the LangGraph agents. The agents reach data only through an MCP server. Everything runs on AWS, provisioned with Terraform. More in [`docs/architecture.md`](docs/architecture.md).
+Airflow downloads each release to S3. Spark builds typed silver tables and per-release gold tables (snapshots, outcomes, flags, scores, the list), then exports a read-only DuckDB serving file. A FastAPI service serves the lists and runs the LangGraph agents. The agents reach data only through an MCP server. Everything runs on AWS, provisioned with Terraform. More in [`docs/architecture.md`](docs/architecture.md).
 
 ## Repository
 
@@ -49,7 +52,7 @@ make setup
 make test
 ```
 
-Branches, PRs, CI and the repo rules are in [CONTRIBUTING.md](CONTRIBUTING.md). In short: branch from `staging`, open a PR back into `staging`, and merge it yourself once **CI passed** is green (no approval needed). `staging` is promoted to `main` for releases.
+Branches, PRs, CI and the repo rules are in [CONTRIBUTING.md](CONTRIBUTING.md); coding agents also follow [AGENTS.md](AGENTS.md). In short: branch from `staging`, open a PR back into `staging`, and merge it yourself once **CI passed** is green (no approval needed). `staging` is promoted to `main` for releases.
 
 ## Team
 

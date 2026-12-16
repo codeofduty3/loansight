@@ -1,6 +1,7 @@
 """Decide which CI jobs run. Reads the paths-filter result; writes GitHub Actions outputs.
 
-On a pull request, a component is tested when its files (or common/, or the CI itself) changed.
+On a pull request, a component is tested when its files, common/ or the CI itself changed;
+common, api and ai also run when tests/fixtures/ (the serving fixture they test on) changed.
 On a push or a manual run, every component that exists is tested.
 """
 
@@ -12,7 +13,11 @@ from pathlib import Path
 
 COMPONENTS = ["common", "risk", "api", "app", "pipeline", "ai"]
 # Images CI builds (never pushes): name -> (Dockerfile, build context)
-IMAGES = {"api": ("api/Dockerfile", "."), "pipeline": ("pipeline/docker/Dockerfile", "pipeline")}
+IMAGES = {
+    "api": ("api/Dockerfile", "."),
+    "app": ("app/Dockerfile", "."),
+    "pipeline": ("pipeline/docker/Dockerfile", "."),
+}
 
 
 def is_testable(comp: str) -> bool:

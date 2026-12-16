@@ -1,0 +1,22 @@
+{
+  "route": [
+    {
+      "route": "analyst",
+      "confidence": 0.95,
+      "reason": "The question asks for default rates of troubled loans within 12 months, which is answerable from the dataset."
+    }
+  ],
+  "plan_sql": [
+    {
+      "sql": "WITH latest_complete AS (\n    SELECT MAX(release_month) AS release_month\n    FROM listed_loans\n    WHERE outcome_status = 'complete'\n)\nSELECT ROUND(AVG(CAST(default_next_12m AS INT)), 4) AS default_rate\nFROM listed_loans l\nJOIN latest_complete lc ON l.release_month = lc.release_month\nWHERE l.default_next_12m IS NOT NULL;",
+      "rationale": "Calculate the overall 12\u2011month default rate for payment\u2011trouble loans using the most recent release with complete outcomes."
+    }
+  ],
+  "narrate": [
+    {
+      "answer": "The default rate for troubled loans in the most recent release month is 0.1985, which converts to about 19.85% of those loans defaulting within the next 12 months.",
+      "caveats": null,
+      "confidence": "high"
+    }
+  ]
+}

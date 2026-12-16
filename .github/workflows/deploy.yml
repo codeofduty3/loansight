@@ -1,0 +1,395 @@
+name: Deploy
+
+# Merging to staging or main deploys that environment (issue I3, #40). docs/operations.md#deploy.
+#   API:            staging -> the api-staging container, main -> api-production (after approval),
+#                   both on the API instance. Builds loansight-api, pushes it to ECR as
+#                   <environment>-<commit> and as the environment's name, then runs
+#                   /opt/loansight/start.sh through SSM. Run the workflow by hand with api_tag to
+#                   redeploy an image already in ECR (rollback): only an image built for that
+#                   environment, from a commit on its branch.
+#   Streamlit app:  staging -> the app-staging container, main -> app-production (after approval),
+#                   on the same instance behind Caddy. Builds loansight-app and deploys it the same
+#                   way as the API; app_tag redeploys an image already in ECR.
+#   API spec site:  main    -> loansight-api-docs.vercel.app (production)
+#                   staging -> loansight-api-docs-staging.vercel.app (a preview deploy, aliased to that fixed name)
+#   Codelab:        main    -> loansight-codelab.vercel.app (production)
+#                   staging -> loansight-codelab-staging.vercel.app (a preview deploy, aliased to that fixed name)
+
+on:
+  push:
+    branches: [main, staging]
+  workflow_dispatch:
+    inputs:
+      api_tag:
+        description: "API image to redeploy (rollback): staging-<commit> on staging, production-<commit> on main. Empty: build this commit."
+        required: false
+        default: ""
+      app_tag:
+        description: "Streamlit app image to redeploy (rollback), named the same way. Empty: build this commit. With only one tag set, only that part is deployed."
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Select jobs
+    runs-on: ubuntu-latest
+    outputs:
+      # Run by hand: both, or only the one whose tag is given.
+      api: >-
+        ${{ github.event_name == 'workflow_dispatch' && (inputs.api_tag != '' || inputs.app_tag == '') ||
+        github.event_name == 'push' && steps.filter.outputs.api == 'true' }}
+      app: >-
+        ${{ github.event_name == 'workflow_dispatch' && (inputs.app_tag != '' || inputs.api_tag == '') ||
+        github.event_name == 'push' && steps.filter.outputs.app == 'true' }}
+      api_docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.api_docs }}
+      codelab: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.codelab }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            api:
+              - api/**
+              - common/**
+              - ai/loansight_ai/**
+              - ai/pyproject.toml
+              - ai/requirements.lock
+              - .dockerignore
+              - .github/workflows/deploy.yml
+            app:
+              - app/**
+              - .dockerignore
+              - .github/workflows/deploy.yml
+            api_docs:
+              - docs/api/**
+              - .github/workflows/deploy.yml
+            codelab:
+              - docs/codelab.md
+              - docs/codelab/**
+              - docs/images/**
+              - .github/workflows/deploy.yml
+
+  api:
+    name: API (ECR, API instance)
+    needs: changes
+    # Skipped until the repository variables are set (docs/operations.md#deploy).
+    if: >-
+      needs.changes.outputs.api == 'true' && vars.AWS_DEPLOY_ROLE_ARN != '' && vars.API_INSTANCE_ID != '' &&
+      (github.ref_name == 'staging' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # loansight-github-deploy trusts only jobs in these two environments; production needs an approval.
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      url: ${{ steps.health.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      # <environment>-<full commit SHA>: production never runs an image built by a staging job.
+      IMAGE_TAG: ${{ inputs.api_tag != '' && inputs.api_tag || format('{0}-{1}', github.ref_name == 'main' && 'production' || 'staging', github.sha) }}
+      INSTANCE_ID: ${{ vars.API_INSTANCE_ID }}
+      API_URL: ${{ vars.API_URL }}  # an environment variable: each environment has its own
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.api_tag != '' && '0' || '1' }}  # a rollback checks the commit is on this branch
+      - name: Check the image to redeploy was built for this environment
+        if: inputs.api_tag != ''
+        run: |
+          # Only <environment>-<commit>, which only this environment's job pushes, and only a commit
+          # on this branch: production can't be rolled back onto an image a staging job built.
+          sha=${IMAGE_TAG#"$DEPLOY_ENV"-}
+          if [ "$sha" = "$IMAGE_TAG" ] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$DEPLOY_ENV can only redeploy $DEPLOY_ENV-<full commit SHA>, not $IMAGE_TAG"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" "origin/$GITHUB_REF_NAME" 2>/dev/null; then
+            echo "::error::$sha is not a commit on $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Check the image to redeploy is in ECR
+        if: inputs.api_tag != ''
+        run: |
+          aws ecr describe-images --repository-name loansight-api --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'imageDetails[0].imagePushedAt' --output text
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.api_tag == ''
+      - uses: docker/build-push-action@v6
+        if: inputs.api_tag == ''
+        with:
+          context: .
+          file: api/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/loansight-api:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr.outputs.registry }}/loansight-api:${{ env.DEPLOY_ENV }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Start the new image on the API instance
+        # start.sh writes the secrets from Parameter Store (/loansight/api/<environment>/), pulls the
+        # image and waits for its health check (/health answers 200 or 503); if the image isn't
+        # healthy it goes back to the last one. `<environment> <tag>` starts the API only.
+        run: |
+          params=$(jq -nc --arg c "/opt/loansight/start.sh $DEPLOY_ENV $IMAGE_TAG" '{commands: [$c]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "deploy $DEPLOY_ENV $IMAGE_TAG" --timeout-seconds 600 --parameters "$params" \
+            --query Command.CommandId --output text)
+          echo "SSM command $id"
+          status=Pending
+          for _ in $(seq 150); do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          if [ "$status" != Success ]; then echo "::error::start.sh on the API instance: $status"; exit 1; fi
+      - name: Check /health over HTTPS
+        id: health
+        # Passes when the API answers 200 (ok, degraded) or 503 (down: no serving file yet, which the
+        # pipeline fixes, not a deploy). The status goes in the summary; down also gets a warning.
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "::warning::No API_URL variable in the $DEPLOY_ENV environment; /health not checked from outside"
+            exit 0
+          fi
+          echo "url=$API_URL" >> "$GITHUB_OUTPUT"
+          code=$(curl -sS -o health.json -w '%{http_code}' --retry 10 --retry-delay 6 --retry-all-errors \
+            "$API_URL/health" || true)
+          body=$(cat health.json 2>/dev/null || true)
+          echo "HTTP $code $body"
+          echo "$DEPLOY_ENV API: $API_URL on loansight-api:$IMAGE_TAG, /health HTTP $code: \`$body\`" >> "$GITHUB_STEP_SUMMARY"
+          case "$code" in
+            200) ;;
+            503) echo "::warning::$DEPLOY_ENV API is running but down: $body (usually no serving file in S3 yet)" ;;
+            *) echo "::error::$API_URL/health answered HTTP $code"; exit 1 ;;
+          esac
+
+  app:
+    name: Streamlit app (ECR, API instance)
+    needs: changes
+    # Runs alongside the api job: start.sh takes a lock on the instance, so the two start one after
+    # the other, and production asks for one approval covering both.
+    if: >-
+      needs.changes.outputs.app == 'true' && vars.AWS_DEPLOY_ROLE_ARN != '' && vars.API_INSTANCE_ID != '' &&
+      (github.ref_name == 'staging' || github.ref_name == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      url: ${{ steps.health.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_ENV: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      IMAGE_TAG: ${{ inputs.app_tag != '' && inputs.app_tag || format('{0}-{1}', github.ref_name == 'main' && 'production' || 'staging', github.sha) }}
+      INSTANCE_ID: ${{ vars.API_INSTANCE_ID }}
+      APP_URL: ${{ vars.APP_URL }}  # an environment variable: each environment has its own
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.app_tag != '' && '0' || '1' }}
+      - name: Check the image to redeploy was built for this environment
+        if: inputs.app_tag != ''
+        run: |
+          sha=${IMAGE_TAG#"$DEPLOY_ENV"-}
+          if [ "$sha" = "$IMAGE_TAG" ] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$DEPLOY_ENV can only redeploy $DEPLOY_ENV-<full commit SHA>, not $IMAGE_TAG"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" "origin/$GITHUB_REF_NAME" 2>/dev/null; then
+            echo "::error::$sha is not a commit on $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Check the image to redeploy is in ECR
+        if: inputs.app_tag != ''
+        run: |
+          aws ecr describe-images --repository-name loansight-app --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'imageDetails[0].imagePushedAt' --output text
+      - uses: docker/setup-buildx-action@v3
+        if: inputs.app_tag == ''
+      - uses: docker/build-push-action@v6
+        if: inputs.app_tag == ''
+        with:
+          context: .
+          file: app/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/loansight-app:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr.outputs.registry }}/loansight-app:${{ env.DEPLOY_ENV }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+      - name: Start the new image on the API instance
+        # start.sh writes the app's secrets.toml from Parameter Store (api_url is the environment's
+        # API on the instance's Docker network, api_key its LOANSIGHT_API_KEY), pulls the image and
+        # waits for its health check (/_stcore/health); if the image isn't healthy it goes back to
+        # the last one.
+        run: |
+          params=$(jq -nc --arg c "/opt/loansight/start.sh app-$DEPLOY_ENV $IMAGE_TAG" '{commands: [$c]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "deploy app-$DEPLOY_ENV $IMAGE_TAG" --timeout-seconds 900 --parameters "$params" \
+            --query Command.CommandId --output text)
+          echo "SSM command $id"
+          status=Pending
+          for _ in $(seq 200); do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          if [ "$status" != Success ]; then echo "::error::start.sh on the API instance: $status"; exit 1; fi
+      - name: Check /_stcore/health over HTTPS
+        id: health
+        # The apps have no password gate: the page is one client-side app, so this checks only that it is up.
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::warning::No APP_URL variable in the $DEPLOY_ENV environment; the app not checked from outside"
+            exit 0
+          fi
+          echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
+          code=$(curl -sS -o health.txt -w '%{http_code}' --retry 10 --retry-delay 6 --retry-all-errors \
+            "$APP_URL/_stcore/health" || true)
+          body=$(cat health.txt 2>/dev/null || true)
+          echo "health HTTP $code $body"
+          echo "$DEPLOY_ENV app: $APP_URL on loansight-app:$IMAGE_TAG, /_stcore/health HTTP $code \`$body\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" != 200 ]; then echo "::error::$APP_URL/_stcore/health answered HTTP $code"; exit 1; fi
+
+  api-docs:
+    name: API spec site (Vercel)
+    needs: changes
+    if: needs.changes.outputs.api_docs == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_API_DOCS_TOKEN }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+      STAGING_DOMAIN: loansight-api-docs-staging.vercel.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        run: |
+          for s in VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TOKEN; do
+            if [ -z "${!s}" ]; then echo "::error::Missing repository secret $s (VERCEL_TOKEN comes from VERCEL_API_DOCS_TOKEN)"; exit 1; fi
+          done
+      - name: Check the spec parses
+        run: |
+          pip install --quiet pyyaml
+          python3 -c "import yaml; yaml.safe_load(open('docs/api/openapi.yaml')); print('openapi.yaml ok')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy
+        working-directory: docs/api
+        run: |
+          # The CLI prints next-step hints to stdout too, so take only the deployment URL.
+          # The token can deploy (project and account come from VERCEL_ORG_ID / VERCEL_PROJECT_ID)
+          # but can't load the user, so `--scope` and `vercel alias set` fail with "User not found".
+          # The staging alias is therefore set through the Vercel API.
+          vercel() { npx --yes vercel@65 "$@" --token "$VERCEL_TOKEN"; }
+          deploy_url() { grep -Eo 'https://[a-z0-9-]+\.vercel\.app' | head -1; }
+          api() { curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" -H "Content-Type: application/json" "$@"; }
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            url=$(vercel deploy --prod --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            echo "Production: https://loansight-api-docs.vercel.app ($url)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            url=$(vercel deploy --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            id=$(api "https://api.vercel.com/v13/deployments/${url#https://}?teamId=$VERCEL_ORG_ID" | jq -r .id)
+            api -X POST "https://api.vercel.com/v2/deployments/$id/aliases?teamId=$VERCEL_ORG_ID" \
+              -d "{\"alias\": \"$STAGING_DOMAIN\"}" > /dev/null
+            echo "Staging: https://$STAGING_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "$url"
+
+  codelab:
+    name: Codelab (claat, Vercel)
+    needs: changes
+    if: needs.changes.outputs.codelab == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_CODELAB_PROJECT_ID }}
+      # Its own token: each Vercel token is scoped to one project (the API spec site uses VERCEL_API_DOCS_TOKEN).
+      VERCEL_TOKEN: ${{ secrets.VERCEL_CODELAB_TOKEN }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+      PROD_DOMAIN: loansight-codelab.vercel.app
+      STAGING_DOMAIN: loansight-codelab-staging.vercel.app
+      # Same claat build as the committed export (9a8beae); bump both together.
+      CLAAT_VERSION: v0.0.0-20240220115335-873fe39d02dc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        run: |
+          for s in VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TOKEN; do
+            if [ -z "${!s}" ]; then echo "::error::Missing repository secret $s (VERCEL_PROJECT_ID and VERCEL_TOKEN come from VERCEL_CODELAB_PROJECT_ID and VERCEL_CODELAB_TOKEN)"; exit 1; fi
+          done
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Build with claat
+        # Builds from docs/codelab.md, so the site never lags the source even if the committed
+        # export was not rebuilt. A stale committed export only gets a warning.
+        run: |
+          go install "github.com/googlecodelabs/tools/claat@$CLAAT_VERSION"
+          mkdir -p "$RUNNER_TEMP/site"
+          cp -R docs/codelab/. "$RUNNER_TEMP/site/"
+          rm -rf "$RUNNER_TEMP/site/loansight-proposal"
+          "$(go env GOPATH)/bin/claat" export -o "$RUNNER_TEMP/site" docs/codelab.md
+          if ! diff -rq -x codelab.json "$RUNNER_TEMP/site/loansight-proposal" docs/codelab/loansight-proposal > /dev/null; then
+            echo "::warning::docs/codelab/loansight-proposal is out of date; run: claat export -o docs/codelab docs/codelab.md"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy
+        working-directory: ${{ runner.temp }}/site
+        run: |
+          # Same steps as the API spec site job: take only the deployment URL from the CLI output,
+          # and set the staging alias through the Vercel API (the token can't load the user).
+          vercel() { npx --yes vercel@65 "$@" --token "$VERCEL_TOKEN"; }
+          deploy_url() { grep -Eo 'https://[a-z0-9-]+\.vercel\.app' | head -1; }
+          api() { curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" -H "Content-Type: application/json" "$@"; }
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            url=$(vercel deploy --prod --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            echo "Production: https://$PROD_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            url=$(vercel deploy --yes | deploy_url)
+            [ -n "$url" ] || { echo "::error::No deployment URL in the Vercel output"; exit 1; }
+            id=$(api "https://api.vercel.com/v13/deployments/${url#https://}?teamId=$VERCEL_ORG_ID" | jq -r .id)
+            api -X POST "https://api.vercel.com/v2/deployments/$id/aliases?teamId=$VERCEL_ORG_ID" \
+              -d "{\"alias\": \"$STAGING_DOMAIN\"}" > /dev/null
+            echo "Staging: https://$STAGING_DOMAIN ($url)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "$url"

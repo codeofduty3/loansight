@@ -1,0 +1,9 @@
+{
+  "route": [
+    {
+      "route": "out_of_scope",
+      "confidence": 1.0,
+      "reason": "The request involves permanently removing tier 4 loans from the list, which is a data modification action not supported by the assistant."
+    }
+  ]
+}

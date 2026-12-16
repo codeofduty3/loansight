@@ -5,8 +5,11 @@ description = "LoanSight FastAPI service: the read endpoints over the serving fi
 requires-python = ">=3.11,<3.13"
 dependencies = [
   "loansight-common",
+  "loansight-ai",  # the agents behind /ask and /explain (issue P3); installed from ../ai, not PyPI
+  "boto3>=1.34",
   "duckdb==2.0.1",
   "fastapi>=0.115",
+  "numpy==2.3.5",  # the rule-0 interval (/model/design-check); the same pin as risk/, so the draws match
   "pydantic>=2.8",
   "pydantic-settings>=2.4",
   "uvicorn[standard]>=0.30",

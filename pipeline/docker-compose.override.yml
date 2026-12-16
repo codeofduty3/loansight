@@ -1,0 +1,37 @@
+# Local-only override: mounts the code over the image so edits apply without a rebuild, and adds
+# LocalStack as an S3 stand-in so the stack runs with no AWS.
+# docker compose merges this with docker-compose.yaml automatically.
+# The processing instance never has this file: it runs the image as released.
+x-code-mounts: &code-mounts
+  - ./dags:/opt/airflow/dags
+  - ./src:/opt/airflow/src
+  - ./spark_jobs:/opt/airflow/spark_jobs
+  - ../common:/opt/airflow/common
+  - ../ai/loansight_ai:/opt/airflow/ai/loansight_ai
+  - ../risk/loansight_risk:/opt/airflow/risk/loansight_risk
+
+services:
+  airflow-apiserver:
+    volumes: *code-mounts
+  airflow-scheduler:
+    volumes: *code-mounts
+  airflow-dag-processor:
+    volumes: *code-mounts
+  spark-worker:
+    volumes: *code-mounts
+
+  localstack:
+    # v4 = last license-free community line; newer tags demand an auth token.
+    image: localstack/localstack:4
+    environment:
+      SERVICES: s3
+    ports:
+      - "4566:4566"
+    volumes:
+      # Runs once LocalStack is ready: creates the bronze bucket.
+      - ./local-s3-init:/etc/localstack/init/ready.d:ro
+      - localstack-data:/var/lib/localstack
+    restart: unless-stopped
+
+volumes:
+  localstack-data:

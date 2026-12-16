@@ -1,0 +1,14 @@
+{
+  "schema_version": 6,
+  "live_release": "2026-06",
+  "served_releases": [
+    "2025-06",
+    "2025-12",
+    "2026-06"
+  ],
+  "path": "loansight_fixture.duckdb",
+  "sha256": "286a4729e8368e33a349e39b725a4d0b9186c6b124aba5476f8c7585cad789c6",
+  "size_bytes": 4206592,
+  "model_version": "2026-06_r1",
+  "built_at": "2026-12-15T19:56:27Z"
+}
