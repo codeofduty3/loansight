@@ -57,7 +57,7 @@ to it. It reads the stored facts and never scores or flags a loan.
 3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages; it returns
    `RiskExplanation{narrative, driver_explanations[{feature, explanation, citation_ids}], caveats,
    confidence}`. The tier is explained in an item with `feature` `tier`. Each driver gets one sentence that
-   compares its value with the typical value on the list and says what its weight does to the odds of default, in percent (rule 5 of `EXPLAIN_SYSTEM`).
+   compares its value with the typical value on the list and says what its weight does to the odds of default, in percent. The LLM writes each sentence in its own words and copies the numbers exactly (rule 5 of `EXPLAIN_SYSTEM`).
 4. `check_explanation`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
    `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
 
@@ -100,7 +100,7 @@ and the failure is logged.
 | `typical` | `{median, p25, p75, n}` for the driver's feature, `n` the count the percentiles are from | `listed_loans` at the release, the loans on the list with a value for the feature |
 | `position` | `below_typical` (value under the 25th percentile), `within_typical` (between the 25th and 75th, both included), `above_typical` (over the 75th); null without a value or a typical value | Compared in code with the loan's own value |
 | `contribution` | `coefficient × standardized value`, in log-odds (unchanged; kept for the record, not shown to readers) | `loan_scores.top_drivers` |
-| `odds_change_pct` | `(exp(contribution) − 1) × 100`, rounded to a whole percent: the change in the odds of default the term causes, against a loan at the model's average for that feature. The explanation says it as "reduces the odds of default by 4%" or "raises the odds of default by 125%"; under 1% it says the odds are about unchanged. The model does not pass the number to the LLM to compute: it copies it | Computed in code from the unrounded `contribution` |
+| `odds_change_pct` | `(exp(contribution) − 1) × 100`, rounded to a whole percent: the change in the odds of default the term causes, against a loan at the model's average for that feature. The LLM words the sentence itself, with the number as given: "reduces the odds of default by 4%" or "raises the odds of default by 125%"; under 1% the odds are about unchanged. The model does not compute the number: it copies it | Computed in code from the unrounded `contribution` |
 | `odds_multiplier` | `exp(contribution)`, rounded to 2 decimals; kept in the payload, not shown to readers | Computed in code from `contribution` |
 
 Rules of the comparison:
