@@ -164,7 +164,7 @@ them, and `watchlist` carries a note saying the review queue is not in the data.
 
 | Tool | Inputs | Returns | Reads |
 |---|---|---|---|
-| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`rank`, `tier`, `rank_in_tier`, `order_source`, `reason`, and `previous_tier`, `previous_rank`, `change_since_previous`); its stored probability and top 3 drivers, each with its value and a label such as `DTI 49%` (none when no model scored the loan); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
+| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`rank`, `tier`, `rank_in_tier`, `order_source`, `reason`, and `previous_tier`, `previous_rank`, `change_since_previous`); its stored probability and up to 3 drivers, each with its value and a label such as `DTI 49%` (none when no model scored the loan); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
 | `run_sql` | `sql`, `confirmed` (default false) | `columns`, `rows` (at most 200), `row_count`, `truncated`, `sql_executed`, `data_version`; or `error_code` and `error` for the agent to fix. A query on a gold table without `confirmed` returns `error_code: needs_confirmation` and `estimated_rows`, DuckDB's `EXPLAIN` estimate of the most rows any step reads | Any allowed table |
 | `list_tables` | none | Each table with its source (`serving` or `gold`), grain, description and row count (none for gold), plus `live_release`, `served_releases`, `model_version`, `data_version` | `common/` schemas; row counts from the serving file |
 | `describe_table` | `table` | Each column's DuckDB type, meaning, whether it can be null, and its allowed values (for a code column, each code with its text) | `common/` schemas, `code_labels` |
@@ -195,7 +195,7 @@ whenever the fixture has been pulled.
 | DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set for `ai/` on its own; the API gives its agents no gold root, so S3 is not wired for them | The MCP server opens DuckDB with extension loading off and has no S3 credentials. The API image has `httpfs` and its role can read `gold/` (P2), but only `/loans/{loan_id}` uses them, for one loan at a time |
 | `run_sql` checks the estimated row count with `EXPLAIN` | Every query on a gold table needs confirmation, whatever its estimate; `EXPLAIN` gives the `estimated_rows` shown with it | Issue P3: the serving file answers in milliseconds, the full tables in S3 take seconds, so the line is where the data lives, not a row count. In production no gold root is set yet, so no query needs confirmation until gold is read from S3 (I1) |
 | `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
-| `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%` and a direction | `Driver.label` in `openapi.yaml`; the serving file stores no label. The wording matches the fixture's `watchlist.reason` |
+| `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%` and a direction | `Driver.label` in `openapi.yaml`; the serving file stores no label. Labels are built in `labels.py`: the tier label gives its rule (`Tier 2 (30 days late now)`), and payment-history labels are in plain words (`Last late payment: 5 months ago`). Terms fixed by the tier are left out of the list |
 | `describe_table` shows example values for coded columns | Shows every code with its text from `code_labels`, and the allowed values of enumerated columns | The full code list is short and keeps the analyst from guessing codes |
 
 ## Guidance index (RAG)
@@ -373,8 +373,14 @@ the table says otherwise.
 | Request over 60 seconds | `/ask`: `status: error`, "the request timed out". `/explain`: the template explanation, with "the explanation took longer than 60 seconds" in `warnings` | `routes.py` (`agent_timeout_s`); `test_api.py::test_explain_that_times_out_returns_the_template` |
 
 The template explanation is built only from the serving file: the tier and its rule, the loan's place in the
-tier and what orders it, and, when a model scored the loan, the probability and its top 3 drivers in plain words
-(`test_api.py::test_explain_when_every_llm_provider_fails`).
+tier and what orders it, and, when a model scored the loan, the probability and up to 3 drivers in plain words
+(`test_api.py::test_explain_when_every_llm_provider_fails`). A tier 1 loan's rule reads in months ("16 months
+behind now (60 or more days late)"), not the stored days, which are months × 30. Each driver gets one sentence
+worded by rank and direction ("The largest push is …, which raises …"; "… pulls it down."). A months-delinquent
+driver says the model only separates loans exactly 60 days late. The caveat states that each weight compares the
+loan with the average loan in the model's training data. Drivers with no value, a zero contribution, a tiny
+months-delinquent term, or a term fixed by the tier (`tier`, and `months_since_last_late` in tiers 1 and 2) are
+left out (`ai/tests/test_driver_wording.py`).
 
 | Proposal 5.6 | As built | Why |
 |---|---|---|

@@ -402,7 +402,8 @@ async def test_invented_citation_falls_back_to_template(env):
     assert s["template"] is True
     assert s["grounded"] is None  # no narrative was generated
     assert "3.1%" in s["answer"]
-    assert s["explanation"]["driver_explanations"][0]["explanation"].startswith("DTI 49% raises")
+    first = s["explanation"]["driver_explanations"][0]["explanation"]
+    assert first.startswith("The largest push is DTI 49%, which raises")
     assert citations(s) == []
 
 
@@ -412,7 +413,7 @@ async def test_template_for_the_payment_trouble_list(env):
     assert s["status"] == "fallback"
     assert s["flag"]["order_source"] == "rule"
     assert "payment-trouble list" in s["answer"]
-    assert "tier 1 of 4: 60+ days late now" in s["answer"]
+    assert "tier 1 of 4: 3 months behind now (60 or more days late)" in s["answer"]
     assert "ordered by the payment rules" in s["answer"]
     assert s["explanation"]["driver_explanations"] == []
 

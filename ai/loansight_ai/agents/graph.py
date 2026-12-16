@@ -484,9 +484,9 @@ class LoanSightAgents:
             "rank_in_tier": listing.get("rank_in_tier"),
             "order_source": listing.get("order_source"),
             "reason": listing.get("reason"),
-            "tier_reason": loan.get("tier_reason"),
+            "tier_reason": _tier_reason(loan),
             "pd_calibrated": loan.get("pd_calibrated"),
-            "drivers": res["drivers"],
+            "drivers": [_with_note(d) for d in res["drivers"]],
         }
         code_text = res.get("code_text", {})
         facts = {k: (f"{code_text[k]} ({loan[k]})" if k in code_text else loan.get(k)) for k in LOAN_FACTS}
@@ -610,14 +610,8 @@ class LoanSightAgents:
                 f" Its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
                 f"{_pct(fl['pd_calibrated'])}."
             )
-            for d in fl["drivers"][:3]:
-                verb = "raises" if d["direction"] == "increases_risk" else "lowers"
-                drivers.append(
-                    {
-                        "feature": d["feature"],
-                        "explanation": f"{d['label']} {verb} the estimated probability of default.",
-                    }
-                )
+            for i, d in enumerate(fl["drivers"][:3]):
+                drivers.append({"feature": d["feature"], "explanation": _driver_sentence(i, d)})
         return {
             "next": END,
             "status": "fallback",
@@ -628,7 +622,7 @@ class LoanSightAgents:
                 "narrative": narrative,
                 "driver_explanations": drivers,
                 "caveats": "Template explanation: the narrative generator was unavailable or failed "
-                "validation.",
+                "validation. " + BASELINE,
             },
             "answer": narrative,
         }
@@ -697,6 +691,59 @@ def flag_explanation(state: AgentState) -> FlagExplanation:
         caveats=ex.get("caveats"),
         template=state["template"],
     )
+
+
+_FIRST_DRIVER = {
+    "increases_risk": "The largest push is {label}, which raises the estimated probability of default.",
+    "decreases_risk": "The largest offset is {label}, which lowers the estimated probability of default.",
+}
+_LATER_DRIVER = {
+    "increases_risk": "{label} also raises it.",
+    "decreases_risk": "{label} pulls it down.",
+}
+
+
+BASELINE = (
+    "Each weight compares this loan with the average loan in the model's training data, so raises and "
+    "lowers are relative to that average."
+)
+
+
+def _tier_reason(loan: dict) -> str | None:
+    """The tier 1 reason in months, as the loan record has them. The stored text counts days as months x 30,
+    so it reads "480 days late now" for a loan that is 16 months behind."""
+    if loan.get("tier") != 1 or loan.get("months_delinquent_now") is None:
+        return loan.get("tier_reason")
+    m = int(loan["months_delinquent_now"])
+    text = f"{m} month{'' if m == 1 else 's'} behind now (60 or more days late)"
+    if loan.get("in_forbearance_now"):
+        text += ", in forbearance now"
+    return text
+
+
+def _with_note(d: dict) -> dict:
+    """The driver with a plain note where its value does not mean what its label says.
+
+    The model's months_delinquent_now term is 1 only when a loan is exactly 60 days (2 months) late, so
+    every other loan gets the same standardized value from it, whatever its delinquency."""
+    if d["feature"] != "months_delinquent_now" or d.get("value") is None:
+        return d
+    if int(d["value"]) == 2:
+        note = "This is the 60-day point the model measures, so the weight applies."
+    else:
+        note = (
+            f"The model only separates loans exactly 60 days late from the rest, so {int(d['value'])} months "
+            "behind carries the same weight as any other loan not at that point; the weight does not grow "
+            "with how far behind the loan is."
+        )
+    return {**d, "note": note}
+
+
+def _driver_sentence(rank: int, d: dict) -> str:
+    """One sentence per driver, worded by its rank and direction so the list does not repeat itself."""
+    table = _FIRST_DRIVER if rank == 0 else _LATER_DRIVER
+    sentence = table[d["direction"]].format(label=d["label"])
+    return f"{sentence} {d['note']}" if d.get("note") else sentence
 
 
 def citations(state: AgentState) -> list[Citation]:
