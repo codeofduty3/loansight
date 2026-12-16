@@ -322,11 +322,15 @@ paths:
         Always returns one `AskResponse`. `status` says what happened:
         - `answered`: an answer that passed the grounding check (for a data question, with the SQL and rows behind it);
         - `fallback`: the LLM was unavailable or the answer failed its checks twice; the rows (or the template explanation) are returned without a generated narrative;
+        - `needs_clarification`: the question is too vague to query (no population, metric or period that a default can fill); `answer` is one short question naming what is needed, and no query ran. Answer it in the next request, with the earlier turns in `history`;
         - `needs_confirmation`: the query reads the full loan tables in S3 (gold), not only the serving file; `sql` is the query waiting and `estimated_rows` the rows it reads; send the same question again with `confirm_token` to run it;
         - `refused`: off-topic, prompt injection, or a question about a borrower's race, ethnicity, sex or age;
         - `error`: the query could not be built after 3 attempts; the last SQL tried is returned for manual review.
 
+        After two `needs_clarification` answers in a row, the analyst does not ask a third time: it answers with the defaults and says which it used.
         `route` says which agent answered. For a "why was loan X flagged" question, `explanation` holds the Risk Explainer's answer.
+
+        Conversation: the client sends the earlier turns in `history` (oldest first, at most 5, the most recent; older turns are not used), each with the question, the answer text shown for it and its release. The router and the analyst read them, so "those loans", "the 5 states" or "the same release" resolve against the earlier turns. The Risk Explainer does not use them: it takes a loan ID.
       requestBody:
         required: true
         content:
@@ -835,7 +839,7 @@ components:
 
     AgentStatus:
       type: string
-      enum: [answered, fallback, needs_confirmation, refused, error]
+      enum: [answered, fallback, needs_confirmation, needs_clarification, refused, error]
 
     Usage:
       type: object
@@ -933,12 +937,32 @@ components:
               type: array
               items: {$ref: '#/components/schemas/Citation'}
 
+    AskTurn:
+      type: object
+      description: One earlier turn of the conversation, as the client sends it back in `AskRequest.history`
+      required: [question, release]
+      additionalProperties: false
+      properties:
+        question: {type: string, minLength: 1, maxLength: 500}
+        answer: {type: string, maxLength: 4000, description: The answer text the analyst showed for the question}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        status:
+          type: [string, 'null']
+          enum: [answered, fallback, needs_confirmation, needs_clarification, refused, error, null]
+          description: The status the answer had. Two `needs_clarification` turns in a row cap the analyst's clarifying questions; after them it answers with its defaults
+
     AskRequest:
       type: object
       required: [question]
+      additionalProperties: false
       properties:
         question: {type: string, minLength: 1, maxLength: 500}
         release: {$ref: '#/components/schemas/ReleaseMonth'}
+        history:
+          type: array
+          maxItems: 5
+          description: Earlier turns, oldest first. At most 5; a longer history is refused (422), so send the most recent turns
+          items: {$ref: '#/components/schemas/AskTurn'}
         confirm_token:
           type: string
           description: From a `needs_confirmation` response, to run the expensive query

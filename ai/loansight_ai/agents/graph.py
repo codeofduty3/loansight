@@ -48,6 +48,8 @@ log = logging.getLogger(__name__)
 
 MAX_SQL_ATTEMPTS = 3
 MAX_REWRITES = 1
+# Clarifying questions the analyst may ask in a row; after that it answers with its defaults
+MAX_CLARIFICATIONS = 2
 # Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
 DOMAIN_FACTS = f"{OUTCOME_WINDOW_MONTHS}-month default window; 90+ days delinquent"
 LOAN_ID_RE = re.compile(r"\b\d{12}\b")
@@ -116,6 +118,7 @@ class AgentState(TypedDict, total=False):
     trace_id: str
     entry: Literal["ask", "explain"]
     question: str
+    history: list[dict]  # earlier turns of the conversation: question, answer, release (oldest first)
     next: str
     status: str
     route: str
@@ -150,6 +153,16 @@ def _warn(state: AgentState, msg: str) -> list[str]:
     return [*state.get("warnings", []), msg]
 
 
+def _clarifications_in_a_row(history: list[dict]) -> int:
+    """How many of the latest earlier turns were clarifying questions, without an answer in between."""
+    n = 0
+    for turn in reversed(history):
+        if turn.get("status") != "needs_clarification":
+            break
+        n += 1
+    return n
+
+
 def _pct(x: float | None) -> str:
     return "n/a" if x is None else f"{100 * x:.1f}%"
 
@@ -165,12 +178,18 @@ class LoanSightAgents:
 
     # ================================================================== public API
     async def ask(
-        self, question: str, trace_id: str, release: str | None = None, confirmed: bool = False
+        self,
+        question: str,
+        trace_id: str,
+        release: str | None = None,
+        confirmed: bool = False,
+        history: list[dict] | None = None,
     ) -> AgentState:
         return await self.graph.ainvoke(
             {
                 "entry": "ask",
                 "question": question,
+                "history": history or [],
                 "release": release,
                 "confirmed": confirmed,
                 "trace_id": trace_id,
@@ -226,7 +245,7 @@ class LoanSightAgents:
             d = await self.llm.complete_json(
                 "llm-small",
                 prompts.ROUTER_SYSTEM,
-                q,
+                prompts.router_user(q, state.get("history")),
                 RouteDecision,
                 agent=ROUTER,
                 node="route",
@@ -286,11 +305,14 @@ class LoanSightAgents:
                 "status": "answered",
                 "answer": f"Release {release} is not served; served releases: {', '.join(served)}.",
             }
+        can_ask = _clarifications_in_a_row(state.get("history") or []) < MAX_CLARIFICATIONS
         try:
             plan = await self.llm.complete_json(
                 "llm-large",
                 prompts.analyst_system(schema, release),
-                prompts.analyst_user(state["question"], state.get("sql_failures")),
+                prompts.analyst_user(
+                    state["question"], state.get("sql_failures"), state.get("history"), can_ask=can_ask
+                ),
                 SQLPlan,
                 agent=ANALYST,
                 node="plan_sql",
@@ -305,6 +327,15 @@ class LoanSightAgents:
                 "answer": "The language model is unavailable right now, so I couldn't translate the question "
                 "into a query. Please retry shortly or use the portfolio dashboard.",
                 "warnings": _warn(state, str(e)),
+            }
+        if plan.clarifying_question and can_ask:  # too vague to query: ask, run nothing
+            return {
+                "next": END,
+                "status": "needs_clarification",
+                "fallback_used": False,
+                "release": release,
+                "data_version": data_version,
+                "answer": plan.clarifying_question,
             }
         return {"next": "run_sql", "release": release, "sql_result": {"pending_sql": plan.sql}}
 

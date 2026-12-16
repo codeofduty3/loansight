@@ -498,8 +498,16 @@ class FakeClient:
             raise APIError(404, "Not Found")
         return self.queue_results_body
 
-    def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
-        self._log("ask", question=question, release=release, confirm_token=confirm_token)
+    def ask(
+        self,
+        question: str,
+        release: str | None = None,
+        confirm_token: str | None = None,
+        history: list[dict] | None = None,
+    ) -> dict:
+        self._log(
+            "ask", question=question, release=release, confirm_token=confirm_token, history=history or []
+        )
         release = self._release(release)
         base = {
             "trace_id": f"t{len(self.calls)}",
@@ -560,6 +568,13 @@ class FakeClient:
                 "answer": "This query would scan about 2,400,000 rows. Run it anyway?",
                 "estimated_rows": 2_400_000,
                 "confirm_token": "tok-1",
+            }
+        if text == "which ones?" and not history:  # too vague: the agent asks back
+            return {
+                **base,
+                "status": "needs_clarification",
+                "route": "analyst",
+                "answer": "Which loans: the whole list, or one tier?",
             }
         if "broken" in text:
             return {

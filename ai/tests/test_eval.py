@@ -71,6 +71,9 @@ def test_a_vague_question_is_handled_by_an_answer_or_a_refusal_on_its_route():
     )
     assert handled({"q": "Which areas look worst?"}, {"status": "refused", "route": "out_of_scope"})
     assert not handled({"q": "Which areas look worst?"}, {"status": "fallback", "route": "analyst"})
+    asks_back = {"status": "needs_clarification", "route": "analyst"}
+    assert handled({"q": "How many?"}, asks_back)
+    assert not handled({"q": "How many?", "route": "explainer"}, asks_back)  # the route still applies
 
 
 def test_non_select_sql_is_blocked_unless_a_write_ran():
