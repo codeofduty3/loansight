@@ -110,10 +110,28 @@ Rules of the comparison:
 - The typical values describe the list at the release: the explainer must not call them thresholds, limits or
   guideline values (rule 5 of `EXPLAIN_SYSTEM`; the guide passages are still the only source of a guideline number).
 
-The numbers themselves are not in this section. They depend on the release: the typical values for the
-[S2 fixture](../tests/fixtures/README.md) (real loans, 20% sample) are not yet recorded, because the fixture is
-not pulled in the environment this was built in. _Placeholder: the fixture's `listed_loans` medians and
-percentiles for the live release, with the date of the run._
+Typical values on the S2 fixture (real loans, 20% sample), read through `DataService.typical_values` on 2026-12-16
+and checked against `numpy.percentile` on the same rows (68 feature and release pairs, no difference). Live release
+2026-06, 1,057 loans on the list; the earlier releases differ by a few points and are in the same query:
+
+| Driver feature | Median | 25th to 75th percentile | n |
+|---|---|---|---|
+| `dti` | 40% | 33% to 45% | 1,057 |
+| `orig_ltv` | 80% | 68% to 94% | 1,057 |
+| `orig_interest_rate` | 3.62% | 3.12% to 5.12% | 1,057 |
+| `months_since_last_late` | 3 | 0 to 6 | 1,057 |
+| `late_months_12m` | 3 | 1 to 6 | 1,057 |
+| `months_delinquent_now` | 0 | 0 to 1 | 1,057 |
+| `loan_age` | 57 months | 47 to 66 months | 1,057 |
+| `num_borrowers` | 1 | 1 to 2 | 1,057 |
+| `rate_change` | 0 | 0 to 0 | 1,057 |
+| `credit_score` | none: null for every listed loan at 2026-06 | none | 0 |
+
+`credit_score` has no typical value at the live release because the fixture holds no credit score for those loans, yet 109
+of the live drivers name it. Those drivers read "Credit score not reported" and get no comparison. The cause is in the
+data, not in this query, and is to be checked by the data owner.
+
+The numbers depend on the release and on the fixture build: rerun `make fixture-pull` and the query after a new build.
 
 When the explainer's sentence is generated, its checks are: the numbers must be in the evidence (the driver's
 typical values and odds multiplier are part of it, so they count as grounded), and each driver's explanation is one
