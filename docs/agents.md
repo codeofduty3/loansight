@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap
+**Owner:** Kahan · **Written in issues:** A1–A5, A8 (#170), P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap; the driver comparison (A8, #170) as built on 2026-12-16
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -49,12 +49,15 @@ to it. It reads the stored facts and never scores or flags a loan.
 
 1. `load_loan`: MCP `get_loan` for the loan at the requested release (the live one by default). A loan that is
    not found, not on the list or at a release not served ends here: `/explain` answers 404 and `/ask` answers
-   with the reason.
+   with the reason. For each driver, `get_loan` also gives the typical value of its feature on the list at that
+   release, the loan's position against it and the driver's odds multiplier
+   ([Typical values](#typical-values-for-the-drivers)).
 2. `retrieve`: one `search_guidance` call for the tier and one per driver
    ([How the Risk Explainer searches it](#guidance-index-rag)); at most 6 distinct passages.
 3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages; it returns
    `RiskExplanation{narrative, driver_explanations[{feature, explanation, citation_ids}], caveats,
-   confidence}`. The tier is explained in an item with `feature` `tier`.
+   confidence}`. The tier is explained in an item with `feature` `tier`. Each driver gets one sentence that
+   compares its value with the typical value on the list and gives its weight (rule 5 of `EXPLAIN_SYSTEM`).
 4. `check_explanation`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
    `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
 
@@ -77,6 +80,45 @@ from the serving file, never from the LLM.
 |---|---|---|
 | `FlagExplanation` has `list` (payment-trouble or hidden-risk) | No `list`; `tier` is always set, with `order_source` | The one-list design (Dec 11) has no hidden-risk list (`openapi.yaml` 0.2.0) |
 | Explanations cite passages per driver | They also cite the tier's passages, in an item with `feature` `tier` | A loan in a rule-ordered tier has no drivers, so it would have nothing to cite (A4) |
+| A driver says it "raises risk" or "lowers risk" | Each driver's sentence gives its value, its place against the typical range of the list (median and the middle half, from the 25th to the 75th percentile), and its weight in log-odds with the odds multiplier | Readers could not tell whether a value was unusual or how much it mattered; the numbers come from the serving file, never from the LLM |
+
+#### Typical values for the drivers
+
+Each driver of a loan is shown against the loans on the payment-trouble list at the same release.
+[`comparison.py`](../ai/loansight_ai/mcp_server/comparison.py) runs one fixed query per release over
+`listed_loans` (`typical_sql`): for every numeric column, `count`, `quantile_cont` at 0.25, 0.5 and 0.75 (the median
+and the middle half). The query is read once per serving file and release (`DataService.typical_values`), and
+`get_loan` attaches the result to each driver.
+
+| Field on each driver | Value | Source |
+|---|---|---|
+| `typical` | `{median, p25, p75, n}` for the driver's feature, `n` the count the percentiles are from | `listed_loans` at the release, the loans on the list with a value for the feature |
+| `position` | `below_typical` (value under the 25th percentile), `within_typical` (between the 25th and 75th, both included), `above_typical` (over the 75th); null without a value or a typical value | Compared in code with the loan's own value |
+| `contribution` | The weight in log-odds, `coefficient × standardized value` (unchanged) | `loan_scores.top_drivers` |
+| `odds_multiplier` | `exp(contribution)`, rounded to 2 decimals: the factor the term puts on the odds of default, against a loan at the model's average for that feature | Computed in code from `contribution` |
+
+Rules of the comparison:
+
+- Only the numeric columns of `listed_loans` are compared. `tier` (explained in its own item) and `pd_calibrated`
+  (the probability itself) are not. Codes, flags and text (`loan_purpose`, `property_state`, `modified`) get no
+  comparison: their driver shows its value and weight only.
+- A feature with fewer than 2 loans on the list with a value at the release has no typical value (`MIN_LOANS`).
+  That is the only number in the comparison that is set in code: it is not a threshold for the loan.
+- Percent features (`dti`, `orig_ltv`, `orig_cltv`, `mi_pct`, the interest rates) are shown with a `%` in the
+  template. The model's own average is not in the data, so the odds multiplier is stated against it, not against
+  the list.
+- The typical values describe the list at the release: the explainer must not call them thresholds, limits or
+  guideline values (rule 5 of `EXPLAIN_SYSTEM`; the guide passages are still the only source of a guideline number).
+
+The numbers themselves are not in this section. They depend on the release: the typical values for the
+[S2 fixture](../tests/fixtures/README.md) (real loans, 20% sample) are not yet recorded, because the fixture is
+not pulled in the environment this was built in. _Placeholder: the fixture's `listed_loans` medians and
+percentiles for the live release, with the date of the run._
+
+When the explainer's sentence is generated, its checks are: the numbers must be in the evidence (the driver's
+typical values and odds multiplier are part of it, so they count as grounded), and each driver's explanation is one
+sentence (`check_explanation`, `_multi_sentence_problems`). The tier item is exempt. A failure gets one rewrite,
+then the template.
 
 ## Portfolio Analyst
 
@@ -164,7 +206,7 @@ them, and `watchlist` carries a note saying the review queue is not in the data.
 
 | Tool | Inputs | Returns | Reads |
 |---|---|---|---|
-| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`rank`, `tier`, `rank_in_tier`, `order_source`, `reason`, and `previous_tier`, `previous_rank`, `change_since_previous`); its stored probability and up to 3 drivers, each with its value and a label such as `DTI 49%` (none when no model scored the loan); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
+| `get_loan` | `loan_id`; `release` (`YYYY-MM`, default the live release) | The loan's `listed_loans` row; its `watchlist` row (`rank`, `tier`, `rank_in_tier`, `order_source`, `reason`, and `previous_tier`, `previous_rank`, `change_since_previous`); its stored probability and up to 3 drivers, each with its value, a label such as `DTI 49%`, its typical value on the list at the release, its position against it and its odds multiplier (none when no model scored the loan; see [Typical values](#typical-values-for-the-drivers)); the text for its codes; its 36 months of `loan_history` up to the release. Errors: `not_listed` (with the loan's `loan_index` row), `not_found`, `release_not_served` | `listed_loans`, `watchlist`, `loan_history`, `code_labels`, `loan_index` |
 | `run_sql` | `sql`, `confirmed` (default false) | `columns`, `rows` (at most 200), `row_count`, `truncated`, `sql_executed`, `data_version`; or `error_code` and `error` for the agent to fix. A query on a gold table without `confirmed` returns `error_code: needs_confirmation` and `estimated_rows`, DuckDB's `EXPLAIN` estimate of the most rows any step reads | Any allowed table |
 | `list_tables` | none | Each table with its source (`serving` or `gold`), grain, description and row count (none for gold), plus `live_release`, `served_releases`, `model_version`, `data_version` | `common/` schemas; row counts from the serving file |
 | `describe_table` | `table` | Each column's DuckDB type, meaning, whether it can be null, and its allowed values (for a code column, each code with its text) | `common/` schemas, `code_labels` |
@@ -195,7 +237,7 @@ whenever the fixture has been pulled.
 | DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set for `ai/` on its own; the API gives its agents no gold root, so S3 is not wired for them | The MCP server opens DuckDB with extension loading off and has no S3 credentials. The API image has `httpfs` and its role can read `gold/` (P2), but only `/loans/{loan_id}` uses them, for one loan at a time |
 | `run_sql` checks the estimated row count with `EXPLAIN` | Every query on a gold table needs confirmation, whatever its estimate; `EXPLAIN` gives the `estimated_rows` shown with it | Issue P3: the serving file answers in milliseconds, the full tables in S3 take seconds, so the line is where the data lives, not a row count. In production no gold root is set yet, so no query needs confirmation until gold is read from S3 (I1) |
 | `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
-| `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%` and a direction | `Driver.label` in `openapi.yaml`; the serving file stores no label. Labels are built in `labels.py`: the tier label gives its rule (`Tier 2 (30 days late now)`), and payment-history labels are in plain words (`Last late payment: 5 months ago`). Terms fixed by the tier are left out of the list |
+| `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%`, a direction, its typical value on the list, its position against it and its odds multiplier | `Driver.label` in `openapi.yaml`; the serving file stores no label. Labels are built in `labels.py`: the tier label gives its rule (`Tier 2 (30 days late now)`), and payment-history labels are in plain words (`Last late payment: 5 months ago`). Terms fixed by the tier are left out of the list |
 | `describe_table` shows example values for coded columns | Shows every code with its text from `code_labels`, and the allowed values of enumerated columns | The full code list is short and keeps the analyst from guessing codes |
 
 ## Guidance index (RAG)
@@ -376,7 +418,13 @@ The template explanation is built only from the serving file: the tier and its r
 tier and what orders it, and, when a model scored the loan, the probability and up to 3 drivers in plain words
 (`test_api.py::test_explain_when_every_llm_provider_fails`). A tier 1 loan's rule reads in months ("16 months
 behind now (60 or more days late)"), not the stored days, which are months × 30. Each driver gets one sentence
-worded by rank and direction ("The largest push is …, which raises …"; "… pulls it down."). A months-delinquent
+worded by rank and direction ("The largest push is …, which raises …"; "… pulls it down."). When the list has a
+typical value for the driver, its place against the typical range and its weight follow the label in parentheses
+(`graph.py`, `_place`), for example "The largest push is DTI 49% (above the typical range of loans on the list:
+median 36%, middle half 36% to 39.25%; weight +0.81 log-odds, a factor of 2.25 on the odds against the model's
+average), which raises the estimated probability of default." The numbers in that example are from the made-up
+loans of [`serving_fake.py`](../ai/tests/serving_fake.py), not from the data
+(`test_agents.py::test_invented_citation_falls_back_to_template`). A months-delinquent
 driver says the model only separates loans exactly 60 days late. The caveat states that each weight compares the
 loan with the average loan in the model's training data. Drivers with no value, a zero contribution, a tiny
 months-delinquent term, or a term fixed by the tier (`tier`, and `months_since_last_late` in tiers 1 and 2) are

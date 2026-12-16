@@ -402,9 +402,63 @@ async def test_invented_citation_falls_back_to_template(env):
     assert s["template"] is True
     assert s["grounded"] is None  # no narrative was generated
     assert "3.1%" in s["answer"]
-    first = s["explanation"]["driver_explanations"][0]["explanation"]
-    assert first.startswith("The largest push is DTI 49%, which raises")
+    assert s["explanation"]["driver_explanations"][0]["explanation"] == (
+        "The largest push is DTI 49% (above the typical range of loans on the list: median 36%, middle half "
+        "36% to 39.25%; weight +0.81 log-odds, a factor of 2.25 on the odds against the model's average), "
+        "which raises the estimated probability of default."
+    )
     assert citations(s) == []
+
+
+async def test_explainer_payload_compares_each_driver_with_the_list(env):
+    a, llm = agents(env, {"explain": [citing_explanation]})
+    await a.explain("t-8d", loan_id=MODEL_1)
+    payload = json.loads(llm.calls["explain"][0]["user"])
+    dti, credit, ltv = payload["drivers"]
+    assert (dti["value"], dti["contribution"], dti["direction"]) == (49, 0.81, "increases_risk")
+    assert dti["typical"] == {"median": 36.0, "p25": 36.0, "p75": 39.25, "n": 4}
+    assert (dti["position"], dti["odds_multiplier"]) == ("above_typical", 2.25)
+    # the four listed loans have credit scores 661, 740, 740, 740: the interpolated 25th percentile is 720.25
+    assert (credit["typical"]["p25"], credit["position"]) == (720.25, "below_typical")
+    assert (ltv["typical"]["n"], ltv["position"]) == (4, "above_typical")  # LTV 95 against 80 to 83.75
+
+
+async def test_explanation_with_two_sentences_for_a_driver_is_rewritten(env):
+    two = {
+        "narrative": "Risk is elevated.",
+        "driver_explanations": [
+            {
+                "feature": "dti",
+                "explanation": "DTI 49% is high. It raises the probability.",
+                "citation_ids": [],
+            }
+        ],
+    }
+    a, llm = agents(env, {"explain": [two, citing_explanation]})
+    s = await a.explain("t-9g", loan_id=MODEL_1)
+    assert len(llm.calls["explain"]) == 2  # the rewrite names the problem
+    rewrite = llm.calls["explain"][1]["user"]
+    assert "the explanation of dti has 2 sentences; write one" in rewrite
+    assert s["status"] == "answered"
+
+
+def test_one_sentence_per_driver_counts_sentences_not_decimals():
+    from loansight_ai.agents.graph import _multi_sentence_problems
+    from loansight_ai.responses import DriverExplanation
+
+    ok = DriverExplanation(feature="dti", explanation="DTI 49.5% is above the typical 36.25%, raising risk.")
+    tier = DriverExplanation(feature="tier", explanation="Tier 1 is 60+ days late now. It is rank 1.")
+    two = DriverExplanation(feature="dti", explanation="DTI 49% is high. It raises the probability.")
+    assert _multi_sentence_problems([ok, tier]) == []
+    assert len(_multi_sentence_problems([two])) == 1
+
+
+def test_explain_rules_ask_for_one_comparison_sentence_per_driver():
+    rules = prompts.EXPLAIN_SYSTEM
+    assert "5. Drivers are compared with the list." in rules
+    assert "one plain sentence" in rules
+    assert "typical" in rules
+    assert "Do not invent thresholds" in rules  # rule 1 is unchanged
 
 
 async def test_template_for_the_payment_trouble_list(env):
