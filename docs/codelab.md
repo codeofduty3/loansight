@@ -258,7 +258,7 @@ The rules and the model produce the flags and their order. The agents explain th
 
 - A question that contains a loan ID goes straight to the Risk Explainer, without calling the router model.
 - If an explanation fails the grounding check (a number not from a tool, a citation not retrieved, or credit-decision language), it is sent back to the LLM once with the problems listed.
-- If the LLM is unavailable or both attempts fail, the Risk Explainer returns a **template explanation** built only from the loan's facts (its tier and rule, its place in the tier and the tier's order, and the probability and top 3 drivers when it has them), labeled as such.
+- If the LLM is unavailable or both attempts fail, the Risk Explainer returns a **template explanation** built only from the loan's facts (its tier and rule, its place in the tier and the tier's order, and the probability and top 3 drivers when it has them, each with its value, the typical range of the list and how many times it multiplies the odds of default), labeled as such.
 - The Portfolio Analyst's narrative sees at most 50 rows; the app shows every returned row.
 
 **LLM access.** LiteLLM maps the aliases `llm-small` and `llm-large` to a provider in `llm_config.yaml`: OpenAI `gpt-6-luna` by default, Groq's gpt-oss and then OpenRouter as fallbacks, and Anthropic models as a one-line change. Replies are cached per release, and each request has a time limit. All outputs are Pydantic models, for example `FlagExplanation{tier, reason, order_source, pd_calibrated, top_drivers[], narrative, driver_explanations[], caveats, template}`.
