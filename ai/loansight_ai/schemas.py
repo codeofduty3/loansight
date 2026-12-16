@@ -45,6 +45,12 @@ class RouteDecision(BaseModel):
     reason: str = Field(max_length=300)
 
 
+class TermList(BaseModel):
+    """The Portfolio Analyst's key terms: the words in a question whose guide definition the planner needs."""
+
+    terms: list[str] = Field(default_factory=list, max_length=4)
+
+
 class SQLPlan(BaseModel):
     """The Portfolio Analyst's plan: one query, or, when the question is too vague to write one, a single
     clarifying question and no SQL (status needs_clarification). An empty ``sql`` without a question

@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, A8 (#170), P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap; the driver comparison (A8, #170) as built on 2026-12-16; the Portfolio Analyst's guide citations and loan list (#178) as built on 2026-12-16
+**Owner:** Kahan · **Written in issues:** A1–A5, A8 (#170), P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap; the driver comparison (A8, #170) as built on 2026-12-16; the Portfolio Analyst's term definitions before the query, guide citations and loan list (#178) as built on 2026-12-16
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -145,40 +145,46 @@ The Portfolio Analyst answers a data question with SQL over the serving file: th
 server checks and runs it, and the LLM describes the rows. The SQL, columns and rows always go back with the
 answer, so the analyst can check them.
 
-1. `plan_sql`: `llm-large` with `analyst_system` (rules, the schema from MCP `schema_overview`, 3 examples, then
-   the release) and the question, with the earlier turns before it; it returns `SQLPlan{sql, rationale,
-   clarifying_question}`. The schema prompt is built once per serving file and rebuilt when `run_sql` reports a
-   new `data_version`. A release that isn't served is answered with the list of served releases, and no SQL is
-   written. A question too vague to query (rule 12: no population, metric or period that a default can fill) gets
-   a `clarifying_question` instead of SQL: the response is `status: needs_clarification`, its `answer` is that one
-   question, and no query runs. The analyst's defaults (the viewed release, the whole list, the default-rate
-   definition) are used, not asked about. The user's reply comes back with the question as an earlier turn. At most
-two clarifying questions run in a row (`MAX_CLARIFICATIONS`): a turn counts when its `status` is
-`needs_clarification` and no answer came between. After two, the planner is told not to ask again, and a
-clarifying question it still returns is ignored, so the query is written with its defaults.
-2. `run_sql`: MCP `run_sql` ([MCP tools](#mcp-tools)). An error goes back to `plan_sql` with the failed SQL
+1. `lookup_terms`: `llm-small` with `TERMS_SYSTEM` picks up to 4 key terms of the question that need a guide
+   definition (`TermList{terms}`, for example `delinquent`, `forbearance`, `DTI`). For each term MCP
+   `search_guidance` runs with `"<term> definition"`, `k` 2; the passages, de-duplicated and at most 6
+   (`ANALYST_PASSAGES`), go to the planner and the narrator. A failed term lookup adds a warning and the
+   planner runs without definitions. The lookup runs before any SQL, so the definitions can shape the query
+   and a clarifying question.
+2. `plan_sql`: `llm-large` with `analyst_system` (rules, the schema from MCP `schema_overview`, 3 examples, then
+   the release) and the question, with the earlier turns before it and the definitions (id, title, first 60
+   words of each); it returns `SQLPlan{sql, rationale, clarifying_question}`. The schema prompt is built once per
+   serving file and rebuilt when `run_sql` reports a new `data_version`. A release that isn't served is answered
+   with the list of served releases, and no SQL is written. A question too vague to query (rule 12: no
+   population, metric or period that a default can fill) gets a `clarifying_question` instead of SQL: the
+   response is `status: needs_clarification`, its `answer` is that one question, and no query runs. The
+   analyst's defaults (the viewed release, the whole list, the default-rate definition) are used, not asked
+   about, and a term the definitions explain is not asked about either. The user's reply comes back with the
+   question as an earlier turn. At most two clarifying questions run in a row (`MAX_CLARIFICATIONS`): a turn
+   counts when its `status` is `needs_clarification` and no answer came between. After two, the planner is told
+   not to ask again, and a clarifying question it still returns is ignored, so the query is written with its
+   defaults.
+3. `run_sql`: MCP `run_sql` ([MCP tools](#mcp-tools)). An error goes back to `plan_sql` with the failed SQL
    and the message, up to 3 attempts in all. A query on a gold table ends here with
    `status: needs_confirmation`, the SQL and `estimated_rows`, and runs when the same question comes back
    with its `confirm_token` ([Guardrails](#guardrails)).
-3. `retrieve_guidance`: MCP `search_guidance` with the question itself, `k` 4 (`ANALYST_PASSAGES`), no topic
-   filter ([How the Risk Explainer searches it](#guidance-index-rag) is the tier and driver search; this one
-   is the question). A failed search adds a warning and the answer goes on without passages.
 4. `narrate`: `llm-large` with `NARRATE_SYSTEM`, the question, the SQL, at most the first 50 rows, and the
-   passages (id, doc, section, title, first 140 words); it returns `Narrative{answer, caveats, confidence,
-   citation_ids}`. `confidence` is `low` when the rows answer the question only in part, are empty, or the SQL
-   may not match it. `citation_ids` keeps only the ids of passages it was given; they become the response's
-   `citations`, with the guide, section and URL of each ([`analyst_citations`](../ai/loansight_ai/agents/graph.py)).
+   definition passages (id, doc, section, title, first 140 words); it returns `Narrative{answer, caveats,
+   confidence, citation_ids}`. `confidence` is `low` when the rows answer the question only in part, are
+   empty, or the SQL may not match it. `citation_ids` keeps only the ids of passages it was given; they become
+   the response's `citations`, with the guide, section and URL of each ([`analyst_citations`](../ai/loansight_ai/agents/graph.py)).
 5. `check_narrative`: the output checks ([Guardrails](#guardrails)); the passages' text counts as evidence,
-   so a number quoted from a guide passes. Pass: `status: answered`, `grounded: true`, and the answer ends
-   with the loans of the result: `Loans (N): id, id, ...`, built from the result's `loan_id` column by
-   [`loan_listing`](../ai/loansight_ai/agents/graph.py) (not by the LLM), up to 50 IDs in the text. The
-   planner is told to select `loan_id` when the answer counts, shares or lists loans (`analyst_system`
-   rule 12), so a subset is named in full, not just counted. Fail: one rewrite, then the rows alone with a
-   message (`status: fallback`, `grounded: false`, no `confidence`).
+   so a number quoted from a guide passage passes. Pass: `status: answered`, `grounded: true`, and the answer
+   ends with the loans of the result: `Loans (N): id, id, ...`, built from the result's `loan_id` column by
+   [`loan_listing`](../ai/loansight_ai/agents/graph.py) (not by the LLM), up to 50 IDs in the text. The planner
+   is told to select `loan_id` when the answer counts, shares or lists loans (`analyst_system` rule 12), so a
+   subset is named in full, not just counted. Fail: one rewrite, then the rows alone with a message
+   (`status: fallback`, `grounded: false`, no `confidence`).
 
 | Setting | Value | Why |
 |---|---|---|
 | Model alias | `llm-large` (SQL and narrative) | SQL over this schema needs the larger model |
+| Definitions | At most 4 terms, 2 passages each, 6 in all (`MAX_TERMS`, `ANALYST_PASSAGES`) | Enough definitions for the planner without crowding its prompt |
 | Earlier turns | At most 5 (`MAX_HISTORY_TURNS`), each answer at most 4,000 characters; the app sends the latest 5 that were not refused | The prompt stays small; a follow-up needs the last exchange or two. The rows are not sent back, only the answer text, so a follow-up that needs the rows reruns the query |
 | Clarifying questions in a row | 2 (`MAX_CLARIFICATIONS`) | After two, a vague question is answered with the defaults, which the answer says, rather than asked a third time |
 | Older turns | Not sent and not compacted. The app shows a note once more than 5 usable turns exist | No summary model call: a summary would be a second LLM step with its own errors and cost. A summary is the next step if users need older context |

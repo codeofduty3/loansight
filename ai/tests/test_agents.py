@@ -19,7 +19,7 @@ from loansight_ai.agents.graph import (
 )
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
-from loansight_ai.schemas import RouteDecision, SQLPlan
+from loansight_ai.schemas import RouteDecision, SQLPlan, TermList
 from loansight_common.schemas import SERVING_TABLES
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
 from tests.serving_fake import LIVE, MODEL_1, RELEASES, TROUBLE_1, TROUBLE_2, UNLISTED
@@ -115,10 +115,19 @@ def test_analyst_prompt_sends_default_questions_to_a_complete_release():
 
 
 async def test_each_llm_call_names_its_alias_and_agent(env):
-    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
+    a, llm = agents(
+        env,
+        {
+            "route": [ANALYST],
+            "lookup_terms": [TermList(terms=[])],
+            "plan_sql": [GOOD_SQL],
+            "narrate": [first_row_answer],
+        },
+    )
     await a.ask("How many active loans are there by state?", "t-1b")
     assert {k: (v[0]["alias"], v[0]["agent"]) for k, v in llm.calls.items()} == {
         "route": ("llm-small", "router"),
+        "lookup_terms": ("llm-small", "portfolio_analyst"),
         "plan_sql": ("llm-large", "portfolio_analyst"),
         "narrate": ("llm-large", "portfolio_analyst"),
     }
@@ -599,7 +608,12 @@ def cite_first_passage(system: str, user: str) -> dict:
 async def test_analyst_answer_cites_the_guide_passage_it_used(env):
     a, llm = agents(
         env,
-        {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [cite_first_passage]},
+        {
+            "route": [ANALYST],
+            "lookup_terms": [TermList(terms=["delinquent"])],
+            "plan_sql": [GOOD_SQL],
+            "narrate": [cite_first_passage],
+        },
     )
     s = await a.ask("What counts as a loan being delinquent?", "t-g1")
     assert s["status"] == "answered"
@@ -617,7 +631,15 @@ async def test_analyst_drops_a_citation_id_it_was_not_given(env):
     def invented(system, user):
         return {**first_row_answer(system, user), "citation_ids": ["not-a-passage"]}
 
-    a, _ = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [invented]})
+    a, _ = agents(
+        env,
+        {
+            "route": [ANALYST],
+            "lookup_terms": [TermList(terms=["delinquent"])],
+            "plan_sql": [GOOD_SQL],
+            "narrate": [invented],
+        },
+    )
     s = await a.ask("What counts as a loan being delinquent?", "t-g2")
     assert s["status"] == "answered"
     assert analyst_citations(s) == []
@@ -628,6 +650,7 @@ async def test_analyst_names_every_loan_in_the_subset(env):
         env,
         {
             "route": [ANALYST],
+            "lookup_terms": [TermList(terms=[])],
             "plan_sql": [GOOD_SQL.model_copy(update={"sql": LOANS_SQL})],
             "narrate": [first_row_answer],
         },
@@ -655,3 +678,38 @@ def test_loan_listing_names_the_ids_of_the_result_and_caps_the_text():
     assert dup == "Loans (1): 100000000001."
     cut = loan_listing({"columns": ["loan_id"], "rows": [["100000000001"]], "truncated": True})
     assert cut.endswith("The table has the rows of the result.")
+
+
+async def test_key_terms_are_defined_before_the_planner_writes_sql(env):
+    a, llm = agents(
+        env,
+        {
+            "route": [ANALYST],
+            "lookup_terms": [TermList(terms=["delinquent", "forbearance"])],
+            "plan_sql": [GOOD_SQL],
+            "narrate": [first_row_answer],
+        },
+    )
+    s = await a.ask("How many delinquent loans are in forbearance?", "t-d1")
+    assert s["status"] == "answered"
+    assert llm.calls["lookup_terms"][0]["user"].endswith("How many delinquent loans are in forbearance?")
+    plan_prompt = llm.calls["plan_sql"][0]["user"]
+    assert "Guide definitions of the terms in the question" in plan_prompt
+    assert s["passages"], f"index: {env[1]._index_error}"
+    assert all(f"[{p['chunk_id']}]" in plan_prompt for p in s["passages"])
+
+
+async def test_a_failed_term_lookup_still_answers_without_definitions(env):
+    a, llm = agents(
+        env,
+        {
+            "route": [ANALYST],
+            "lookup_terms": [LLMUnavailable("model down")],
+            "plan_sql": [GOOD_SQL],
+            "narrate": [first_row_answer],
+        },
+    )
+    s = await a.ask("How many active loans are there by state?", "t-d2")
+    assert s["status"] == "answered"
+    assert any("term lookup unavailable" in w for w in s["warnings"])
+    assert "Guide definitions" not in llm.calls["plan_sql"][0]["user"]

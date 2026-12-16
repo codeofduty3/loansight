@@ -147,15 +147,39 @@ def router_user(question: str, history: list[dict] | None = None) -> str:
     return f"{conversation_text(history)}\n\nCurrent question: {question}"
 
 
+TERMS_SYSTEM = """You pick the key terms of a mortgage credit-risk question that need a definition.
+
+A term needs a definition when its meaning in LoanSight depends on Fannie Mae's rules or on the loan
+performance data: for example delinquent, forbearance, default, cure, DTI, LTV, modification, payment
+trouble. Skip plain words and place names. Return at most 4 terms, as they appear in the question.
+
+Return {"terms": ["<term>", ...]} (an empty list when none need a definition)."""
+
+
+def terms_user(question: str) -> str:
+    return f"Question: {question}"
+
+
 def analyst_user(
     question: str,
     previous: list[dict] | None = None,
     history: list[dict] | None = None,
     can_ask: bool = True,
+    definitions: list[dict] | None = None,
 ) -> str:
     msg = f"Question: {question}"
     if history:
         msg = f"{conversation_text(history)}\n\nCurrent question: {question}"
+    if definitions:
+        lines = [
+            f"- [{p['chunk_id']}] {p['title']} ({p['doc']}, {p['section_id']}): "
+            f"{' '.join(p['text'].split()[:60])}"
+            for p in definitions
+        ]
+        msg += (
+            "\n\nGuide definitions of the terms in the question (use them to read the terms; ask a "
+            "clarifying question only when a term is still ambiguous after them):\n" + "\n".join(lines)
+        )
     if not can_ask:
         msg += (
             "\n\nYou have already asked two clarifying questions in a row. Do not ask again: write the "

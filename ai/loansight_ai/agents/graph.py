@@ -4,8 +4,6 @@
            │                    │ blocked          │       │       │
            │                    ▼                  │   run_sql ────┘
            │                   END                 │       │ ok
-           │                                       │   retrieve_guidance (MCP search_guidance: the question)
-           │                                       │       │
            │                                       │   narrate ◄──┐ (1 rewrite with problems)
            │                                       │       │      │
            │                                       │ check_narrative ─► END (answer | table-only fallback)
@@ -43,7 +41,7 @@ from loansight_ai.guardrails.output_guard import check_output
 from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
 from loansight_ai.mcp_server.comparison import display
 from loansight_ai.responses import Citation, Driver, DriverExplanation, FlagExplanation
-from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
+from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan, TermList
 from loansight_common.labels import OUTCOME_WINDOW_MONTHS
 from loansight_common.schemas import ServingPointer
 
@@ -52,7 +50,8 @@ log = logging.getLogger(__name__)
 MAX_SQL_ATTEMPTS = 3
 MAX_REWRITES = 1
 # Guide passages the analyst searches for each question, and loan IDs its answer names
-ANALYST_PASSAGES = 4
+ANALYST_PASSAGES = 6  # definitions of the question's terms (2 each, at most 4 terms)
+MAX_TERMS = 4
 MAX_LOANS_NAMED = 50
 # Clarifying questions the analyst may ask in a row; after that it answers with its defaults
 MAX_CLARIFICATIONS = 2
@@ -274,7 +273,7 @@ class LoanSightAgents:
             )
         except LLMUnavailable as e:
             return {
-                "next": "plan_sql",
+                "next": "lookup_terms",
                 "route": "analyst",
                 "warnings": _warn(state, f"router unavailable ({e}); treated as a data question"),
             }
@@ -292,7 +291,7 @@ class LoanSightAgents:
             state_w = _warn(state, f"low routing confidence ({d.confidence:.2f})")
         else:
             state_w = state.get("warnings", [])
-        nxt = "plan_sql" if d.route == "analyst" else "load_loan"
+        nxt = "lookup_terms" if d.route == "analyst" else "load_loan"
         return {"next": nxt, "route": d.route, "warnings": state_w}
 
     # ================================================================== Portfolio Analyst
@@ -332,7 +331,11 @@ class LoanSightAgents:
                 "llm-large",
                 prompts.analyst_system(schema, release),
                 prompts.analyst_user(
-                    state["question"], state.get("sql_failures"), state.get("history"), can_ask=can_ask
+                    state["question"],
+                    state.get("sql_failures"),
+                    state.get("history"),
+                    can_ask=can_ask,
+                    definitions=state.get("passages"),
                 ),
                 SQLPlan,
                 agent=ANALYST,
@@ -368,11 +371,7 @@ class LoanSightAgents:
         if res.get("data_version") and self._schema and res["data_version"] != self._schema[0]:
             self._schema = None  # snapshot refreshed: rebuild the schema prompt next time
         if res.get("ok"):
-            return {
-                "next": "retrieve_guidance",
-                "sql_result": res,
-                "data_version": res.get("data_version"),
-            }
+            return {"next": "narrate", "sql_result": res, "data_version": res.get("data_version")}
         if res.get("error_code") == "needs_confirmation":
             n = res.get("estimated_rows")
             about = f"about {n:,} rows" if n is not None else "an unknown number of rows"
@@ -412,19 +411,49 @@ class LoanSightAgents:
             f"for manual review.",
         }
 
-    async def retrieve_guidance(self, state: AgentState) -> AgentState:
-        """The guide passages closest to the question, for the narrator to cite. A failed search leaves
-        the answer without citations; it doesn't stop the answer."""
-        res = await self.data.call(
-            "search_guidance", query=state["question"], k=ANALYST_PASSAGES, trace_id=state["trace_id"]
-        )
-        if not res.get("ok"):
+    async def lookup_terms(self, state: AgentState) -> AgentState:
+        """Before the planner writes SQL: the guide's definitions of the question's key terms (delinquent,
+        forbearance, ...). The planner reads them, and asks a clarifying question only when a term is still
+        ambiguous. A failed lookup leaves the planner without definitions; it doesn't stop the answer."""
+        try:
+            t = await self.llm.complete_json(
+                "llm-small",
+                prompts.TERMS_SYSTEM,
+                prompts.terms_user(state["question"]),
+                TermList,
+                agent=ANALYST,
+                node="lookup_terms",
+                trace_id=state["trace_id"],
+            )
+        except LLMUnavailable as e:
             return {
-                "next": "narrate",
+                "next": "plan_sql",
                 "passages": [],
-                "warnings": _warn(state, f"guidance search unavailable ({res.get('error_code')})"),
+                "warnings": _warn(state, f"term lookup unavailable ({e})"),
             }
-        return {"next": "narrate", "passages": res["chunks"][:ANALYST_PASSAGES]}
+        terms = list(dict.fromkeys(x.strip() for x in t.terms if x.strip()))[:MAX_TERMS]
+        if not terms:
+            return {"next": "plan_sql", "passages": []}
+        results = await asyncio.gather(
+            *(
+                self.data.call("search_guidance", query=f"{term} definition", k=2, trace_id=state["trace_id"])
+                for term in terms
+            )
+        )
+        passages, seen, warnings = [], set(), state.get("warnings", [])
+        for res in results:
+            if not res.get("ok"):
+                warnings = [*warnings, f"guidance search unavailable ({res.get('error_code')})"]
+                continue
+            for c in res["chunks"]:
+                if c["chunk_id"] not in seen:
+                    seen.add(c["chunk_id"])
+                    passages.append(c)
+        return {
+            "next": "plan_sql",
+            "passages": passages[:ANALYST_PASSAGES],
+            "warnings": list(dict.fromkeys(warnings)),
+        }
 
     async def narrate(self, state: AgentState) -> AgentState:
         r = state["sql_result"]
@@ -684,7 +713,7 @@ class LoanSightAgents:
             "route": self.route,
             "plan_sql": self.plan_sql,
             "run_sql": self.run_sql,
-            "retrieve_guidance": self.retrieve_guidance,
+            "lookup_terms": self.lookup_terms,
             "narrate": self.narrate,
             "check_narrative": self.check_narrative,
             "load_loan": self.load_loan,
@@ -701,10 +730,10 @@ class LoanSightAgents:
         )
         routes: dict[str, list[str]] = {
             "guard_input": ["route", END],
-            "route": ["plan_sql", "load_loan", END],
+            "route": ["lookup_terms", "load_loan", END],
             "plan_sql": ["run_sql", END],
-            "run_sql": ["retrieve_guidance", "plan_sql", END],
-            "retrieve_guidance": ["narrate"],
+            "run_sql": ["narrate", "plan_sql", END],
+            "lookup_terms": ["plan_sql"],
             "narrate": ["check_narrative", END],
             "check_narrative": ["narrate", END],
             "load_loan": ["retrieve", END],
