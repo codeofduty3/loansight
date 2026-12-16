@@ -19,7 +19,10 @@ def test_a_lowering_driver_keeps_its_direction():
     loan = {"modified": False}
     (d,) = stored_drivers(loan, [{"feature": "modified", "contribution": -0.043}], {})
     assert d["direction"] == "decreases_risk"
-    assert _driver_sentence(1, d) == "Loan not modified pulls it down."
+    assert _driver_sentence(1, d) == (
+        "Loan not modified (reduces the odds of default by 4% against a loan at the model's average) "
+        "pulls it down."
+    )
 
 
 def test_the_three_sentences_do_not_repeat():
@@ -104,3 +107,34 @@ def test_tier_constant_drivers_are_left_out():
     tier3 = {"tier": 3, "months_since_last_late": 2}
     top3 = [{"feature": "months_since_last_late", "contribution": 0.27}]
     assert [d["feature"] for d in stored_drivers(tier3, top3, {})] == ["months_since_last_late"]
+
+
+def test_odds_change_is_a_whole_percent_from_the_weight():
+    from loansight_ai.mcp_server.comparison import odds_change_pct
+
+    assert odds_change_pct(-0.043) == -4
+    assert odds_change_pct(0.81) == 125
+    assert odds_change_pct(0.0) == 0
+    assert odds_change_pct(0.004) == 0
+
+
+def test_a_driver_that_leaves_the_odds_unchanged_says_so():
+    d = {"feature": "x", "label": "X 1", "direction": "increases_risk", "odds_change_pct": 0}
+    assert _driver_sentence(1, d) == (
+        "X 1 (leaves the odds of default about unchanged against a loan at the model's average) "
+        "also raises it."
+    )
+
+
+def test_the_percent_in_the_sentence_is_grounded_in_the_driver():
+    from loansight_ai.guardrails.grounding import check_grounding
+
+    d = {
+        "feature": "modified",
+        "label": "Loan not modified",
+        "direction": "decreases_risk",
+        "odds_change_pct": -4,
+    }
+    sentence = _driver_sentence(1, d)
+    assert "4%" in sentence
+    assert check_grounding(sentence, [[d]]) == (True, [])

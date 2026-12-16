@@ -13,12 +13,19 @@ import logging
 import sys
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from loansight_ai.config import Settings
 from loansight_ai.mcp_server.catalog import NOTES, describe_columns
+from loansight_ai.mcp_server.comparison import (
+    odds_change_pct,
+    odds_multiplier,
+    position,
+    typical_from_row,
+    typical_sql,
+)
 from loansight_ai.mcp_server.engine import QueryEngine
 from loansight_ai.mcp_server.labels import driver_label
 from loansight_ai.rag.index import Embedder, FastEmbedder, GuidanceIndex
@@ -49,9 +56,15 @@ HISTORY_FIELDS = tuple(c for c in LOAN_HISTORY.names if c != "loan_id")
 
 
 def stored_drivers(
-    loan: dict[str, Any], top_drivers: list[dict] | None, code_text: dict[str, str]
+    loan: dict[str, Any],
+    top_drivers: list[dict] | None,
+    code_text: dict[str, str],
+    typical: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """The loan's stored top drivers, each with the loan's value and a plain-words label."""
+    """The loan's stored top drivers, each with the loan's value, a plain-words label, its contribution
+    (log-odds), its direction, and, for a numeric feature, the typical value of the list at the release
+    (``typical``: {feature: {median, p25, p75, n}}), the loan's position against it and the odds
+    multiplier of its contribution. ``typical`` is None for a feature the list has no typical value for."""
     out = []
     for d in top_drivers or []:
         feature, contribution = d["feature"], d["contribution"]
@@ -66,6 +79,7 @@ def stored_drivers(
         # stated on its own in the explanation. In tiers 1 and 2 the last late payment is always this month.
         if feature == "tier" or (feature == "months_since_last_late" and loan.get("tier") in (1, 2)):
             continue
+        stats = (typical or {}).get(feature)
         out.append(
             {
                 "feature": feature,
@@ -73,6 +87,10 @@ def stored_drivers(
                 "value": value,
                 "contribution": contribution,
                 "direction": "increases_risk" if contribution > 0 else "decreases_risk",
+                "typical": stats if value is not None else None,
+                "position": position(value, stats),
+                "odds_multiplier": odds_multiplier(contribution),
+                "odds_change_pct": odds_change_pct(contribution),
             }
         )
     return out
@@ -109,6 +127,7 @@ class DataService:
         self._index_failed_at = 0.0
         self._lock = threading.Lock()
         self._codes: tuple[str, dict[str, dict[str, str]]] | None = None  # (data_version, labels)
+        self._typical: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}  # (data_version, release)
 
     # ------------------------------------------------------------------ dependencies
     def index(self) -> GuidanceIndex | None:
@@ -150,6 +169,16 @@ class DataService:
                 labels.setdefault(r["field"], {})[r["code"]] = r["label"]
             self._codes = (version, labels)
         return self._codes[1]
+
+    def typical_values(self, month: date) -> dict[str, dict[str, Any]]:
+        """The typical value of each numeric column of the list at one release (``comparison.typical_sql``),
+        read once per serving file and release."""
+        self.engine.maybe_reload()
+        key = (self.engine.snapshot.data_version, month.isoformat())
+        if key not in self._typical:
+            rows = self.engine.query_internal(typical_sql(), [month])
+            self._typical[key] = typical_from_row(rows[0]) if rows else {}
+        return self._typical[key]
 
     # ------------------------------------------------------------------ audit wrapper
     def _call(self, tool: str, trace_id: str | None, args: dict[str, Any], fn) -> dict[str, Any]:
@@ -284,7 +313,7 @@ class DataService:
                 "release": rel,
                 "loan": loan,
                 "listing": listing[0] if listing else None,
-                "drivers": stored_drivers(loan, top, code_text),
+                "drivers": stored_drivers(loan, top, code_text, self.typical_values(month)),
                 "code_text": code_text,
                 "history": history,
             }

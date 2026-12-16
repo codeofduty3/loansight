@@ -39,7 +39,8 @@ from loansight_ai.config import Settings
 from loansight_ai.guardrails.input_guard import check_input
 from loansight_ai.guardrails.output_guard import check_output
 from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
-from loansight_ai.responses import Citation, Driver, FlagExplanation
+from loansight_ai.mcp_server.comparison import display
+from loansight_ai.responses import Citation, Driver, DriverExplanation, FlagExplanation
 from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
 from loansight_common.labels import OUTCOME_WINDOW_MONTHS
 from loansight_common.schemas import ServingPointer
@@ -53,6 +54,7 @@ MAX_CLARIFICATIONS = 2
 # Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
 DOMAIN_FACTS = f"{OUTCOME_WINDOW_MONTHS}-month default window; 90+ days delinquent"
 LOAN_ID_RE = re.compile(r"\b\d{12}\b")
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
 # Agent names logged with every LLM call (llm_calls.agent)
 ROUTER, ANALYST, EXPLAINER = "router", "portfolio_analyst", "risk_explainer"
 # Loan facts shown to the explainer LLM and used as grounding evidence
@@ -112,6 +114,19 @@ DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
     "special_eligibility": (["special_program"], {"H": "HomeReady mortgage eligibility"}),
     "first_time_homebuyer": (["first_time_homebuyer"], {"Y": "first-time homebuyer requirements"}),
 }
+
+
+def _multi_sentence_problems(explanations: list[DriverExplanation]) -> list[str]:
+    """A driver's explanation is one plain sentence. The tier item is exempt: it explains the payment
+    record."""
+    out = []
+    for item in explanations:
+        if item.feature == "tier":
+            continue
+        parts = [p for p in SENTENCE_BREAK.split(item.explanation.strip()) if p]
+        if len(parts) > 1:
+            out.append(f"the explanation of {item.feature} has {len(parts)} sentences; write one")
+    return out
 
 
 class AgentState(TypedDict, total=False):
@@ -576,7 +591,8 @@ class LoanSightAgents:
         ]
         cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
-        if chk.ok:
+        problems = [*chk.problems, *_multi_sentence_problems(ex.driver_explanations)]
+        if not problems:
             return {
                 "next": END,
                 "status": "answered",
@@ -588,10 +604,10 @@ class LoanSightAgents:
         if state.get("explain_rewrites", 0) < MAX_REWRITES:
             return {
                 "next": "explain",
-                "explain_problems": chk.problems,
+                "explain_problems": problems,
                 "explain_rewrites": state.get("explain_rewrites", 0) + 1,
             }
-        return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(chk.problems))}
+        return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(problems))}
 
     def _template_explanation(self, state: AgentState) -> AgentState:
         """Built only from the loan's facts in the serving file (proposal 5.5): the rule and tier, its place
@@ -694,12 +710,16 @@ def flag_explanation(state: AgentState) -> FlagExplanation:
 
 
 _FIRST_DRIVER = {
-    "increases_risk": "The largest push is {label}, which raises the estimated probability of default.",
-    "decreases_risk": "The largest offset is {label}, which lowers the estimated probability of default.",
+    "increases_risk": (
+        "The largest push is {label}{place}, which raises the estimated probability of default."
+    ),
+    "decreases_risk": (
+        "The largest offset is {label}{place}, which lowers the estimated probability of default."
+    ),
 }
 _LATER_DRIVER = {
-    "increases_risk": "{label} also raises it.",
-    "decreases_risk": "{label} pulls it down.",
+    "increases_risk": "{label}{place} also raises it.",
+    "decreases_risk": "{label}{place} pulls it down.",
 }
 
 
@@ -739,10 +759,38 @@ def _with_note(d: dict) -> dict:
     return {**d, "note": note}
 
 
+_POSITION_WORDS = {"below_typical": "below", "above_typical": "above", "within_typical": "within"}
+
+
+def _odds_phrase(pct: int) -> str:
+    """The change in the odds of default, in words and a whole percent, from the code's own number."""
+    if abs(pct) < 1:
+        return "leaves the odds of default about unchanged against a loan at the model's average"
+    verb = "raises" if pct > 0 else "reduces"
+    return f"{verb} the odds of default by {abs(pct)}% against a loan at the model's average"
+
+
+def _place(d: dict) -> str:
+    """The driver's value against the typical range of the list, and the change its weight makes to the
+    odds of default, in a parenthesis after the label. The typical range is left out when the list has no
+    typical value for the feature."""
+    parts = []
+    typical, where = d.get("typical"), _POSITION_WORDS.get(d.get("position") or "")
+    if typical and where:
+        feature = d["feature"]
+        parts.append(
+            f"{where} the typical range of loans on the list: median {display(feature, typical['median'])}, "
+            f"middle half {display(feature, typical['p25'])} to {display(feature, typical['p75'])}"
+        )
+    if d.get("odds_change_pct") is not None:
+        parts.append(_odds_phrase(d["odds_change_pct"]))
+    return f" ({'; '.join(parts)})" if parts else ""
+
+
 def _driver_sentence(rank: int, d: dict) -> str:
     """One sentence per driver, worded by its rank and direction so the list does not repeat itself."""
     table = _FIRST_DRIVER if rank == 0 else _LATER_DRIVER
-    sentence = table[d["direction"]].format(label=d["label"])
+    sentence = table[d["direction"]].format(label=d["label"], place=_place(d))
     return f"{sentence} {d['note']}" if d.get("note") else sentence
 
 

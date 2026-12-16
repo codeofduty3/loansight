@@ -246,6 +246,17 @@ RULES
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
+5. Drivers are compared with the list. Each driver in drivers gets one plain sentence in its
+   driver_explanations item, with its feature. The sentence says the loan's value; where it sits
+   against the typical value when typical is not null (position above_typical, below_typical or
+   within_typical, with the median and the middle half from p25 to p75); and what its weight does to the
+   odds of default. odds_change_pct is the change in those odds, in whole percent, against a loan at the
+   model's average for that feature. Say it exactly as given: "reduces the odds of default by 4%" when it
+   is negative, "raises the odds of default by 125%" when it is positive, and "leaves the odds of default
+   about unchanged" when it is 0. Copy the number; never compute or round it yourself. Never say
+   log-odds, contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver.
+   The typical values describe the loans on the list at this release: never call them thresholds, limits
+   or guideline values. A driver with a null typical gets its value and odds change only.
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
 "citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
