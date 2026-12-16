@@ -233,25 +233,25 @@ def model_in_use(registry: pd.DataFrame | None) -> tuple[str, str] | None:
     return in_use
 
 
-# The model that scored each release in production, checked on the live serving file (Dec 16 2026):
-# every release R was scored with its own model, {R}_r1, except 2022-03, scored with 2022-06_r1.
-# A release missing from this map uses {release}_r1. Reason and open question: docs/operations.md.
-SCORING_MODEL_EXCEPTIONS: dict[str, str] = {"2022-03": "2022-06_r1"}
-
-
 def scoring_model(release: str, registry: pd.DataFrame | None) -> tuple[str, str] | None:
     """(model_version, artifact_path) that scores ``release``: its own model when that was promoted.
 
-    Falls back to :func:`model_in_use` when the release's own model is missing or was not promoted,
-    which is what the scoring did before (a refit that lost the champion check does not score).
+    When the release's own model is missing or was not promoted, the newest promoted model trained
+    on this release or an earlier one scores it (never a model from a later release). A model from
+    a later release did not exist when the release was scored, so using it would be a look-ahead.
     """
     if registry is None or registry.empty:
         return None
-    version = SCORING_MODEL_EXCEPTIONS.get(release, f"{release}_r1")
-    rows = registry[registry["model_version"] == version].sort_values("trained_at")
-    if not rows.empty and bool(rows.iloc[-1]["promoted"]):
-        return (str(rows.iloc[-1]["model_version"]), str(rows.iloc[-1]["artifact_path"]))
-    return model_in_use(registry)
+    own = registry[registry["model_version"] == f"{release}_r1"].sort_values("trained_at")
+    if not own.empty and bool(own.iloc[-1]["promoted"]):
+        return (str(own.iloc[-1]["model_version"]), str(own.iloc[-1]["artifact_path"]))
+    earlier = registry[
+        registry["model_version"].str.split("_").str[0].le(release) & registry["promoted"].astype(bool)
+    ]
+    if earlier.empty:
+        return None
+    last = earlier.sort_values("trained_at").iloc[-1]
+    return (str(last["model_version"]), str(last["artifact_path"]))
 
 
 def _load_model(cfg: Settings, artifact_path: str):

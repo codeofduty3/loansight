@@ -312,24 +312,31 @@ def test_scoring_model_is_the_releases_own_model():
     assert scoring_model("2025-09", _promoted_registry()) == ("2025-09_r1", "s3://b/models/2025-09_r1/")
 
 
-def test_scoring_model_2022_03_uses_the_2022_06_model():
+def test_scoring_model_2022_03_is_scored_with_its_own_model():
     from loansight.risk_tasks import scoring_model
 
-    # As production scored it: the one exception, found by reproducing the stored scores.
-    assert scoring_model("2022-03", _promoted_registry()) == ("2022-06_r1", "s3://b/models/2022-06_r1/")
+    assert scoring_model("2022-03", _promoted_registry()) == ("2022-03_r1", "s3://b/models/2022-03_r1/")
 
 
-def test_scoring_model_falls_back_when_the_releases_model_was_not_promoted():
+def test_scoring_model_falls_back_to_an_earlier_model_never_a_later_one():
     from loansight.risk_tasks import scoring_model
 
     registry = _registry(
         [
             ("2025-09-01", "2025-09_r1", True, "s3://b/models/2025-09_r1/"),
             ("2025-12-01", "2025-12_r1", False, "s3://b/models/2025-12_r1/"),
+            ("2026-03-01", "2026-03_r1", True, "s3://b/models/2026-03_r1/"),
         ]
     )
-    # The 2025-12 refit lost its champion check, so the champion scores it, as before.
+    # 2025-12 refit lost its champion check: the champion as of 2025-12 scores it, not 2026-03.
     assert scoring_model("2025-12", registry) == ("2025-09_r1", "s3://b/models/2025-09_r1/")
+
+
+def test_scoring_model_none_when_no_earlier_model_was_promoted():
+    from loansight.risk_tasks import scoring_model
+
+    registry = _registry([("2025-12-01", "2025-12_r1", False, "s3://b/models/2025-12_r1/")])
+    assert scoring_model("2025-12", registry) is None
 
 
 def test_scoring_model_none_without_a_registry():
