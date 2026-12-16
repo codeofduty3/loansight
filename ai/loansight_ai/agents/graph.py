@@ -762,18 +762,29 @@ def _with_note(d: dict) -> dict:
 _POSITION_WORDS = {"below_typical": "below", "above_typical": "above", "within_typical": "within"}
 
 
+def _odds_phrase(pct: int) -> str:
+    """The change in the odds of default, in words and a whole percent, from the code's own number."""
+    if abs(pct) < 1:
+        return "leaves the odds of default about unchanged against a loan at the model's average"
+    verb = "raises" if pct > 0 else "reduces"
+    return f"{verb} the odds of default by {abs(pct)}% against a loan at the model's average"
+
+
 def _place(d: dict) -> str:
-    """The driver's value against the typical range of the list and how many times it multiplies the odds
-    of default, in a parenthesis after the label. Empty when the list has no typical value for the feature."""
+    """The driver's value against the typical range of the list, and the change its weight makes to the
+    odds of default, in a parenthesis after the label. The typical range is left out when the list has no
+    typical value for the feature."""
+    parts = []
     typical, where = d.get("typical"), _POSITION_WORDS.get(d.get("position") or "")
-    if not typical or not where:
-        return ""
-    feature = d["feature"]
-    return (
-        f" ({where} the typical range of loans on the list: median {display(feature, typical['median'])}, "
-        f"middle half {display(feature, typical['p25'])} to {display(feature, typical['p75'])}; "
-        f"about {d['odds_multiplier']:g} times the odds of default of a loan at the model's average for it)"
-    )
+    if typical and where:
+        feature = d["feature"]
+        parts.append(
+            f"{where} the typical range of loans on the list: median {display(feature, typical['median'])}, "
+            f"middle half {display(feature, typical['p25'])} to {display(feature, typical['p75'])}"
+        )
+    if d.get("odds_change_pct") is not None:
+        parts.append(_odds_phrase(d["odds_change_pct"]))
+    return f" ({'; '.join(parts)})" if parts else ""
 
 
 def _driver_sentence(rank: int, d: dict) -> str:

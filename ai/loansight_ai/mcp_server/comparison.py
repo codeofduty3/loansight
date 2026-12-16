@@ -73,6 +73,13 @@ def odds_multiplier(contribution: float) -> float:
     return round(math.exp(contribution), 2)
 
 
+def odds_change_pct(contribution: float) -> int:
+    """The change in the odds of default this term causes, in whole percent, against a loan at the model's
+    average for the feature: (exp(contribution) - 1) x 100. Computed from the unrounded weight, so it is
+    exact to the percent; 0 leaves the odds unchanged."""
+    return round((math.exp(contribution) - 1) * 100)
+
+
 # Features whose values are percentages (DTI 49%, LTV 95%): their typical values are shown with a %.
 PERCENT_FEATURES = frozenset(
     {"dti", "orig_ltv", "orig_cltv", "mi_pct", "orig_interest_rate", "current_interest_rate"}

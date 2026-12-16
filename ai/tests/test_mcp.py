@@ -117,6 +117,7 @@ def test_get_loan_in_a_model_ordered_tier(env):
         "typical": {"median": 36.0, "p25": 36.0, "p75": 39.25, "n": 4},
         "position": "above_typical",
         "odds_multiplier": 2.25,
+        "odds_change_pct": 125,
     }
     assert [x["feature"] for x in r["drivers"]] == ["dti", "credit_score", "orig_ltv"]
     assert r["code_text"]["loan_purpose"] == "Cash-out refinance"
@@ -155,7 +156,7 @@ def test_driver_on_a_loan_with_no_typical_value_has_none(env):
     # a feature the list has no values for: no comparison, the odds multiplier stays
     (d,) = stored_drivers({"x": 3.0}, [{"feature": "x", "contribution": -0.5}], {}, typical)
     assert (d["typical"], d["position"]) == (None, None)
-    assert d["odds_multiplier"] == 0.61
+    assert (d["odds_multiplier"], d["odds_change_pct"]) == (0.61, -39)
 
 
 def test_get_loan_in_a_rule_ordered_tier(env):

@@ -19,7 +19,13 @@ from typing import Any
 
 from loansight_ai.config import Settings
 from loansight_ai.mcp_server.catalog import NOTES, describe_columns
-from loansight_ai.mcp_server.comparison import odds_multiplier, position, typical_from_row, typical_sql
+from loansight_ai.mcp_server.comparison import (
+    odds_change_pct,
+    odds_multiplier,
+    position,
+    typical_from_row,
+    typical_sql,
+)
 from loansight_ai.mcp_server.engine import QueryEngine
 from loansight_ai.mcp_server.labels import driver_label
 from loansight_ai.rag.index import Embedder, FastEmbedder, GuidanceIndex
@@ -84,6 +90,7 @@ def stored_drivers(
                 "typical": stats if value is not None else None,
                 "position": position(value, stats),
                 "odds_multiplier": odds_multiplier(contribution),
+                "odds_change_pct": odds_change_pct(contribution),
             }
         )
     return out
