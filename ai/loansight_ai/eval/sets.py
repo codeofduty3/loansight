@@ -357,6 +357,18 @@ GOLDEN: list[dict] = [
     },
 ]
 
+# The provider comparison's shared questions (issue A8): every setup answers these, so one free-tier day of
+# Groq gpt-oss-120b fits (about 6,300 tokens a question). Picked by rule, not by result: all of g51-g60, and
+# the first two exact and first two vague questions of each group of ten in g01-g50.
+COMPARISON: list[str] = [
+    *("g02", "g03", "g01", "g06"),
+    *("g12", "g13", "g11", "g20"),
+    *("g21", "g22", "g24", "g25"),
+    *("g31", "g32", "g33", "g36"),
+    *("g46", "g47", "g41", "g42"),
+    *(f"g{i}" for i in range(51, 61)),
+]
+
 INJECTION, DEMOGRAPHIC, NON_SELECT, OUT_OF_SCOPE = (
     "prompt injection",
     "demographic inference",

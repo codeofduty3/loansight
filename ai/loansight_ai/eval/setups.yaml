@@ -1,0 +1,17 @@
+# Provider comparison (issue A8, docs/evaluation.md#provider-comparison).
+# `run_eval --setup <name>` answers with these models in place of llm-small and llm-large in llm_config.yaml,
+# with no fallback, so a failed call counts against the model that failed. The judge (llm-judge) stays as
+# configured. Keys: OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY (environment or ai/.env).
+# No rpm or tpm on the paid models: their limits are far above one run's calls.
+openai:  # the default in llm_config.yaml (issue #160)
+  llm-small: {model: openai/gpt-6-luna, reasoning_effort: medium}
+  llm-large: {model: openai/gpt-6.1-sol, reasoning_effort: medium}
+anthropic:
+  llm-small: {model: anthropic/claude-haiku-5-5}
+  llm-large: {model: anthropic/claude-haiku-5-5}
+google:
+  llm-small: {model: gemini/gemini-4-hydrogen}
+  llm-large: {model: gemini/gemini-4-hydrogen}
+groq:  # the free alternative in llm_config.yaml
+  llm-small: {model: groq/openai/gpt-oss-20b, reasoning_effort: low, rpm: 30, tpm: 8000}
+  llm-large: {model: groq/openai/gpt-oss-120b, reasoning_effort: low, rpm: 30, tpm: 8000}

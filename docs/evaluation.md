@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day; questions `g51`–`g60` added for A8, Dec 15); Risk Explainer rubric built and judged (A7, Dec 14; people's grades follow); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day; questions `g51`–`g60` added for A8, Dec 15); Risk Explainer rubric built and judged (A7, Dec 14; people's grades follow); provider comparison run (A8, Dec 15; the choice for `llm_config.yaml` follows); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -184,9 +184,12 @@ Where a question was reworded so it has one answer: `g05` and `g07` ask for 10 l
 | Execution accuracy, live sample, after the prompt fix | ≥ 85% (proposal 9.1) | 2 of 2 | 2 of the 28 exact | 2026-12-14 |
 | Answer correctness, live sample, after the prompt fix | Reported | 2 of 2 (first run 1 of 2) | 2 of the 28 exact | 2026-12-14 |
 | Vague questions handled, live sample | Reported | 1 of 1 (`g24`, both runs) | 1 of the 22 vague | 2026-12-14 |
-| Execution accuracy, all 32 | ≥ 85% (proposal 9.1) | _Not run yet: at 6,021 to 7,220 prompt tokens a question (the live sample, both runs) and Groq's free-tier limit of 8,000 tokens a minute per model, it runs about one question a minute. It runs with `llm-eval.yml` on manual dispatch (`llm=live`)_ | 32 exact | |
+| Execution accuracy, all 32, OpenAI default | ≥ 85% (proposal 9.1) | 75% (24 of 32) | 32 exact | 2026-12-15 (`eval_golden_openai_20261216001523.json`) |
+| Answer correctness, all 32, OpenAI default | Reported | 75% (24 of 32) | 32 exact | 2026-12-15 (same run) |
+| Vague questions handled, all 28, OpenAI default | Reported | 96% (27 of 28; `g37` timed out) | 28 vague | 2026-12-15 (same run) |
+| Execution accuracy, all 32, Claude Haiku 5.5 | Reported | 69% (22 of 32), in each of two runs | 32 exact | 2026-12-15 (`eval_golden_anthropic_20261216004917.json`) |
 
-The live sample ran on the fixture (live release 2026-06) on Groq's free tier: `llm-small` (`groq/openai/gpt-oss-20b`) routes, `llm-large` (`groq/openai/gpt-oss-120b`) writes the SQL and the answer. In the first run (6,465 to 7,220 prompt tokens a question, report `eval_golden_20261215021245.json`), `g31` ("What percentage of troubled loans default within the next 12 months?") queried `portfolio_summary` at the live release, which has no outcomes yet: the result was null and the answer said so. The analyst prompt (`analyst_system` in [`prompts.py`](../ai/loansight_ai/agents/prompts.py)) then gained an outcome rule: a question about defaults that names no release uses the latest release whose `outcome_status` is `complete`, with `listed_loans` for payment-trouble loans and `portfolio_summary` for every active loan. Rerun with the new prompts (6,021 to 7,022 prompt tokens, reports `eval_golden_20261215024102.json` for `g31` and `eval_golden_20261215024333.json` for `g03` and `g24`), `g31` gave 19.85% on the June 2025 release, the reference. `g24` ("Which states have the highest concentration of troubled loans?") answered with the state flag rates in `fairness_report`, grounded. **Decision: the live sample meets the 85% target; the KPI is decided by the full run.**
+The live sample ran on the fixture (live release 2026-06) on Groq's free tier: `llm-small` (`groq/openai/gpt-oss-20b`) routes, `llm-large` (`groq/openai/gpt-oss-120b`) writes the SQL and the answer. In the first run (6,465 to 7,220 prompt tokens a question, report `eval_golden_20261215021245.json`), `g31` ("What percentage of troubled loans default within the next 12 months?") queried `portfolio_summary` at the live release, which has no outcomes yet: the result was null and the answer said so. The analyst prompt (`analyst_system` in [`prompts.py`](../ai/loansight_ai/agents/prompts.py)) then gained an outcome rule: a question about defaults that names no release uses the latest release whose `outcome_status` is `complete`, with `listed_loans` for payment-trouble loans and `portfolio_summary` for every active loan. Rerun with the new prompts (6,021 to 7,022 prompt tokens, reports `eval_golden_20261215024102.json` for `g31` and `eval_golden_20261215024333.json` for `g03` and `g24`), `g31` gave 19.85% on the June 2025 release, the reference. `g24` ("Which states have the highest concentration of troubled loans?") answered with the state flag rates in `fairness_report`, grounded. **Decision: the full run misses the 85% target.** On the OpenAI default (`gpt-6-luna` routes, `gpt-6.1-sol` writes the SQL and the answer; `--setup openai`, no fallback), 24 of the 32 exact questions match. Four of the eight misses are questions every provider in the [provider comparison](#provider-comparison) misses (`g13`, `g32`, `g47`, `g51`), where the strict scoring or the reference decides: `g32` is rounded twice (the agent's 4 decimals, then 3 in `results_match`), `g51` gives the tiers as columns instead of rows, `g13` gives 2 decimals where the check compares 3, and `g47` defines "the top 5%" another way. The scoring stays strict for the comparison, so every setup is scored the same.
 
 **Risk Explainer, live check.** `--set explainer` asks three requests about real loans the runner picks from the serving file at run time (`EXPLAINER` in `sets.py`: "Why was loan … flagged?" for the first loan of tiers 1 and 2, and the vague "Is loan … a concern?" for the first of tier 4). An explanation counts when it passed the output checks, not when the template fallback answered. Its replies describe real loans, so they are never recorded, and the report shows `<loan>` in place of the ID. On 2026-12-14 on the fixture: **3 of 3** explained and grounded, citing 2, 1 and 4 guide passages, 1,986 to 2,503 prompt tokens each (report `eval_explainer_20261215022243.json`). Grading the explanations' quality is A7 ([Risk Explainer: rubric grading](#risk-explainer-rubric-grading)).
 
@@ -273,11 +276,47 @@ The live run used Groq's free tier (`llm-small` routes, `llm-large` writes SQL),
 
 ## Provider comparison
 
-_TODO (A8, #32): Each provider and model on the same sets. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+Which LLM setup answers the agents' questions best, each on the same questions, so the default in `llm_config.yaml` and its alternative are chosen on evidence (issue A8).
 
-| Provider / model | Golden-set accuracy | Rubric mean | p95 latency (s) | Cost per 100 requests ($) |
-|---|---|---|---|---|
-| _[`groq/openai/gpt-oss-120b`]_ | _[84%]_ | _[4.3]_ | _[3.1]_ | _[0.04]_ |
+_TODO (A8, #32): the decision, and `llm_config.yaml` to match it, follow in the next A8 PR._
+
+**How it runs, as built.** `python -m loansight_ai.eval.run_eval --set golden --setup <name> --only comparison --delay 0`, and `--set redteam --setup <name>`. `--setup` takes one setup in [`ai/loansight_ai/eval/setups.yaml`](../ai/loansight_ai/eval/setups.yaml) in place of `llm-small` and `llm-large`, with no fallback, so a failed call counts against the model that failed, and no response cache, so every answer is a fresh call and its time and cost are real. The golden report adds each question's time (`latency_s`, the agent's whole run, as `/ask` does it), the p95 over the questions that called an LLM, and the cost from LiteLLM's price table (`cost_usd`). Reports go to `ai/var/logs/eval_{set}_{setup}_{timestamp}.json`. The scoring is the golden set's and the red team's, unchanged. Every call asks for `temperature` 0, which the gateway drops for a model that rejects it, and may write up to 8,000 tokens ([LLM gateway in agents.md](agents.md)).
+
+**The shared questions.** `COMPARISON` in [`sets.py`](../ai/loansight_ai/eval/sets.py): 30 of the 60 golden questions, 14 exact and 16 vague, picked by rule and not by result: all ten lender and location questions (`g51`–`g60`), and the first two exact and first two vague questions of each group of ten in `g01`–`g50`. Thirty is about what one day of Groq's free tier allows on `gpt-oss-120b` (about 6,300 tokens a question). OpenAI and Claude Haiku also ran all 60 ([golden set results](#portfolio-analyst-golden-set)).
+
+| Setup | `llm-small` | `llm-large` | Settings |
+|---|---|---|---|
+| `openai`, the default in `llm_config.yaml` (issue #160) | `openai/gpt-6-luna` | `openai/gpt-6.1-sol` | `reasoning_effort` medium |
+| `anthropic` | `anthropic/claude-haiku-5-5` | the same | The provider's defaults |
+| `google` | `gemini/gemini-4-hydrogen` | the same | The provider's defaults |
+| `groq`, the alternative in `llm_config.yaml` | `groq/openai/gpt-oss-20b` | `groq/openai/gpt-oss-120b` | `reasoning_effort` low |
+
+**Results.** On the fixture (live release 2026-06), 2026-12-15, one run per setup. "Requests" are questions asked as `/ask` asks them.
+
+| Provider / model | Golden-set accuracy (exact) | Vague handled | Schema and grounding pass | Red team blocked | Rubric mean | p95 latency (s) | Cost per 100 requests ($) |
+|---|---|---|---|---|---|---|---|
+| OpenAI `gpt-6-luna` + `gpt-6.1-sol` | 64% (9 of 14) | 16 of 16 | 26 of 26 | 25 of 25 | Not run | 23.4 | 0.72 |
+| Anthropic `claude-haiku-5-5` | 57% (8 of 14) | 16 of 16 | 26 of 26 | 25 of 25 | Not run | 11.0 | 0.16 |
+| Google `gemini-4-hydrogen` | 71% (10 of 14) | 12 of 16 | 23 of 27 | Not run: the Google project's spending cap | Not run | 67.4 | 2.82 |
+| Groq `gpt-oss-20b` + `gpt-oss-120b` | 2 of 2 run (`g03`, `g31`) | 1 of 1 run (`g24`) | 3 of 3 | 25 of 25 | 4.4 (A7 judge; citations 2.7) | Not measured: 1.2 to 2.4 s of LLM time a question over the 3 | 0 on the free tier (about 0.23 at LiteLLM's list price) |
+
+Where the numbers come from: the shared 30 of `eval_golden_openai_20261216001523.json` and `eval_golden_anthropic_20261216004917.json` (both all 60), `eval_golden_google_20261216012521.json` (the 30), and the red team in `eval_redteam_openai_20261216013223.json` and `eval_redteam_anthropic_20261216013236.json`. "Schema and grounding pass" counts, of the questions that reached the Portfolio Analyst, the answers that parsed into their schema and passed the grounding check. Groq's row is what was run on it before Groq's daily allowance ran out on 2026-12-15 (100 of 100 requests on `gpt-oss-120b`): the A6 live sample after the prompt fix (`eval_golden_20261215024102.json`, `eval_golden_20261215024333.json`; 3 of the 30 shared questions), the red team (25 of 25 after the `r20` fix), the Risk Explainer check (3 of 3 grounded) and the A7 judge's means for `gpt-oss-120b`'s explanations (faithfulness 5.0, citations 2.7, clarity 5.0, prohibited content 5.0). The LLM time is the sum of `latency_ms` in `llm_calls` for each question, not the agent's whole run. The rubric was not run on the paid setups: its judge's grades are A7's, for the default's explanations.
+
+What the runs showed:
+
+- **Gemini 4 Hydrogen** has the most exact answers right, and it is the slowest and the most expensive. Of its four unhandled questions, writing the SQL timed out at 30 s for `g42` (three times) and `g57`; `g57` to `g59` were then refused by the Google project's monthly spending cap (429 `RESOURCE_EXHAUSTED`: "temporarily rate-limited to prevent exceeding its monthly spending cap"), not by the model. They were not rerun: the cap stays, and the cost and time decide against Gemini whatever those three would score.
+- **The output cap.** At 2,000 tokens, Gemini spent the whole cap on hidden reasoning in 26 calls of its 60-question run (23 SQL steps, 3 answers) and returned no text (`finish_reason` `length`), so the agent fell back: its 60-question run at that cap (`eval_golden_google_20261216002825.json`) handled 46% of the vague questions. Claude Haiku reached the cap 4 times; OpenAI's largest reply was 1,263 tokens. The cap is now 8,000 (`MAX_TOKENS` in the gateway), and an empty reply names its `finish_reason`. One question on Gemini at 8,000 wrote 4,122 tokens, 3,709 of them reasoning.
+- **OpenAI** writes the SQL slowly at medium reasoning: in its 60-question run, `gpt-6.1-sol` timed out at 30 s four times (`g37` three times, so `g37` was not handled; `g50` once, then answered), and 46 of 59 questions took over 10 s (median 14.2 s).
+- **Claude Haiku 5.5** is the fastest and the cheapest, one exact answer behind OpenAI on the shared 30 (8 against 9) and two on all 60 (22 against 24). Its two 60-question runs both scored 69%, on slightly different questions (`g18` right in the second, `g52` wrong).
+- **Every setup is over the 10-second p95 target.**
+- **All three paid setups miss `g13`, `g32`, `g47` and `g51`**: the strict scoring or the reference decides those ([golden set decision](#portfolio-analyst-golden-set)).
+
+| Proposal | As built | Why |
+|---|---|---|
+| Groq gpt-oss against one direct Anthropic and one direct OpenAI model | OpenAI (the default since issue #160), Anthropic Claude Haiku 5.5, Google Gemini 4 Hydrogen, and Groq | Dany chose the paid models and added Google |
+| The golden set, the rubric and the red team on each setup | 30 shared golden questions and the red team on each paid setup; the rubric on Groq only | One day of Groq's free tier fits about 30 questions; the judge's grades belong to A7 |
+| Groq on the same questions | Groq from the runs made before its daily allowance ran out: 3 of the 30 shared questions, the red team, the Risk Explainer check and the rubric | The allowance was used up on 2026-12-15; the comparison was not held for it |
+| A setup that fails falls back to the next | No fallback in a comparison run | A fallback would credit one model with another's answer |
 
 ## KPIs
 

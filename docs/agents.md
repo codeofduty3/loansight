@@ -61,7 +61,7 @@ from the serving file, never from the LLM.
 | Model alias | `llm-large` | The explanation has to use the loan's numbers exactly and cite passages |
 | Loan facts sent to the LLM | `LOAN_FACTS` in `graph.py`: ID, acquisition quarter, state, credit score, LTV, DTI, original and current rate and balance, purpose, occupancy, property type, loan age, months behind now, late months in the last 12, months since the last late payment, forbearance now and in the last 6 months, modified, outcome | What the narrative may talk about; the same facts are the grounding evidence |
 | Passages | Tier search 3, each driver 2, at most 4 drivers, at most 6 in all | Enough guidance for 3–5 sentences without crowding the prompt |
-| `max_tokens` | 2,500 | `gpt-oss` reasons before answering; the narrative is 3–5 sentences |
+| `max_tokens` | 8,000, the gateway's `MAX_TOKENS` for every agent call | Reasoning models count their hidden reasoning in it: at 2,000, Gemini 4 Hydrogen used it all in 26 calls of its 60-question run in the provider comparison and returned no text |
 | Rewrites | 1 (`MAX_REWRITES`) | Then the template, which is always safe |
 | Response cache | Scoped by the serving file's SHA-256 | A repeated `/explain` at the same data costs no tokens ([Model configuration](#model-configuration-litellm)) |
 
@@ -413,6 +413,7 @@ provider SDK; a test checks this.
   ([Groq prompt caching](https://console.groq.com/docs/prompt-caching), read 2026-12-12). `llm_calls`
   records them in `cached_tokens`.
 - **Keys:** `OPENAI_API_KEY`, `GROQ_API_KEY` and `OPENROUTER_API_KEY`, from the environment or `ai/.env`; none are in the file.
+  `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are read the same way, for the [provider comparison](evaluation.md#provider-comparison) only.
   On the API instance they come from Parameter Store, `/loansight/api/<environment>/`
   ([Secrets](operations.md#secrets)).
   A deployment whose provider has no key is skipped, and an alias with no deployment of its own uses its
@@ -424,6 +425,12 @@ provider SDK; a test checks this.
   `failed_generation`; the gateway validates that text like any reply, so the repair above can still fix it.
   With no `failed_generation`, the same call is retried once. Each recovery and retry is logged as a
   warning. A second rejection falls back to the agent's template, as before.
+- **Settings a model rejects:** every call asks for `temperature` 0. OpenAI's `gpt-6-luna` and `gpt-6.1-sol`
+  (with reasoning on) and Claude accept only their default temperature, and LiteLLM refuses such a call
+  before sending it. The gateway passes `drop_params`, so such a model is called without the setting.
+  Before this, every call to the two OpenAI models failed this way and was answered by the Groq
+  alternative (seen 2026-12-15 in `llm_calls`: `UnsupportedParamsError` on `openai/gpt-6-luna`, then `ok` on
+  `groq/openai/gpt-oss-20b`).
 - **Call log:** a LiteLLM success and failure callback writes every call, including each retry and fallback
   attempt, to `llm_calls` (columns in [cost-report.md](cost-report.md#total-tokens)). The gateway waits for
   LiteLLM's background logging queue to drain before returning, so a response's `usage` always includes

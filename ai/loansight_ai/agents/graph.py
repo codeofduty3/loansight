@@ -296,7 +296,6 @@ class LoanSightAgents:
                 node="plan_sql",
                 trace_id=state["trace_id"],
                 cache_scope=data_version,
-                max_tokens=2000,
             )
         except LLMUnavailable as e:
             return {
@@ -527,7 +526,6 @@ class LoanSightAgents:
                 node="explain",
                 trace_id=state["trace_id"],
                 cache_scope=state.get("data_version") or "",
-                max_tokens=2500,
             )
         except LLMUnavailable as e:
             return {**self._template_explanation(state), "warnings": _warn(state, str(e))}
