@@ -1,6 +1,6 @@
 # Data
 
-**Owner:** Julio · **Written in issues:** D1–D7 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2; `design_check` added in U2, Dec 14, `SCHEMA_VERSION` 5; `top_drivers` ranks only terms that vary within the tier, `SCHEMA_VERSION` 7, #172) and `export_serving` built (D7, Dec 14 2026) — the first real serving file comes from the risk backfill
+**Owner:** Julio · **Written in issues:** D1–D7 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2; `design_check` added in U2, Dec 14, `SCHEMA_VERSION` 5; `top_drivers` ranks only terms that vary within the tier, `SCHEMA_VERSION` 7, #172; `typical_values`, `SCHEMA_VERSION` 8) and `export_serving` built (D7, Dec 14 2026) — the first real serving file comes from the risk backfill
 
 Where the data comes from, how it moves through bronze, silver and gold, and the checks that stop a bad run.
 
@@ -295,7 +295,7 @@ The Risk Explainer's typical value of each numeric column of `listed_loans` at e
 | `median` | decimal | Median over those loans |
 | `p75` | decimal | 75th percentile over those loans |
 
-Added without a `SCHEMA_VERSION` bump, so the live `current.json` stays valid. A serving file built before this table has none, and the Risk Explainer then gives no typical range until `export_serving` runs again.
+Added with a `SCHEMA_VERSION` bump to 8. The API refuses a serving file whose `current.json` says any other version, so the live file must be rebuilt by `export_serving` with this code before the API serves again.
 
 ### `listed_loans`
 
