@@ -129,7 +129,10 @@ API and never download the file again.
 
 **Which tables.** Every table in the serving file. When `LOANSIGHT_GOLD_ROOT` is set, the server also exposes
 three full gold tables, `loan_snapshots`, `loan_outcomes` and `loan_scores`, as views over their Parquet
-files. These cover questions about every active loan, not only listed ones. The names and columns come from
+files. These cover questions about every active loan, not only listed ones. The serving tables keep 36 months of
+payment history per loan (`loan_history`); the planner is told to use a gold table only for history older than that
+or for loans never on the list. Gold queries read the full S3 tables and wait for confirmation. The narration says
+what a query covered ("not in the tables this query read") and never that the data does not exist. The names and columns come from
 `SERVING_TABLES` and `GOLD_TABLES` in `common/`, and nothing else is hard-coded. `hmda_context` is never
 visible. Review decisions are in SQLite on the API instance, outside the serving file, so no tool can read
 them, and `watchlist` carries a note saying the review queue is not in the data.

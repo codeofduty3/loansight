@@ -376,3 +376,17 @@ def test_graph_diagram_exports(env):
     ):
         assert node in m
     assert "resolve_profile" not in m
+
+
+def test_planner_knows_the_serving_history_limit_and_the_gold_tables():
+    # The serving tables keep 36 months of history; older history and never-listed loans are in gold
+    # (slow, confirmed). The narration must say what a query covered, not that the data does not exist.
+    from loansight_ai.agents import prompts
+    from loansight_common.schemas import LOAN_HISTORY, LOAN_OUTCOMES, LOAN_SCORES, LOAN_SNAPSHOTS
+
+    system = prompts.analyst_system("schema", "2026-06")
+    assert f"{LOAN_HISTORY.name} keeps 36 months" in system
+    for gold in (LOAN_SNAPSHOTS, LOAN_OUTCOMES, LOAN_SCORES):
+        assert gold.name in system
+    assert "run only after the user confirms" in system
+    assert "Never say the data does not" in prompts.NARRATE_SYSTEM
