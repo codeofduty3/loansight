@@ -149,3 +149,15 @@ def test_the_explainer_words_its_own_sentences_and_copies_the_numbers():
     assert "quote its tier_reason" not in rules
     assert "in your own words" in rules
     assert "Copy each number exactly as" in rules
+
+
+def test_the_explainer_states_each_fact_once():
+    """The narrative gives the tier, rank and probability; the tier item the payment record; each
+    driver a fact no other item gives. Probabilities are written as percents."""
+    from loansight_ai.agents import prompts
+
+    rules = prompts.EXPLAIN_SYSTEM
+    assert "Say each fact once" in rules
+    assert "does not repeat the rank" in rules
+    assert "never repeat the payment record" in rules
+    assert "0.936 -> 93.6%" in rules

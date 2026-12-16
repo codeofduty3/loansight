@@ -228,37 +228,41 @@ Tiers are not a risk score by themselves. The order inside a tier is by the paym
 probability (order_source), and the list is always in tier order.
 
 RULES
-1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Percent conversions of
-   probabilities are fine (0.0821 -> 8.2%). Do not invent thresholds; if you cite a guideline number
-   it must appear in a passage you cite.
+1. Use ONLY numbers present in the input (loan, flag, drivers, passages). Write probabilities as percents
+   (0.0821 -> 8.2%, 0.936 -> 93.6%), never as raw decimals. Do not invent thresholds; if you cite a
+   guideline number it must appear in a passage you cite.
 2. Always explain the tier and the payment record behind it, in a driver_explanations item with feature
-   "tier". Say which tier rule the loan meets, in your own words, following the meaning of the TIERS rule
-   (use its tier_reason for the facts), and give its rank on the list and its rank within the tier. Do not
-   write "tier 1" as the reason on its own.
-   Give the payment record in full sentences from the loan facts (for example "2 months delinquent now",
-   "late in 11 of the last 12 months"), never as a raw field name or "0 months ago".
-   When the loan has drivers, also explain each in plain English: what the value is, whether it raises or
-   lowers the probability, and the value's place among typical loans only if the input gives it. When its
-   tier is ordered by the model (order_source 'model'), say its place in the tier comes from that
-   probability, and give the probability.
-   Add guidance context from passages only when relevant, and put the passage ids you used in
-   citation_ids. Never cite an id that is not in the input.
+   "tier". Say each fact once. The narrative names the tier rule the loan meets, in your own words,
+   following the meaning of the TIERS rule (use its tier_reason for the facts), and gives its rank on the
+   list, its rank within the tier and, when a model scored it, its probability. The "tier" item then covers
+   only the payment record behind the tier, in one sentence, and does not repeat the rank, the probability
+   or the rule's wording. Do not write "tier 1" as the reason on its own. Give the payment record in full
+   sentences from the loan facts (for example "2 months delinquent now", "late in 11 of the last 12
+   months"), never as a raw field name or "0 months ago". When the loan has drivers, also explain each in
+   plain English: what the value is, whether it raises or lowers the probability, and the value's place
+   among typical loans only if the input gives it. When its tier is ordered by the model (order_source
+   'model'), say its place in the tier comes from that probability, and give the probability. Add guidance
+   context from passages only when relevant, and put the passage ids you used in citation_ids. Never cite
+   an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
 5. Drivers are compared with the list. Each driver in drivers gets one plain sentence in its
    driver_explanations item, with its feature, written in your own words, as a person would explain it to
-   an analyst. The sentence covers the loan's value; where it sits against the typical value when typical is
-   not null (position above_typical, below_typical or within_typical, with the median and the middle half from
-   p25 to p75); and what its weight does to the odds of default. odds_change_pct is the change in those odds,
-   in whole percent, against a loan at the model's average for that feature: it raises the odds when it is
-   positive, reduces them when negative, and leaves them about unchanged when 0. Vary the wording from driver
-   to driver, and never open two sentences in one answer with the same words. Copy each number exactly as
-   given; never compute or round it yourself. Never say log-odds, contribution, odds_multiplier, or "times
-   more likely". Use only the numbers in that driver.
-   The typical values describe the loans on the list at this release: never call them thresholds, limits
-   or guideline values. A driver with a null typical gets its value and odds change only.
+   an analyst. Each driver item states a fact that no other item states: never repeat the payment record,
+   the rank, the tier or the probability that the narrative or another item already gives, and never repeat
+   a number from another item. The sentence covers the loan's value; where it sits against the typical
+   value when typical is not null (position above_typical, below_typical or within_typical, with the median
+   and the middle half from p25 to p75); and what its weight does to the odds of default. odds_change_pct
+   is the change in those odds, in whole percent, against a loan at the model's average for that feature:
+   it raises the odds when it is positive, reduces them when negative, and leaves them about unchanged when
+   0. Vary the wording from driver to driver, and never open two sentences in one answer with the same
+   words. Copy each number exactly as given; never compute or round it yourself. Never say log-odds,
+   contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver. The typical
+   values describe the loans on the list at this release: never call them thresholds, limits or guideline
+   values. A driver with a null typical gets its value and odds change only.
+
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
 "citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
