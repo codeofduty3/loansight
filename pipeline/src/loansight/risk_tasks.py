@@ -557,6 +557,7 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
         "model_registry": f"SELECT * FROM {registry}",  # noqa: S608
         "design_check": "SELECT * FROM _ex_design",
         "listed_loans": "SELECT * FROM _ex_listed",
+        "typical_values": sv.typical_values_sql("_ex_listed"),
         "queue_results": sv.queue_results_sql(watch, "_ex_listed"),
         "loan_history": sv.loan_history_sql("_ex_listed", perf),
         "portfolio_summary": sv.portfolio_summary_sql(snap, flags, out, scores, watch, "_ex_served", live),

@@ -85,10 +85,15 @@ from the serving file, never from the LLM.
 #### Typical values for the drivers
 
 Each driver of a loan is shown against the loans on the payment-trouble list at the same release.
-[`comparison.py`](../ai/loansight_ai/mcp_server/comparison.py) runs one fixed query per release over
-`listed_loans` (`typical_sql`): for every numeric column, `count`, `quantile_cont` at 0.25, 0.5 and 0.75 (the median
-and the middle half). The query is read once per serving file and release (`DataService.typical_values`), and
-`get_loan` attaches the result to each driver.
+The values are built at export, not per request: `export_serving` runs `typical_values_sql`
+([`serving_sql.py`](../common/loansight_common/serving_sql.py)) over `listed_loans` and writes the
+[`typical_values`](data.md#typical_values) table, one row per release and numeric feature, with `count`
+and `quantile_cont` at 0.25, 0.5 and 0.75 (the median and the middle half). The query runs one feature at a
+time: the single query over every column ran out of the explainer's 256 MB DuckDB limit on staging (Dec 16,
+2026). [`comparison.py`](../ai/loansight_ai/mcp_server/comparison.py) reads the table once per serving file
+and release (`DataService.typical_values`), and `get_loan` attaches the result to each driver. A serving file
+without the table, or a failed read, gives no typical values: the explanation leaves the typical range out
+and the failure is logged.
 
 | Field on each driver | Value | Source |
 |---|---|---|

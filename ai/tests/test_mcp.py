@@ -11,7 +11,7 @@ import duckdb
 import pytest
 
 from loansight_ai.config import Settings
-from loansight_ai.mcp_server.comparison import MIN_LOANS, display, position, typical_from_row
+from loansight_ai.mcp_server.comparison import MIN_LOANS, display, position, typical_from_rows
 from loansight_ai.mcp_server.engine import ServingFileError
 from loansight_ai.mcp_server.service import HISTORY_MONTHS, DataService, stored_drivers
 from loansight_common.releases import parse_release
@@ -294,22 +294,15 @@ def test_missing_pointer_says_how_to_get_one(tmp_path):
 
 
 # ------------------------------------------------------------------------------ comparison (typical values)
-def test_typical_from_row_needs_two_loans_and_names_the_percentiles():
-    row = {
-        "dti__n": 4,
-        "dti__p25": 36.0,
-        "dti__median": 36.0,
-        "dti__p75": 39.25,
-        "orig_ltv__n": 1,
-        "orig_ltv__p25": 95,
-        "orig_ltv__median": 95,
-        "orig_ltv__p75": 95,
-        "credit_score__n": 0,
-        "credit_score__p25": None,
-        "credit_score__median": None,
-        "credit_score__p75": None,
-    }
-    typical = typical_from_row(row)
+def test_typical_from_rows_needs_two_loans_and_names_the_percentiles():
+    # The typical_values table has a row only for a feature with at least two loans (the SQL's HAVING);
+    # an orphan row with fewer is still left out here.
+    rows = [
+        {"feature": "dti", "n": 4, "p25": 36.0, "median": 36.0, "p75": 39.25},
+        {"feature": "orig_ltv", "n": 1, "p25": 95, "median": 95, "p75": 95},
+        {"feature": "not_a_feature", "n": 9, "p25": 1, "median": 1, "p75": 1},
+    ]
+    typical = typical_from_rows(rows)
     assert MIN_LOANS == 2
     assert typical == {"dti": {"median": 36.0, "p25": 36.0, "p75": 39.25, "n": 4}}
 
@@ -329,3 +322,23 @@ def test_display_shows_percent_features_with_a_sign_and_no_exponent():
     assert display("dti", 38.5) == "38.5%"
     assert display("credit_score", 720.0) == "720"
     assert display("orig_upb", 1234567.0) == "1234567"  # no exponent notation for dollar amounts
+
+
+def test_a_failed_typical_values_read_gives_none_and_is_not_cached(env, monkeypatch):
+    """A serving file without the typical_values table (or a failed read) leaves the typical range out:
+    the explanation still works, and the next call tries again instead of remembering the failure."""
+    settings, _ = env
+    svc = DataService(settings, embedder=HashEmbedder())
+    calls = {"n": 0}
+    real = svc.engine.query_internal
+
+    def flaky(sql, params=None):
+        if "typical_values" in sql:
+            calls["n"] += 1
+            raise RuntimeError("out of memory")
+        return real(sql, params)
+
+    monkeypatch.setattr(svc.engine, "query_internal", flaky)
+    assert svc.typical_values(parse_release(LIVE)) == {}
+    assert svc.typical_values(parse_release(LIVE)) == {}
+    assert calls["n"] == 2

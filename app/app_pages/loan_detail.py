@@ -1,6 +1,7 @@
 """Loan detail: one loan at the selected release, on the list or not."""
 
 import altair as alt
+import httpx
 import pandas as pd
 import streamlit as st
 
@@ -243,8 +244,17 @@ with right:
             if st.button("Explain this flag", icon=":material/auto_awesome:", key="ld_explain"):
                 with st.spinner("Asking the Risk Explainer (about 5–10 seconds)…"):
                     try:
-                        st.session_state[key] = ui.fetch(c.explain, loan_id, as_of)
+                        st.session_state[key] = c.explain(loan_id, as_of)
+                    except httpx.HTTPError:
+                        ui.api_down()  # the API did not answer
                     except APIError as exc:
+                        # A server error from /explain is the explainer failing, not the whole service:
+                        # say so here and leave the rest of the page up. Gateway errors mean the API is down.
+                        if exc.status in (502, 503, 504):
+                            ui.api_down()
+                        if exc.status == 401:
+                            st.error("The API refused the app's key. Check `api_key` in the app's secrets.")
+                            st.stop()
                         st.session_state[key] = {"error": exc.detail}
             answer = st.session_state.get(key)
             if answer is None:

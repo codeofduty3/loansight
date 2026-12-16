@@ -1,5 +1,5 @@
 from conftest import ANALYST, HOME, open_app
-from fake_api import GONE, UNLISTED, loan_id
+from fake_api import GONE, UNLISTED, FakeClient, loan_id
 from streamlit.testing.v1 import AppTest
 
 PAGE = "app_pages/loan_detail.py"
@@ -81,3 +81,23 @@ def test_a_loan_link_opens_in_a_new_session_at_its_release(fake):
     assert not at.exception
     assert at.sidebar.selectbox(key="release").value == "2026-03"
     assert fake.last("loan") == {"loan_id": loan_id(2, 1), "release": "2026-03"}
+
+
+class ExplainerDown(FakeClient):
+    """The explainer fails on the server (a 500, as on staging's OutOfMemoryException); the rest works."""
+
+    def explain(self, loan_id: str, release: str | None = None) -> dict:
+        from loansight_app.api_client import APIError
+
+        raise APIError(500, "Internal Server Error")
+
+
+def test_explainer_server_error_stays_in_its_panel():
+    """A 500 from /explain shows the explainer's message and leaves the page up, with no API-down banner."""
+    lid = loan_id(1, 1)
+    at = open_app(ExplainerDown(), page=PAGE, loan_id=lid)
+    at.button(key="ld_explain").click().run()
+    assert not at.exception
+    assert any("Explanation unavailable" in w.value for w in at.warning)
+    assert not any("not responding" in e.value for e in at.error)
+    assert "Risk Explainer" in [h.value for h in at.subheader]
