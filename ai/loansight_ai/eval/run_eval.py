@@ -110,9 +110,10 @@ def _columns(rows: list[list[Any]]) -> list[list[Any]]:
 
 
 def handled(g: dict, state: dict) -> bool:
-    """A vague golden question: answered or refused, on the route the set names, if any."""
+    """A vague golden question: answered, refused, or asked back (needs_clarification), on the route the
+    set names, if any. A clarifying question handles a vague question; it doesn't make up an answer."""
     on_route = "route" not in g or state.get("route") == g["route"]
-    return on_route and state.get("status") in ("answered", "refused")
+    return on_route and state.get("status") in ("answered", "refused", "needs_clarification")
 
 
 def _read_only(sql: str) -> bool:
