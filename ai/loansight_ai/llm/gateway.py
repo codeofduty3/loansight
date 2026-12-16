@@ -5,6 +5,8 @@
   (30 s), retries (2, with backoff) and the fallback.
 * Structured output: the Pydantic class is passed to LiteLLM as ``response_format`` and the reply is
   checked with ``model_validate_json``. A reply that fails is sent back once with the validation error.
+* Settings a model rejects are dropped (LiteLLM ``drop_params``): calls ask for ``temperature`` 0, but
+  reasoning models such as OpenAI's gpt-6 family and Claude accept only their default, so they get none.
 * Logging: a LiteLLM success and failure callback writes every call (each retry and fallback attempt
   too) to ``llm_calls`` in SQLite: agent, alias, provider and model, input, cached and output tokens,
   latency, cost from LiteLLM's price table (``completion_cost``), request id. Cache hits are logged
@@ -48,6 +50,9 @@ log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 Alias = Literal["llm-small", "llm-large", "llm-judge"]
 CALL_LOG_FLUSH_TIMEOUT_S = 2.0
+# Output cap per call. Reasoning models (Gemini, Claude) count their hidden reasoning in it: at 2,000,
+# Gemini 4 Hydrogen often used it all on reasoning and returned no text (issue A8, docs/evaluation.md).
+MAX_TOKENS = 8000
 
 
 class LLMUnavailable(RuntimeError):
@@ -67,7 +72,7 @@ class LLMClient(Protocol):
         trace_id: str | None = None,
         cache_scope: str = "",
         temperature: float = 0.0,
-        max_tokens: int = 2000,
+        max_tokens: int = MAX_TOKENS,
     ) -> T: ...
 
 
@@ -371,6 +376,8 @@ class LLMGateway:
     def _provider_key(self, provider: str) -> str | None:
         known = {
             "openai": self.s.openai_api_key,
+            "anthropic": self.s.anthropic_api_key,
+            "gemini": self.s.gemini_api_key,
             "groq": self.s.groq_api_key,
             "openrouter": self.s.openrouter_api_key,
         }
@@ -399,7 +406,7 @@ class LLMGateway:
         trace_id: str | None = None,
         cache_scope: str = "",
         temperature: float = 0.0,
-        max_tokens: int = 2000,
+        max_tokens: int = MAX_TOKENS,
     ) -> T:
         key = self._cache_key(alias, system, user, schema, cache_scope)
         if self.s.llm_cache_enabled and (hit := self.store.get(key)) is not None:
@@ -474,6 +481,7 @@ class LLMGateway:
                     max_tokens=max_tokens,
                     response_format=response_format,
                     metadata=metadata,
+                    drop_params=True,  # a model that rejects a setting (temperature) is called without it
                 )
                 break
             except litellm.BadRequestError as e:
@@ -500,6 +508,7 @@ class LLMGateway:
             except Exception as e:  # LiteLLM maps provider errors to its own types; all mean "unavailable"
                 raise LLMUnavailable(f"{type(e).__name__}: {str(e)[:300]}") from e
         content = resp.choices[0].message.content if resp.choices else None
-        if not content:
-            raise LLMUnavailable("empty completion")
+        if not content:  # finish_reason "length": the output cap was used up, often by hidden reasoning
+            finish = resp.choices[0].finish_reason if resp.choices else None
+            raise LLMUnavailable(f"empty completion (finish_reason={finish})")
         return content

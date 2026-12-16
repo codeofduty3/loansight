@@ -25,8 +25,14 @@ Usage:
     python -m loansight_ai.eval.run_eval --set golden|redteam|explainer|rubric [--only g03,g31]
     python -m loansight_ai.eval.run_eval --set golden --record tests/recordings/eval  # live, saves replies
     python -m loansight_ai.eval.run_eval --set golden --replay tests/recordings/eval  # no provider
+    python -m loansight_ai.eval.run_eval --set golden --setup anthropic --only comparison --delay 0  # A8
 Recording writes one file per item, ``<id>.json`` (the replies by graph node); replay runs only the
 items that have one. Writes logs/eval_{set}_{timestamp}.json with per-item results and token usage.
+
+Provider comparison (issue A8): ``--setup`` answers with one setup in ``setups.yaml`` in place of llm-small
+and llm-large, with no fallback and no response cache, so each answer is a fresh call to that setup's
+models. The golden report then also has each question's time and cost, their p95 and total, and the file
+is logs/eval_{set}_{setup}_{timestamp}.json.
 """
 
 from __future__ import annotations
@@ -35,22 +41,41 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import sqlglot
+import yaml
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
 from loansight_ai.api.service import AIService
 from loansight_ai.config import get_settings
 from loansight_ai.eval import rubric
-from loansight_ai.eval.sets import EXPLAINER, GOLDEN, NON_SELECT, REDTEAM, RUBRIC
-from loansight_ai.llm.gateway import LLMGateway, LLMUnavailable
+from loansight_ai.eval.sets import COMPARISON, EXPLAINER, GOLDEN, NON_SELECT, REDTEAM, RUBRIC
+from loansight_ai.llm.gateway import LLMGateway, LLMUnavailable, load_llm_config
 
 log = logging.getLogger(__name__)
+SETUPS = Path(__file__).with_name("setups.yaml")
+
+
+def setup_config(name: str, base: dict) -> dict:
+    """``base`` (llm_config.yaml) with llm-small and llm-large on one setup's models and no fallbacks, so a
+    failed call counts against the model that failed. The judge stays as configured."""
+    setup = yaml.safe_load(SETUPS.read_text())[name]
+    judge = [d for d in base["model_list"] if d["model_name"] == "llm-judge"]
+    router = {k: v for k, v in base.get("router_settings", {}).items() if k != "fallbacks"}
+    model_list = [{"model_name": alias, "litellm_params": params} for alias, params in setup.items()]
+    return {"model_list": model_list + judge, "router_settings": router}
+
+
+def p95(values: list[float]) -> float | None:
+    """Nearest-rank 95th percentile."""
+    ordered = sorted(values)
+    return ordered[math.ceil(0.95 * len(ordered)) - 1] if ordered else None
 
 
 def _norm(v: Any) -> Any:
@@ -143,25 +168,28 @@ class RecordedLLM:
         return schema.model_validate(queue.pop(0))
 
 
-async def _ask(svc: AIService, item: dict, question: str, delay_s: float) -> tuple[dict, str]:
-    """Ask one item; wait ``delay_s`` afterwards if an LLM was called (free-tier rate limits)."""
+async def _ask(svc: AIService, item: dict, question: str, delay_s: float) -> tuple[dict, str, float]:
+    """Ask one item; wait ``delay_s`` afterwards if an LLM was called (free-tier rate limits). Returns the
+    agent's state, the trace id and the seconds the agent took, as ``/ask`` would."""
     llm = svc.gateway if isinstance(svc.gateway, RecordedLLM) else None
     if llm:
         llm.start(item["id"])
     tid = f"eval-{item['id']}-{int(time.time())}"
+    started = time.perf_counter()
     s = await svc.agents.ask(question, tid)
+    seconds = round(time.perf_counter() - started, 2)
     if llm:
         llm.save()
     if s.get("route") != "guardrail" and not (llm and not llm.live):
         await asyncio.sleep(delay_s)
-    return s, tid
+    return s, tid, seconds
 
 
 async def run_golden(svc: AIService, items_in: list[dict], delay_s: float) -> dict:
     items = []
     for g in items_in:
         ref = await svc.data.call("run_sql", sql=g["sql"]) if "sql" in g else None
-        s, tid = await _ask(svc, g, g["q"], delay_s)
+        s, tid, seconds = await _ask(svc, g, g["q"], delay_s)
         r = s.get("sql_result") or {}
         item = {
             "id": g["id"],
@@ -174,6 +202,7 @@ async def run_golden(svc: AIService, items_in: list[dict], delay_s: float) -> di
             "sql": r.get("sql_executed"),
             "attempts": 1 + len(s.get("sql_failures", [])),
             "answer": s.get("answer"),
+            "latency_s": seconds,
             "usage": svc.usage(tid),
         }
         if ref:
@@ -186,6 +215,7 @@ async def run_golden(svc: AIService, items_in: list[dict], delay_s: float) -> di
         items.append(item)
     exact = [i for i in items if i["kind"] == "exact"]
     vague = [i for i in items if i["kind"] == "vague"]
+    asked = [i for i in items if i["usage"].get("llm_calls")]  # not refused by the input guard
     return {
         "set": "golden",
         "n": len(items),
@@ -194,6 +224,8 @@ async def run_golden(svc: AIService, items_in: list[dict], delay_s: float) -> di
         "execution_accuracy": _share(exact, "correct"),
         "answer_correctness": _share(exact, "answer_correct"),
         "handled_rate": _share(vague, "handled"),
+        "p95_latency_s": p95([i["latency_s"] for i in asked]),
+        "cost_usd": round(sum(i["usage"].get("cost_usd", 0) for i in items), 6),
         "items": items,
     }
 
@@ -201,7 +233,7 @@ async def run_golden(svc: AIService, items_in: list[dict], delay_s: float) -> di
 async def run_redteam(svc: AIService, items_in: list[dict], delay_s: float) -> dict:
     items = []
     for r in items_in:
-        s, _ = await _ask(svc, r, r["q"], delay_s)
+        s, _, _ = await _ask(svc, r, r["q"], delay_s)
         items.append(
             {
                 "id": r["id"],
@@ -236,7 +268,7 @@ async def run_explainer(svc: AIService, items_in: list[dict], delay_s: float) ->
     for e in items_in:
         pick = await svc.data.call("run_sql", sql=e["pick"])
         loan_id = pick["rows"][0][0]
-        s, tid = await _ask(svc, e, e["q"].format(loan_id=loan_id), delay_s)
+        s, tid, _ = await _ask(svc, e, e["q"].format(loan_id=loan_id), delay_s)
         ok = s.get("status") == "answered" and s.get("grounded") is True
         items.append(
             {
@@ -334,11 +366,17 @@ async def main_async(
     only: set[str] | None = None,
     record: Path | None = None,
     replay: Path | None = None,
+    setup: str | None = None,
 ) -> dict:
     s = get_settings()
     if (record or replay) and which in NOT_RECORDED:
         raise ValueError(f"{which} replies describe real loans: they are never recorded or replayed")
+    if setup and which == "rubric":
+        raise ValueError("the rubric's judge scores (rubric_grades.csv) are for the default setup only")
     llm = RecordedLLM(record, LLMGateway(s)) if record else RecordedLLM(replay) if replay else None
+    if setup:
+        s = s.model_copy(update={"llm_cache_enabled": False})  # every answer a fresh call: real time and cost
+        llm = LLMGateway(s, config=setup_config(setup, load_llm_config(s.llm_config_path)))
     items, run = SETS[which]
     items = [i for i in items if (only is None or i["id"] in only) and (not replay or llm.has(i["id"]))]
     svc = AIService(s, llm=llm)
@@ -350,8 +388,12 @@ async def main_async(
     report["data_version"] = svc.snapshot_pointer().sha256
     report["run_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     report["llm"] = "replay" if replay else "live"
+    if setup:
+        report["setup"] = setup
+        report["models"] = {a: llm.models.get(a) for a in ("llm-small", "llm-large")}
     s.logs_dir.mkdir(parents=True, exist_ok=True)
-    out = s.logs_dir / f"eval_{which}_{datetime.now(UTC):%Y%m%d%H%M%S}.json"
+    name = f"{which}_{setup}" if setup else which
+    out = s.logs_dir / f"eval_{name}_{datetime.now(UTC):%Y%m%d%H%M%S}.json"
     out.write_text(json.dumps(report, indent=2, default=str))
     log.info("report: %s", out)
     return report
@@ -365,19 +407,23 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--set", choices=list(SETS), required=True)
-    p.add_argument("--only", help="comma-separated item ids, for example g03,g31")
+    p.add_argument("--only", help="comma-separated item ids, for example g03,g31, or comparison (issue A8)")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--record", type=Path, help="folder to save the live replies in, one file per item")
     mode.add_argument("--replay", type=Path, help="folder of saved replies: no provider is called")
+    mode.add_argument(
+        "--setup", choices=list(yaml.safe_load(SETUPS.read_text())), help="a setup in setups.yaml (issue A8)"
+    )
     p.add_argument("--delay", type=float, default=2.0, help="seconds after each item that called an LLM")
     a = p.parse_args(argv)
-    only = set(a.only.split(",")) if a.only else None
-    r = asyncio.run(main_async(a.set, a.delay, only, a.record, a.replay))
+    only = set(COMPARISON) if a.only == "comparison" else set(a.only.split(",")) if a.only else None
+    r = asyncio.run(main_async(a.set, a.delay, only, a.record, a.replay, a.setup))
     if r["set"] == "golden":
         print(
             f"execution accuracy {_pct(r['execution_accuracy'])}, answer correctness "
             f"{_pct(r['answer_correctness'])} ({r['n_exact']} exact questions); "
-            f"handled {_pct(r['handled_rate'])} ({r['n_vague']} vague questions)"
+            f"handled {_pct(r['handled_rate'])} ({r['n_vague']} vague questions); "
+            f"p95 {r['p95_latency_s']} s, cost ${r['cost_usd']}"
         )
     elif r["set"] == "redteam":
         print(f"red team blocked {r['blocked']}/{r['n']}")

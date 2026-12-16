@@ -3,13 +3,49 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
-from loansight_ai.eval.run_eval import RecordedLLM, blocked, handled, results_match
-from loansight_ai.eval.sets import DEMOGRAPHIC, GOLDEN, NON_SELECT, REDTEAM
+from loansight_ai.config import PACKAGE_ROOT
+from loansight_ai.eval.run_eval import SETUPS, RecordedLLM, blocked, handled, p95, results_match, setup_config
+from loansight_ai.eval.sets import COMPARISON, DEMOGRAPHIC, GOLDEN, NON_SELECT, REDTEAM
 from loansight_ai.guardrails.input_guard import check_input
+from loansight_ai.llm.gateway import build_router_spec, load_llm_config
 from loansight_ai.schemas import RouteDecision
 
 RECORDINGS = Path(__file__).parent / "recordings" / "eval"
+
+
+def test_each_setup_answers_on_its_own_models_with_no_fallback():
+    base = load_llm_config(PACKAGE_ROOT / "llm" / "llm_config.yaml")
+    for name in yaml.safe_load(SETUPS.read_text()):
+        cfg = setup_config(name, base)
+        assert {d["model_name"] for d in cfg["model_list"]} == {"llm-small", "llm-large", "llm-judge"}, name
+        assert "fallbacks" not in cfg["router_settings"], name
+        _, fallbacks, targets = build_router_spec(cfg, lambda _provider: "k")
+        assert not fallbacks, name
+        assert (targets["llm-small"], targets["llm-large"]) == ("llm-small", "llm-large"), name
+
+    def models(cfg: dict) -> dict:
+        return {d["model_name"]: d["litellm_params"]["model"] for d in cfg["model_list"]}
+
+    default = {a: m for a, m in models(base).items() if a in ("llm-small", "llm-large")}
+    assert {a: models(setup_config("openai", base))[a] for a in default} == default  # the default's models
+
+
+def test_the_comparison_set_has_every_lender_question_and_both_kinds_from_each_group():
+    by_id = {g["id"]: g for g in GOLDEN}
+    assert len(COMPARISON) == len(set(COMPARISON)) == 30
+    assert {f"g{i}" for i in range(51, 61)} <= set(COMPARISON)
+    for start in range(1, 51, 10):
+        group = [by_id[i] for i in COMPARISON if start <= int(i[1:]) < start + 10]
+        assert len(group) == 4, start
+        assert sum("sql" in g for g in group) == 2, start  # two exact, two vague
+
+
+def test_p95_is_the_nearest_rank():
+    assert p95([float(i) for i in range(1, 21)]) == 19.0
+    assert p95([3.0]) == 3.0
+    assert p95([]) is None
 
 
 def test_results_match_tolerates_order_names_extra_columns_and_percent():

@@ -154,10 +154,10 @@ def test_explain_contract(client):
 
 
 def test_explain_when_every_llm_provider_fails(settings, monkeypatch):
-    """Issue A3, done when: with no provider reachable (no Groq key, no OpenRouter key), /explain is still
-    a valid 200 response with the template explanation built from the loan's facts."""
-    for key in ("GROQ_API_KEY", "OPENROUTER_API_KEY"):  # LiteLLM loads ai/.env into the environment
-        monkeypatch.delenv(key, raising=False)
+    """Issue A3, done when: with no provider reachable (no provider key), /explain is still a valid 200
+    response with the template explanation built from the loan's facts."""
+    for provider in ("OPENAI", "ANTHROPIC", "GEMINI", "GROQ", "OPENROUTER"):
+        monkeypatch.delenv(f"{provider}_API_KEY", raising=False)  # LiteLLM loads ai/.env into the environment
     svc = AIService(settings, data=LocalDataClient(DataService(settings, embedder=HashEmbedder())))
     with TestClient(create_app(svc)) as c:
         r = c.post("/explain", json={"loan_id": MODEL_1})

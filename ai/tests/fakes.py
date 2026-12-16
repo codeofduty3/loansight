@@ -140,6 +140,9 @@ def build_environment(root: Path, *, gold: bool = False) -> Settings:
         serving_pointer=build_serving(root),
         gold_root=write_gold(root) if gold else None,
         llm_cache_enabled=False,
+        openai_api_key=None,  # a key in ai/.env must not reach a test
+        anthropic_api_key=None,
+        gemini_api_key=None,
         groq_api_key=None,
         openrouter_api_key=None,
     )

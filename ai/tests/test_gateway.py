@@ -131,6 +131,35 @@ def test_deployments_without_a_key_are_skipped():
     assert targets["llm-small"] is None
 
 
+def test_anthropic_and_gemini_keys_reach_their_deployments(tmp_path):
+    s = Settings(var_dir=tmp_path, anthropic_api_key="a-key", gemini_api_key="g-key")
+    cfg = {
+        "model_list": [
+            {"model_name": "llm-small", "litellm_params": {"model": "anthropic/claude-haiku-5-5"}},
+            {"model_name": "llm-large", "litellm_params": {"model": "gemini/gemini-4-hydrogen"}},
+        ]
+    }
+    g = LLMGateway(s, config=cfg)
+    assert g.providers == ["anthropic", "gemini"]
+    keys = {d["litellm_params"]["model"]: d["litellm_params"]["api_key"] for d in g.router.model_list}
+    assert keys == {"anthropic/claude-haiku-5-5": "a-key", "gemini/gemini-4-hydrogen": "g-key"}
+
+
+@pytest.mark.parametrize("model", ["openai/gpt-6-luna", "anthropic/claude-haiku-5-5"])
+async def test_a_temperature_the_model_rejects_is_dropped(tmp_path, model):
+    # These models take only their default temperature; LiteLLM refuses temperature=0 before any request.
+    # mock_response answers in place of the provider, so no call leaves the machine.
+    params = {"model": model, "api_key": "test-key", "mock_response": ROUTE_JSON}
+    if model.startswith("openai/"):
+        params["reasoning_effort"] = "medium"
+    g = LLMGateway(
+        Settings(var_dir=tmp_path, llm_cache_enabled=False),
+        config={"model_list": [{"model_name": "llm-small", "litellm_params": params}]},
+    )
+    assert (await route(g, "t-temperature")).route == "analyst"
+    assert [c["status"] for c in g.store.calls("t-temperature")] == ["ok"]
+
+
 async def test_no_key_means_unavailable(tmp_path):
     s = Settings(var_dir=tmp_path, groq_api_key=None, openrouter_api_key=None)
     cfg = {"model_list": [{"model_name": "llm-small", "litellm_params": {"model": "nokeyprovider/x"}}]}
@@ -214,6 +243,19 @@ class FakeRouter:
         if self.errors:
             raise self.errors.pop(0)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.reply))])
+
+
+async def test_an_empty_reply_names_its_finish_reason(tmp_path):
+    # A reasoning model can spend the whole output cap on hidden reasoning and return no text.
+    class CapUsedUp:
+        async def acompletion(self, **kwargs):
+            empty = SimpleNamespace(message=SimpleNamespace(content=None), finish_reason="length")
+            return SimpleNamespace(choices=[empty])
+
+    g = gateway(tmp_path, config())
+    g.router = CapUsedUp()
+    with pytest.raises(LLMUnavailable, match=r"empty completion \(finish_reason=length\)"):
+        await route(g, "t-empty")
 
 
 def test_failed_generation_is_read_from_groqs_error_body():
