@@ -53,8 +53,6 @@ history and stops the instance at the end.
 | `fannie_release` | Triggered by `daily_run`; by `fannie_backfill` with the `release` param for the backfill; by hand with the param for reruns | `choose_mode` → `detect_release` → `list_quarters` → `download_zip` → `gate_layout` → `spark_to_silver` → `write_manifest` → `gold_release_month` → `build_gold_auto` → `record_gold_auto` → `rules_and_tiers` → `retrain_model` → `score_trouble_loans` → `build_watchlist` → `fairness_report` → `export_serving` (and `cleanup_local`); the param path still ends at `record_gold`: risk reruns go through `risk_backfill` | Processing instance |
 | `risk_backfill` | By `fannie_backfill` after the gold replay; by hand for reruns. Params `start_release`, `end_release`, `stop_instance` | `list_releases` → `run_risk_steps` (the five risk tasks per release, oldest first, skipping a release whose fairness report exists) → `export_serving` (the last release only) → `stop_instance` (`all_done`; skipped when `fannie_backfill` triggered the run) | Processing instance |
 | `hmda_bronze` | `@daily`, on its own: an hourly sensor inside the run checks the CFPB API, and the DAG retriggers itself after a load | `wait_for_new_hmda` → `download_state` → `spark_bronze` → `write_manifests` → `spark_silver` → `spark_gold` → `write_context_manifests` → `resume_watching` | Processing instance |
-| `train_stack` | By hand | `sample_quarters` → `fetch_hmda_rates` → `spark_train_stack` → `report` → `publish_to_s3` | Dev stack |
-| `gold_marts` | The `train_stack` asset | `spark_gold_marts` → `report` → `publish_to_s3` | Dev stack |
 
 | Proposal | As built | Why |
 |---|---|---|
