@@ -148,9 +148,17 @@ NOT_EXPLAINABLE = ("not_found", "not_listed", "release_not_served")
 
 @router.post("/explain", response_model=ExplainResponse, operation_id="explainLoan")
 async def explain(body: ExplainRequest, request: Request, response: Response) -> ExplainResponse:
-    """Risk Explainer: why a loan is on the payment-trouble list, explained with guide citations."""
+    """Risk Explainer: why a loan is on the payment-trouble list, explained with guide citations.
+    An answered explanation is kept for the loan, release and serving file: asking again returns it
+    without a model call."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
+    key = svc.explain_key(body.loan_id, body.release)
+    if (hit := svc.explain_cached(key)) is not None:
+        ms = _log("/explain", tid, t0, status=hit["status"], cache="hit")
+        # No model call: the usage says the answer came from a cache, at no cost
+        served = {"llm_calls": 0, "cache_hits": 1, "cost_usd": 0.0}
+        return ExplainResponse.model_validate(hit | {"trace_id": tid, "latency_ms": ms, "usage": served})
     try:
         s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id, release=body.release))
     except TimeoutError:
@@ -168,7 +176,7 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
     cited = citations(s)
     ms = _log("/explain", tid, t0, status=s["status"], grounded=s.get("grounded"), citations=len(cited))
     usage = svc.usage(tid)
-    return ExplainResponse(
+    out = ExplainResponse(
         trace_id=tid,
         status=s["status"],
         release=s["release"],
@@ -184,6 +192,9 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         explanation=flag_explanation(s),
         citations=cited,
     )
+    if out.status == "answered":  # a fallback (the model was down, or its answer failed checks) is not kept
+        svc.explain_store(key, out.model_dump(mode="json", exclude={"trace_id", "latency_ms", "usage"}))
+    return out
 
 
 # ------------------------------------------------------------------------------ ops

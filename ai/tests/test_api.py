@@ -13,7 +13,7 @@ from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api import service as ai_service
 from loansight_ai.api.routes import create_app
 from loansight_ai.api.service import CONFIRM_TTL_S, AIService, mcp_env
-from loansight_ai.llm.gateway import LLMGateway
+from loansight_ai.llm.gateway import LLMGateway, LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.responses import AskResponse, ExplainResponse
 from loansight_ai.schemas import SQLPlan
@@ -325,3 +325,32 @@ def test_real_mcp_subprocess_end_to_end(settings):
         assert body["status"] == "answered"
         assert body["row_count"] == 2
         assert c.get("/health").json()["mcp"] == "ok"
+
+
+def test_an_answered_explanation_is_served_from_the_cache(settings):
+    """The second ask for the same loan, release and serving file returns the same explanation without a
+    model call, with its own trace ID."""
+    llm, client = _ask_client(settings, {"explain": [citing_explanation]})
+    with client as c:
+        first = c.post("/explain", json={"loan_id": MODEL_1}).json()
+        second = c.post("/explain", json={"loan_id": MODEL_1}).json()
+        ExplainResponse.model_validate(second)
+        assert first["status"] == second["status"] == "answered"
+        assert second["trace_id"] != first["trace_id"]
+        assert second["explanation"] == first["explanation"]
+        assert second["citations"] == first["citations"]
+        assert len(llm.calls["explain"]) == 1
+        assert c.post("/explain", json={"loan_id": MODEL_1, "release": LIVE}).json()["status"] == "answered"
+        assert len(llm.calls["explain"]) == 1  # the live release is the default: the same key
+
+
+def test_a_fallback_explanation_is_not_kept(settings):
+    """A template answer (the model was down) is not cached: the next ask tries the model again."""
+    llm, client = _ask_client(settings, {"explain": [LLMUnavailable("down"), citing_explanation]})
+    with client as c:
+        first = c.post("/explain", json={"loan_id": MODEL_1}).json()
+        assert first["status"] == "fallback"
+        second = c.post("/explain", json={"loan_id": MODEL_1}).json()
+        assert second["status"] == "answered"
+        c.post("/explain", json={"loan_id": MODEL_1})
+        assert len(llm.calls["explain"]) == 2  # the third ask came from the cache
