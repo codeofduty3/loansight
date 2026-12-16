@@ -20,3 +20,10 @@ def test_last_late_and_delinquency_read_as_english():
     assert driver_label("months_since_last_late", 5) == "Last late payment: 5 months ago"
     assert driver_label("months_delinquent_now", 2) == "2 months delinquent now"
     assert driver_label("months_delinquent_now", 0) == "Not delinquent now"
+
+
+def test_worst_delinquency_at_the_cap_and_months_delinquent_read_correctly():
+    assert driver_label("worst_dq_12m", 6) == "6 or more payments behind in the last 12 months"
+    assert driver_label("worst_dq_12m", 3) == "Up to 3 payments behind in the last 12 months"
+    assert driver_label("months_delinquent_now", 1) == "1 month delinquent now"
+    assert driver_label("months_delinquent_now", 16) == "16 months delinquent now"

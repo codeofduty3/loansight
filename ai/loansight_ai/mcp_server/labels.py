@@ -34,7 +34,9 @@ _NUM: dict[str, Callable[[Any], str]] = {
     "orig_upb": lambda v: f"Loan amount ${v:,.0f}",
     "current_upb": lambda v: f"Unpaid balance ${v:,.0f}",
     "orig_loan_term": lambda v: f"Term {v} months",
-    "months_delinquent_now": lambda v: "Not delinquent now" if v == 0 else f"{v} months delinquent now",
+    "months_delinquent_now": lambda v: (
+        "Not delinquent now" if v == 0 else f"{v} month{'' if v == 1 else 's'} delinquent now"
+    ),
     "late_months_6m": lambda v: f"Late {v} of the last 6 months",
     "late_months_12m": lambda v: f"Late {v} of the last 12 months",
     "months_since_last_late": lambda v: _last_late(v),
@@ -42,7 +44,11 @@ _NUM: dict[str, Callable[[Any], str]] = {
     # Inputs of the payment-trouble model L_trouble_v2 (docs/model.md 4.2.1) that appear as drivers
     "tier": lambda v: f"Tier {v} ({TIER_RULE[int(v)]})",
     "consec_late": lambda v: f"Late {v} months in a row",
-    "worst_dq_12m": lambda v: f"Up to {v} payments behind in the last 12 months",
+    "worst_dq_12m": lambda v: (
+        f"{v} or more payments behind in the last 12 months"
+        if v == 6
+        else f"Up to {v} payments behind in the last 12 months"
+    ),
     "cures_36m": lambda v: f"Caught up {v} times in the last 3 years",
     "forb_months_12m": lambda v: f"Forbearance {v} of the last 12 months",
 }

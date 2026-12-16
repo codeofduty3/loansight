@@ -56,6 +56,16 @@ def stored_drivers(
     for d in top_drivers or []:
         feature, contribution = d["feature"], d["contribution"]
         value = loan.get(feature)
+        # A value the loan doesn't have, or a contribution of zero, says nothing about its risk
+        if value is None or contribution == 0:
+            continue
+        # months_delinquent_now only matters at 60 days late; elsewhere its term is a tiny constant
+        if feature == "months_delinquent_now" and abs(contribution) < 0.01:
+            continue
+        # Fixed by the tier, so the same for every loan in it: it says nothing about this loan. The tier is
+        # stated on its own in the explanation. In tiers 1 and 2 the last late payment is always this month.
+        if feature == "tier" or (feature == "months_since_last_late" and loan.get("tier") in (1, 2)):
+            continue
         out.append(
             {
                 "feature": feature,
