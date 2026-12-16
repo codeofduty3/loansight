@@ -356,7 +356,13 @@ the table says otherwise.
 
 The template explanation is built only from the serving file: the tier and its rule, the loan's place in the
 tier and what orders it, and, when a model scored the loan, the probability and its top 3 drivers in plain words
-(`test_api.py::test_explain_when_every_llm_provider_fails`).
+(`test_api.py::test_explain_when_every_llm_provider_fails`). A tier 1 loan's rule reads in months ("16 months
+behind now (60 or more days late)"), not the stored days, which are months × 30. Each driver gets one sentence
+worded by rank and direction ("The largest push is …, which raises …"; "… pulls it down."). A months-delinquent
+driver says the model only separates loans exactly 60 days late. The caveat states that each weight compares the
+loan with the average loan in the model's training data. Drivers with no value, a zero contribution, a tiny
+months-delinquent term, or a term fixed by the tier (`tier`, and `months_since_last_late` in tiers 1 and 2) are
+left out (`ai/tests/test_driver_wording.py`).
 
 | Proposal 5.6 | As built | Why |
 |---|---|---|
