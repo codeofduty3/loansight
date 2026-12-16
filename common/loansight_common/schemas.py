@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 REVIEW_QUEUE_SIZE = 50
@@ -307,7 +307,11 @@ LOAN_FLAGS = Table(
     description="The payment-trouble rules (R1–R4, R9) and tier for every snapshot row",
 )
 
-_TOP_DRIVERS_DOC = "The three largest coefficient × standardized value terms; positive raises the probability"
+_TOP_DRIVERS_DOC = (
+    "The three largest coefficient × standardized value terms among those that vary within the loan's tier "
+    "(a term the same for every loan in the tier is left out; fewer than three when the tier has fewer); "
+    "positive raises the probability"
+)
 
 LOAN_SCORES = Table(
     "loan_scores",

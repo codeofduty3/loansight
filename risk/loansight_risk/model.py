@@ -41,6 +41,9 @@ C_VALUES = (0.01, 0.1, 1.0)
 MAX_ITER = 3000
 JUDGED_TIERS = (1, 2, 4)  # C choice and champion check (docs/model.md 7.1, 7.2)
 MODEL_FILE = "model.json"
+# A standardized design column whose spread within a tier is at most this is constant there (the
+# tier's loans share one value, up to floating-point error): it is left out of that tier's drivers.
+CONSTANT_TOL = 1e-9
 
 # Numeric inputs: model input name -> the gold.loan_snapshots column it comes from (docs/model.md
 # 4.1, 4.2 and 4.2.1). The driver of an input is its gold column, so the agents can label it with the
@@ -363,12 +366,41 @@ class Model:
         member[np.arange(len(self.drivers)), [index[g] for g in self.drivers]] = 1.0
         return groups, terms @ member
 
-    def top_drivers(self, df: pd.DataFrame, n: int = 3) -> list[list[dict[str, Any]]]:
-        """The ``n`` largest contributions per row, largest first (positive raises the probability)."""
-        groups, c = self.contributions(df)
+    def varying_contributions(self, df: pd.DataFrame) -> tuple[list[str], np.ndarray]:
+        """As :meth:`contributions`, but a design column that is the same for every loan in the row's
+        tier (on ``df``) contributes 0 for those rows, so it cannot be a driver of a loan in that tier.
+
+        The model is unchanged: this only leaves those terms out of the drivers. A tier with one loan
+        has no varying column, so every term is 0 for it.
+        """
+        z = self._z(df)
+        coef = np.asarray(self.coef)
+        keep = np.ones(z.shape, dtype=bool)
+        tier = _num(df["tier"])
+        for t in np.unique(tier[~np.isnan(tier)]):
+            rows = tier == t
+            keep[rows] = z[rows].std(axis=0) > CONSTANT_TOL
+        terms = z * coef * keep
+        groups = list(dict.fromkeys(self.drivers))
+        index = {g: i for i, g in enumerate(groups)}
+        member = np.zeros((len(self.drivers), len(groups)))
+        member[np.arange(len(self.drivers)), [index[g] for g in self.drivers]] = 1.0
+        return groups, terms @ member
+
+    def top_drivers(
+        self, df: pd.DataFrame, n: int = 3, *, varying_in_tier: bool = False
+    ) -> list[list[dict[str, Any]]]:
+        """The ``n`` largest contributions per row, largest first (positive raises the probability).
+
+        With ``varying_in_tier``, terms that are constant within the row's tier are left out first
+        (:meth:`varying_contributions`), so a loan's drivers are the terms that vary in its tier.
+        """
+        groups, c = self.varying_contributions(df) if varying_in_tier else self.contributions(df)
         out = []
         for row in c:
             idx = np.argsort(-row, kind="stable")[:n]
+            if varying_in_tier:  # a term left out is 0: never pad the list with it
+                idx = [i for i in idx if row[i] != 0.0]
             out.append([{"feature": groups[i], "contribution": float(row[i])} for i in idx])
         return out
 
