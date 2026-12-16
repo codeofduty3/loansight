@@ -4,6 +4,8 @@
            │                    │ blocked          │       │       │
            │                    ▼                  │   run_sql ────┘
            │                   END                 │       │ ok
+           │                                       │   retrieve_guidance (MCP search_guidance: the question)
+           │                                       │       │
            │                                       │   narrate ◄──┐ (1 rewrite with problems)
            │                                       │       │      │
            │                                       │ check_narrative ─► END (answer | table-only fallback)
@@ -49,6 +51,9 @@ log = logging.getLogger(__name__)
 
 MAX_SQL_ATTEMPTS = 3
 MAX_REWRITES = 1
+# Guide passages the analyst searches for each question, and loan IDs its answer names
+ANALYST_PASSAGES = 4
+MAX_LOANS_NAMED = 50
 # Clarifying questions the analyst may ask in a row; after that it answers with its defaults
 MAX_CLARIFICATIONS = 2
 # Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
@@ -149,6 +154,7 @@ class AgentState(TypedDict, total=False):
     data_version: str
     narrate_problems: list[str]
     narrate_rewrites: int
+    cited_ids: list[str]  # analyst: the guide passages (of ``passages``) the answer cites
     # explainer
     release: str | None  # requested release (None: the live one); then the release that answered
     lookup_error: str  # get_loan's error_code when the loan can't be explained at that release
@@ -362,7 +368,11 @@ class LoanSightAgents:
         if res.get("data_version") and self._schema and res["data_version"] != self._schema[0]:
             self._schema = None  # snapshot refreshed: rebuild the schema prompt next time
         if res.get("ok"):
-            return {"next": "narrate", "sql_result": res, "data_version": res.get("data_version")}
+            return {
+                "next": "retrieve_guidance",
+                "sql_result": res,
+                "data_version": res.get("data_version"),
+            }
         if res.get("error_code") == "needs_confirmation":
             n = res.get("estimated_rows")
             about = f"about {n:,} rows" if n is not None else "an unknown number of rows"
@@ -402,9 +412,24 @@ class LoanSightAgents:
             f"for manual review.",
         }
 
+    async def retrieve_guidance(self, state: AgentState) -> AgentState:
+        """The guide passages closest to the question, for the narrator to cite. A failed search leaves
+        the answer without citations; it doesn't stop the answer."""
+        res = await self.data.call(
+            "search_guidance", query=state["question"], k=ANALYST_PASSAGES, trace_id=state["trace_id"]
+        )
+        if not res.get("ok"):
+            return {
+                "next": "narrate",
+                "passages": [],
+                "warnings": _warn(state, f"guidance search unavailable ({res.get('error_code')})"),
+            }
+        return {"next": "narrate", "passages": res["chunks"][:ANALYST_PASSAGES]}
+
     async def narrate(self, state: AgentState) -> AgentState:
         r = state["sql_result"]
         rows = r["rows"][: self.s.sql_rows_to_llm]
+        passages = state.get("passages") or []
         try:
             n = await self.llm.complete_json(
                 "llm-large",
@@ -417,6 +442,7 @@ class LoanSightAgents:
                     r["row_count"],
                     r["truncated"],
                     state.get("narrate_problems"),
+                    passages,
                 ),
                 Narrative,
                 agent=ANALYST,
@@ -436,22 +462,29 @@ class LoanSightAgents:
                 "warnings": _warn(state, str(e)),
             }
         text = n.answer + (f" {n.caveats}" if n.caveats else "")
-        return {"next": "check_narrative", "answer": text, "confidence": n.confidence}
+        # Only ids of passages it was given count as citations
+        given = {p["chunk_id"] for p in passages}
+        cited = [c for c in dict.fromkeys(n.citation_ids) if c in given]
+        return {"next": "check_narrative", "answer": text, "confidence": n.confidence, "cited_ids": cited}
 
     async def check_narrative(self, state: AgentState) -> AgentState:
         r = state["sql_result"]
         # The SQL counts as evidence: the narrator sees it, and its numbers (the release month, a DTI
         # threshold) say what was asked. Without it nearly every answer naming the release was rewritten.
+        # The guide passages count too: the narrator may quote a number or threshold from them.
         evidence = [
             r["rows"][: self.s.sql_rows_to_llm],
             state["question"],
             r["row_count"],
             r["sql_executed"],
             DOMAIN_FACTS,
+            [p["text"] for p in state.get("passages") or []],
         ]
         chk = check_output(state["answer"], evidence)
         if chk.ok:
-            return {"next": END, "status": "answered", "grounded": True}
+            listing = loan_listing(r)
+            answer = f"{state['answer']} {listing}" if listing else state["answer"]
+            return {"next": END, "status": "answered", "grounded": True, "answer": answer}
         if state.get("narrate_rewrites", 0) < MAX_REWRITES:
             return {
                 "next": "narrate",
@@ -651,6 +684,7 @@ class LoanSightAgents:
             "route": self.route,
             "plan_sql": self.plan_sql,
             "run_sql": self.run_sql,
+            "retrieve_guidance": self.retrieve_guidance,
             "narrate": self.narrate,
             "check_narrative": self.check_narrative,
             "load_loan": self.load_loan,
@@ -669,7 +703,8 @@ class LoanSightAgents:
             "guard_input": ["route", END],
             "route": ["plan_sql", "load_loan", END],
             "plan_sql": ["run_sql", END],
-            "run_sql": ["narrate", "plan_sql", END],
+            "run_sql": ["retrieve_guidance", "plan_sql", END],
+            "retrieve_guidance": ["narrate"],
             "narrate": ["check_narrative", END],
             "check_narrative": ["narrate", END],
             "load_loan": ["retrieve", END],
@@ -792,6 +827,43 @@ def _driver_sentence(rank: int, d: dict) -> str:
     table = _FIRST_DRIVER if rank == 0 else _LATER_DRIVER
     sentence = table[d["direction"]].format(label=d["label"], place=_place(d))
     return f"{sentence} {d['note']}" if d.get("note") else sentence
+
+
+def loan_listing(sql_result: dict) -> str:
+    """The loans the analyst's answer covers, named from the result's ``loan_id`` column: every loan in
+    the subset, up to ``MAX_LOANS_NAMED`` IDs in the text (the table keeps every row). Empty when the
+    result has no loan IDs. Built here, not by the LLM, so the IDs are the query's own."""
+    columns = sql_result.get("columns") or []
+    if "loan_id" not in columns:
+        return ""
+    i = columns.index("loan_id")
+    ids = list(dict.fromkeys(str(row[i]) for row in sql_result.get("rows") or [] if row[i] is not None))
+    if not ids:
+        return ""
+    shown = ", ".join(ids[:MAX_LOANS_NAMED])
+    if len(ids) > MAX_LOANS_NAMED:
+        head = f"Loans ({len(ids)} in the result, first {MAX_LOANS_NAMED} listed): "
+    else:
+        head = f"Loans ({len(ids)}): "
+    tail = " The table has the rows of the result." if sql_result.get("truncated") else ""
+    return f"{head}{shown}.{tail}"
+
+
+def analyst_citations(state: AgentState) -> list[Citation]:
+    """The guide passages the Portfolio Analyst's answer cites, in retrieval order."""
+    cited = set(state.get("cited_ids") or [])
+    return [
+        Citation(
+            chunk_id=p["chunk_id"],
+            doc=p["doc"],
+            section_id=p["section_id"],
+            title=p["title"],
+            url=p["url"],
+            page=p.get("page"),
+        )
+        for p in state.get("passages") or []
+        if p["chunk_id"] in cited
+    ]
 
 
 def citations(state: AgentState) -> list[Citation]:

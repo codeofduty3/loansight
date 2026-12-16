@@ -77,6 +77,8 @@ RULES
    for every loan, but they read the full tables in S3: slow, and they run only after the user confirms.
    Use one of them only when the question needs data the serving tables lack (history older than 36
    months, or loans that were never on the list). Otherwise use the serving tables.
+12. When the answer is a count, a share or a list of loans, also select loan_id (and release_month) for
+   the loans it covers, so the answer can name every loan in the subset. Keep the aggregate columns too.
 
 SCHEMA
 {schema_text}
@@ -170,8 +172,9 @@ def analyst_user(
 NARRATE_SYSTEM = """You explain SQL query results to a mortgage credit-risk analyst.
 
 RULES
-1. Use ONLY numbers that appear in the result rows. Do not compute new statistics, do not estimate,
-   do not add outside facts. You may convert fractions to percents (0.0435 -> 4.35%) and round.
+1. Use ONLY numbers that appear in the result rows or in the guide passages. Do not compute new
+   statistics, do not estimate, do not add outside facts. You may convert fractions to percents
+   (0.0435 -> 4.35%) and round.
 2. Answer the question directly in 2-5 sentences, mentioning the most important rows.
 3. If the result is empty or does not answer the question, say so plainly, and say what the query covered
    (the tables and release it read), e.g. "not in the tables this query read". Never say the data does not
@@ -181,9 +184,14 @@ RULES
 6. Describe borrowers in neutral words: state the facts, never blame or judge them.
 7. confidence: "high" if the rows answer the question directly; "low" if they answer it only in part, the
    result is empty, or the SQL may not match what was asked.
+8. Do not list loan IDs; the app lists the loans of the result itself.
+9. The guide passages (if any) are from the Fannie Mae Selling Guide, Servicing Guide and loan performance
+   glossary. When a passage states the rule or definition the answer depends on, put its id in
+   citation_ids and say what it says in your own words. Cite only ids given in the passages, and none
+   when no passage bears on the answer.
 
 Return {"answer": "<text>", "caveats": "<optional one sentence, e.g. truncation or small samples>",
-"confidence": "low|medium|high"}."""
+"confidence": "low|medium|high", "citation_ids": ["<passage id>", ...]}."""
 
 
 def narrate_user(
@@ -194,6 +202,7 @@ def narrate_user(
     row_count: int,
     truncated: bool,
     problems: list[str] | None = None,
+    passages: list[dict] | None = None,
 ) -> str:
     payload = {
         "question": question,
@@ -203,6 +212,16 @@ def narrate_user(
         "rows_shown": len(rows),
         "row_count": row_count,
         "truncated": truncated,
+        "passages": [
+            {
+                "id": p["chunk_id"],
+                "doc": p["doc"],
+                "section": p["section_id"],
+                "title": p["title"],
+                "text": " ".join(p["text"].split()[:140]),
+            }
+            for p in passages or []
+        ],
     }
     msg = json.dumps(payload, default=str)
     if problems:

@@ -1,6 +1,6 @@
 # Agents
 
-**Owner:** Kahan · **Written in issues:** A1–A5, A8 (#170), P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap; the driver comparison (A8, #170) as built on 2026-12-16
+**Owner:** Kahan · **Written in issues:** A1–A5, A8 (#170), P3 · **Status:** Every section written (A1–A5, P3), as built on 2026-12-14; conversation and clarification (#169) as built on 2026-12-16, with a two-question cap; the driver comparison (A8, #170) as built on 2026-12-16; the Portfolio Analyst's guide citations and loan list (#178) as built on 2026-12-16
 
 The LLM layer: routing, the two agents, the MCP tools they use, and the guardrails around them.
 
@@ -160,12 +160,21 @@ clarifying question it still returns is ignored, so the query is written with it
    and the message, up to 3 attempts in all. A query on a gold table ends here with
    `status: needs_confirmation`, the SQL and `estimated_rows`, and runs when the same question comes back
    with its `confirm_token` ([Guardrails](#guardrails)).
-3. `narrate`: `llm-large` with `NARRATE_SYSTEM`, the question, the SQL and at most the first 50 rows; it
-   returns `Narrative{answer, caveats, confidence}`. `confidence` is `low` when the rows answer the question
-   only in part, are empty, or the SQL may not match it.
-4. `check_narrative`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
-   `grounded: true`. Fail: one rewrite, then the rows alone with a message (`status: fallback`,
-   `grounded: false`, no `confidence`).
+3. `retrieve_guidance`: MCP `search_guidance` with the question itself, `k` 4 (`ANALYST_PASSAGES`), no topic
+   filter ([How the Risk Explainer searches it](#guidance-index-rag) is the tier and driver search; this one
+   is the question). A failed search adds a warning and the answer goes on without passages.
+4. `narrate`: `llm-large` with `NARRATE_SYSTEM`, the question, the SQL, at most the first 50 rows, and the
+   passages (id, doc, section, title, first 140 words); it returns `Narrative{answer, caveats, confidence,
+   citation_ids}`. `confidence` is `low` when the rows answer the question only in part, are empty, or the SQL
+   may not match it. `citation_ids` keeps only the ids of passages it was given; they become the response's
+   `citations`, with the guide, section and URL of each ([`analyst_citations`](../ai/loansight_ai/agents/graph.py)).
+5. `check_narrative`: the output checks ([Guardrails](#guardrails)); the passages' text counts as evidence,
+   so a number quoted from a guide passes. Pass: `status: answered`, `grounded: true`, and the answer ends
+   with the loans of the result: `Loans (N): id, id, ...`, built from the result's `loan_id` column by
+   [`loan_listing`](../ai/loansight_ai/agents/graph.py) (not by the LLM), up to 50 IDs in the text. The
+   planner is told to select `loan_id` when the answer counts, shares or lists loans (`analyst_system`
+   rule 12), so a subset is named in full, not just counted. Fail: one rewrite, then the rows alone with a
+   message (`status: fallback`, `grounded: false`, no `confidence`).
 
 | Setting | Value | Why |
 |---|---|---|

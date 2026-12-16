@@ -59,6 +59,8 @@ class Narrative(BaseModel):
     answer: str = Field(min_length=1, max_length=2500)
     caveats: str | None = Field(default=None, max_length=600)
     confidence: Literal["low", "medium", "high"] = "medium"
+    # ids of the guide passages the answer relies on (from the input's passages only)
+    citation_ids: list[str] = Field(default_factory=list, max_length=6)
 
 
 class RiskExplanation(BaseModel):

@@ -9,7 +9,14 @@ import pytest
 
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
-from loansight_ai.agents.graph import LoanSightAgents, citations, flag_explanation
+from loansight_ai.agents.graph import (
+    MAX_LOANS_NAMED,
+    LoanSightAgents,
+    analyst_citations,
+    citations,
+    flag_explanation,
+    loan_listing,
+)
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.schemas import RouteDecision, SQLPlan
@@ -574,3 +581,77 @@ def test_planner_knows_the_serving_history_limit_and_the_gold_tables():
         assert gold.name in system
     assert "run only after the user confirms" in system
     assert "Never say the data does not" in prompts.NARRATE_SYSTEM
+
+
+# ------------------------------------------------------------------ analyst: guide and loans
+LOANS_SQL = (
+    f"SELECT loan_id, tier FROM watchlist WHERE release_month = DATE '{LIVE}-01' AND tier = 1 ORDER BY rank"
+)
+
+
+def cite_first_passage(system: str, user: str) -> dict:
+    out = first_row_answer(system, user)
+    p = json.loads(user.split("\n\nYour previous")[0])
+    out["citation_ids"] = [x["id"] for x in p["passages"][:1]]
+    return out
+
+
+async def test_analyst_answer_cites_the_guide_passage_it_used(env):
+    a, llm = agents(
+        env,
+        {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [cite_first_passage]},
+    )
+    s = await a.ask("What counts as a loan being delinquent?", "t-g1")
+    assert s["status"] == "answered"
+    assert s["passages"], f"index: {env[1]._index_error}"
+    cited = analyst_citations(s)
+    assert [c.chunk_id for c in cited] == [s["passages"][0]["chunk_id"]]
+    assert cited[0].doc  # a citation names its guide
+    assert cited[0].url
+    user = llm.calls["narrate"][0]["user"]
+    assert '"passages"' in user
+    assert s["passages"][0]["chunk_id"] in user
+
+
+async def test_analyst_drops_a_citation_id_it_was_not_given(env):
+    def invented(system, user):
+        return {**first_row_answer(system, user), "citation_ids": ["not-a-passage"]}
+
+    a, _ = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [invented]})
+    s = await a.ask("What counts as a loan being delinquent?", "t-g2")
+    assert s["status"] == "answered"
+    assert analyst_citations(s) == []
+
+
+async def test_analyst_names_every_loan_in_the_subset(env):
+    a, _ = agents(
+        env,
+        {
+            "route": [ANALYST],
+            "plan_sql": [GOOD_SQL.model_copy(update={"sql": LOANS_SQL})],
+            "narrate": [first_row_answer],
+        },
+    )
+    s = await a.ask("Which loans are in tier 1 at the live release?", "t-l1")
+    assert s["status"] == "answered"
+    rows = s["sql_result"]["rows"]
+    assert rows, "the fixture has tier 1 loans at the live release"
+    ids = [str(r[0]) for r in rows]
+    assert f"Loans ({len(ids)}): " in s["answer"]
+    for loan_id in ids:
+        assert loan_id in s["answer"]
+
+
+def test_loan_listing_names_the_ids_of_the_result_and_caps_the_text():
+    rows = [[f"10000000{i:04d}", 1] for i in range(MAX_LOANS_NAMED + 5)]
+    listing = loan_listing({"columns": ["loan_id", "tier"], "rows": rows, "truncated": False})
+    head = f"Loans ({MAX_LOANS_NAMED + 5} in the result, first {MAX_LOANS_NAMED} listed): "
+    assert listing.startswith(head)
+    assert "100000000049." in listing
+    assert "100000000050" not in listing
+    assert loan_listing({"columns": ["state", "n"], "rows": [["CA", 1]]}) == ""  # no loan IDs, no list
+    assert loan_listing({"columns": ["loan_id"], "rows": [[None]]}) == ""
+    dup = loan_listing({"columns": ["loan_id"], "rows": [["100000000001"], ["100000000001"]]})
+    assert dup == "Loans (1): 100000000001."
+    cut = loan_listing({"columns": ["loan_id"], "rows": [["100000000001"]], "truncated": True})
+    assert cut.endswith("The table has the rows of the result.")

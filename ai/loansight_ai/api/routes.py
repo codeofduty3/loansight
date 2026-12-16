@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 
-from loansight_ai.agents.graph import citations, flag_explanation
+from loansight_ai.agents.graph import analyst_citations, citations, flag_explanation
 from loansight_ai.api.service import AIService
 from loansight_ai.config import get_settings
 from loansight_ai.responses import AskRequest, AskResponse, ExplainRequest, ExplainResponse, Usage
@@ -135,7 +135,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
         row_count=r.get("row_count"),
         truncated=r.get("truncated"),
         explanation=explanation,
-        citations=citations(s) if explanation else [],
+        citations=citations(s) if explanation else analyst_citations(s),
         estimated_rows=s.get("estimated_rows"),
         confirm_token=svc.confirm_token(body.question, release) if needs_confirmation else None,
     )
