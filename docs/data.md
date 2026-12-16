@@ -226,6 +226,7 @@ Types, and the DuckDB type each is stored as: `string` (`VARCHAR`), `code` (a Fa
 | `design_check` | population × model × replayed release × tier | Copied from gold | Releases and model page: the rule-0 card, through `/model/design-check` |
 | `queue_results` | release × tier | Built from `watchlist` and `listed_loans` by `queue_results_sql` at export | Releases and model page, through `/model/queue-results`: each order's defaults in the tier's first 50, counted once per release instead of per request |
 | `listed_loans` | payment-trouble loan × release | Built from gold | Loan detail; `default_next_12m`, which `queue_results` is built from |
+| `typical_values` | release × numeric feature of `listed_loans` | Built from `listed_loans` by `typical_values_sql` at export | The Risk Explainer's typical range for each driver: `n` loans with a value, and the 25th, median and 75th percentile (features with at least 2 loans) |
 | `loan_history` | loan × month | Built from silver | 36-month payment chart |
 | `portfolio_summary` | release × acquisition year × state × metro | Built from gold | Portfolio dashboard |
 | `code_labels` | field × code | Built by `export_serving` | Text for every code |
@@ -280,6 +281,21 @@ Decision rule 0 ([model.md 8](model.md#8-evaluation-and-decision-rules-planned))
 | `only_rule_defaults` | int | Defaults among the loans in the rule's queue only |
 | `run_at` | timestamp | When the check ran, UTC |
 | `code_commit` | string | Git commit of the check's code |
+
+### `typical_values`
+
+The Risk Explainer's typical value of each numeric column of `listed_loans` at each release: the loans on the list with a value for the feature, and the 25th percentile, median and 75th percentile over them. One row per release and feature; a feature with fewer than 2 loans at a release has no row. Built by `typical_values_sql` ([`serving_sql.py`](../common/loansight_common/serving_sql.py)), one feature per query, so each aggregate stays within the DuckDB memory limit.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `release_month` | date | The release |
+| `feature` | string | A numeric column of `listed_loans`, not `tier` or `pd_calibrated` |
+| `n` | int | Loans on the list at the release with a value for the feature (at least 2) |
+| `p25` | decimal | 25th percentile over those loans |
+| `median` | decimal | Median over those loans |
+| `p75` | decimal | 75th percentile over those loans |
+
+Added without a `SCHEMA_VERSION` bump, so the live `current.json` stays valid. A serving file built before this table has none, and the Risk Explainer then gives no typical range until `export_serving` runs again.
 
 ### `listed_loans`
 

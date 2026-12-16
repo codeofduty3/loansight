@@ -15,6 +15,7 @@ from typing import Any
 
 import duckdb
 
+from loansight_common import serving_sql
 from loansight_common.releases import parse_release
 from loansight_common.schemas import (
     GOLD_TABLES,
@@ -278,6 +279,11 @@ def _fill(con: duckdb.DuckDBPyConnection) -> None:
             )
 
     _insert(con, t["listed_loans"], listed)
+    # The export's own SQL over the same rows, so the test file's typical values are the export's.
+    typical = t["typical_values"]
+    cols = ", ".join(f'"{c}"' for c in typical.names)
+    source = serving_sql.typical_values_sql("listed_loans")
+    con.execute(f'INSERT INTO "typical_values" ({cols}) SELECT {cols} FROM ({source}) ORDER BY ALL')
     _insert(con, t["watchlist"], watch)
     _insert(con, t["loan_flags"], flags)
     _insert(con, t["portfolio_summary"], summary)

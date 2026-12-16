@@ -792,6 +792,25 @@ QUEUE_RESULTS = Table(
     ),
 )
 
+TYPICAL_VALUES = Table(
+    "typical_values",
+    "serving",
+    "release × numeric feature of listed_loans",
+    (
+        RELEASE_MONTH,
+        _col("feature", STR, "Column of listed_loans the values describe"),
+        _col("n", INT, "Loans on the list at the release with a value for the feature (at least 2)"),
+        _col("p25", DEC, "25th percentile of the feature over those loans"),
+        _col("median", DEC, "Median of the feature over those loans"),
+        _col("p75", DEC, "75th percentile of the feature over those loans"),
+    ),
+    key=("release_month", "feature"),
+    description=(
+        "The Risk Explainer's typical values: each driver's feature over the loans on the list at the "
+        "release, built at export by typical_values_sql so the API reads a few rows, not the list"
+    ),
+)
+
 SERVING_TABLES: dict[str, Table] = {
     t.name: t
     for t in (
@@ -807,6 +826,7 @@ SERVING_TABLES: dict[str, Table] = {
         _serving_copy(DESIGN_CHECK),
         QUEUE_RESULTS,
         LISTED_LOANS,
+        TYPICAL_VALUES,
         LOAN_HISTORY,
         PORTFOLIO_SUMMARY,
         CODE_LABELS,

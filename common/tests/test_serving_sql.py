@@ -174,3 +174,34 @@ def test_queue_results_counts_each_order_and_marks_complete_releases():
         (date(2025, 6, 1), 1, "rule", 3, 2, 1, 1, 2, True),
         (date(2025, 9, 1), 1, "rule", 1, 0, 0, 0, None, False),
     ]
+
+
+# ------------------------------------------------------------------ typical_values (Risk Explainer)
+def test_typical_values_has_percentiles_per_release_and_feature_with_two_loans():
+    """Only features with at least two loans on the list at a release get a row; the rest are left out."""
+    c = duckdb.connect()
+    cols = ", ".join(f'"{f}" DOUBLE' for f in sv.TYPICAL_FEATURES)
+    c.execute(f"CREATE TABLE lst (release_month DATE, {cols})")
+    nulls = ", ".join("NULL" for _ in sv.TYPICAL_FEATURES)
+    # dti: three loans at 2025-06 (30, 36, 40); a single loan at 2025-09 (no typical value)
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-06-01', {nulls})")
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-06-01', {nulls})")
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-06-01', {nulls})")
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-09-01', {nulls})")
+    c.execute(
+        "UPDATE lst SET dti = CASE WHEN release_month = DATE '2025-06-01' THEN "
+        "CASE WHEN rowid = 0 THEN 30 WHEN rowid = 1 THEN 36 ELSE 40 END ELSE 22 END"
+    )
+    rows = c.execute(
+        f"SELECT release_month, feature, n, p25, median, p75 FROM ({sv.typical_values_sql('lst')}) "
+        "ORDER BY 1, 2"
+    ).fetchall()
+    assert rows == [(date(2025, 6, 1), "dti", 3, 33.0, 36.0, 38.0)]
+
+
+def test_typical_values_features_are_numeric_listed_loans_columns_only():
+    from loansight_common.schemas import LISTED_LOANS
+
+    names = set(LISTED_LOANS.names)
+    assert set(sv.TYPICAL_FEATURES) <= names
+    assert {"tier", "pd_calibrated"}.isdisjoint(sv.TYPICAL_FEATURES)

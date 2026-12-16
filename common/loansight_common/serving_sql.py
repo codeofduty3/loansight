@@ -23,7 +23,18 @@ live release: its 12-month window has only begun (docs/data.md, Serving file).
 
 from __future__ import annotations
 
-from loansight_common.schemas import REVIEW_QUEUE_SIZE
+from loansight_common.schemas import LISTED_LOANS, REVIEW_QUEUE_SIZE, ColType
+
+# The Risk Explainer's typical values (typical_values): every numeric column of listed_loans
+# except these. The tier has its own item in an explanation, and pd_calibrated is the probability.
+TYPICAL_NOT_COMPARED = frozenset({"tier", "pd_calibrated"})
+# A percentile of one loan is that loan's value: no typical value below two loans on the list.
+TYPICAL_MIN_LOANS = 2
+TYPICAL_FEATURES = tuple(
+    c.name
+    for c in LISTED_LOANS.columns
+    if c.type in (ColType.INT, ColType.DECIMAL) and c.name not in TYPICAL_NOT_COMPARED
+)
 
 # Why a loan left the book (performance field 44).
 DEFAULT_CODES = ("02", "03", "09", "15")
@@ -101,6 +112,24 @@ def listed_loans_sql(
         LEFT JOIN {outcomes} o USING (loan_id, release_month)
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         WHERE w.release_month IN (SELECT release_month FROM {served})"""  # noqa: S608 - table names, not user input
+
+
+def typical_values_sql(listed_loans: str) -> str:
+    """The ``typical_values`` table: for each release and numeric feature of the list, how many loans
+    have a value and the 25th, 50th and 75th percentile of that value.
+
+    One SELECT per feature, joined with UNION ALL, so each aggregate holds one column at a time. The
+    single query over every column ran out of the explainer's 256 MB DuckDB limit on staging (Dec 16,
+    2026). Built at export, so the API reads these few rows instead of aggregating listed_loans per
+    request. Column names come from ``common/`` only, never from a request."""
+    parts = [
+        f"SELECT release_month, '{f}' AS feature, count({f}) AS n, "  # noqa: S608 - names from common/
+        f"quantile_cont({f}, 0.25) AS p25, quantile_cont({f}, 0.5) AS median, "
+        f"quantile_cont({f}, 0.75) AS p75 FROM {listed_loans} GROUP BY release_month "
+        f"HAVING count({f}) >= {TYPICAL_MIN_LOANS}"
+        for f in TYPICAL_FEATURES
+    ]
+    return " UNION ALL ".join(parts)
 
 
 def queue_results_sql(watchlist: str, listed_loans: str, queue_size: int = REVIEW_QUEUE_SIZE) -> str:

@@ -12,44 +12,27 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from loansight_common.schemas import LISTED_LOANS, ColType
+from loansight_common.serving_sql import TYPICAL_FEATURES, TYPICAL_MIN_LOANS
 
-# Not compared: the tier has its own item in the explanation, and pd_calibrated is the probability itself.
-NOT_COMPARED = frozenset({"tier", "pd_calibrated"})
-# A percentile of one loan is that loan's value: no typical value below two loans on the list.
-MIN_LOANS = 2
-NUMERIC = tuple(
-    c.name
-    for c in LISTED_LOANS.columns
-    if c.type in (ColType.INT, ColType.DECIMAL) and c.name not in NOT_COMPARED
-)
+# Kept under the names the explainer and its tests use; the definitions live in common/.
+NUMERIC = TYPICAL_FEATURES
+MIN_LOANS = TYPICAL_MIN_LOANS
+
+TYPICAL_ROWS_SQL = "SELECT feature, n, p25, median, p75 FROM typical_values WHERE release_month = ?"
 
 
-def typical_sql() -> str:
-    """One row per release: for each numeric column, its count and its 25th, 50th and 75th percentile
-    over the loans on the list at that release (``release_month`` is the parameter). Column names come
-    from ``common/`` only, never from the request."""
-    parts = []
-    for c in NUMERIC:
-        parts.append(
-            f"count({c}) AS {c}__n, quantile_cont({c}, 0.25) AS {c}__p25, "
-            f"quantile_cont({c}, 0.5) AS {c}__median, quantile_cont({c}, 0.75) AS {c}__p75"
-        )
-    return f"SELECT {', '.join(parts)} FROM {LISTED_LOANS.name} WHERE release_month = ?"  # noqa: S608
-
-
-def typical_from_row(row: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """``typical_sql``'s row as {feature: {median, p25, p75, n}}; a column with fewer than ``MIN_LOANS``
-    values has no entry."""
+def typical_from_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """``typical_values`` rows for one release as {feature: {median, p25, p75, n}}. A feature with fewer
+    than ``MIN_LOANS`` values has no row in the table, so it has no entry here."""
     out: dict[str, dict[str, Any]] = {}
-    for c in NUMERIC:
-        n = row.get(f"{c}__n") or 0
-        if n < MIN_LOANS:
+    for r in rows:
+        n = r["n"] or 0
+        if r["feature"] not in NUMERIC or n < MIN_LOANS:
             continue
-        out[c] = {
-            "median": _round(row[f"{c}__median"]),
-            "p25": _round(row[f"{c}__p25"]),
-            "p75": _round(row[f"{c}__p75"]),
+        out[r["feature"]] = {
+            "median": _round(r["median"]),
+            "p25": _round(r["p25"]),
+            "p75": _round(r["p75"]),
             "n": int(n),
         }
     return out

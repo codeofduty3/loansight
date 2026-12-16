@@ -20,11 +20,11 @@ from typing import Any
 from loansight_ai.config import Settings
 from loansight_ai.mcp_server.catalog import NOTES, describe_columns
 from loansight_ai.mcp_server.comparison import (
+    TYPICAL_ROWS_SQL,
     odds_change_pct,
     odds_multiplier,
     position,
-    typical_from_row,
-    typical_sql,
+    typical_from_rows,
 )
 from loansight_ai.mcp_server.engine import QueryEngine
 from loansight_ai.mcp_server.labels import driver_label
@@ -171,13 +171,24 @@ class DataService:
         return self._codes[1]
 
     def typical_values(self, month: date) -> dict[str, dict[str, Any]]:
-        """The typical value of each numeric column of the list at one release (``comparison.typical_sql``),
-        read once per serving file and release."""
+        """The typical value of each numeric feature of the list at one release, from the serving file's
+        ``typical_values`` table, read once per serving file and release. A file without the table, or a
+        failed read, gives {} (the explanation then leaves the typical range out) and is not cached, so
+        the next explanation tries again."""
         self.engine.maybe_reload()
         key = (self.engine.snapshot.data_version, month.isoformat())
-        if key not in self._typical:
-            rows = self.engine.query_internal(typical_sql(), [month])
-            self._typical[key] = typical_from_row(rows[0]) if rows else {}
+        if key in self._typical:
+            return self._typical[key]
+        try:
+            rows = self.engine.query_internal(TYPICAL_ROWS_SQL, [month])
+        except Exception:
+            log.warning(
+                "typical values unavailable at %s; the explanation leaves the typical range out",
+                month,
+                exc_info=True,
+            )
+            return {}
+        self._typical[key] = typical_from_rows(rows)
         return self._typical[key]
 
     # ------------------------------------------------------------------ audit wrapper

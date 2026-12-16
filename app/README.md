@@ -52,7 +52,7 @@ In every loan table the Loan ID is a link, `loan?loan_id=…&release=…`. Strea
 
 Every table's column headers have a ? tooltip saying what the column holds (`help=` in its column config, built by `ui.with_help` from the help text in `fmt` and `reports`). "Change since previous" follows the loan's place in the whole list (`rank`), not its tier: Moved up the list, Moved down the list, Same place or New.
 
-When the API does not answer, or answers with a server error, a page shows "LoanSight data service is not responding" and nothing else, never stale data.
+When the API does not answer, or answers with a server error, a page shows "LoanSight data service is not responding" and nothing else, never stale data. The Risk Explainer's button is the exception: a server error from `/explain` (a 500) shows "Explanation unavailable right now" with the API's reason, in its own panel, and the rest of the loan page stays up. The banner still shows for a network failure or a 502–504 from the API.
 
 **Who is reviewing.** Reviews send the analyst's email in `X-Analyst`. Before any page or the sidebar is drawn, `ui.reviewer_gate()` (called from `Home.py`) asks "Who is reviewing?" with the team list in `[access] reviewers`, and the run stops until a name is picked. The pick is stored in the `loansight_reviewer` cookie (a year), which is read once per browser session, so a reopened app goes straight in; **Switch reviewer** in the sidebar clears it. A missing list stops the app with a message. The team list is the only way in.
 

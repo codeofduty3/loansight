@@ -643,6 +643,7 @@ def write_file(con: duckdb.DuckDBPyConnection) -> None:
             "s_listed_loans",
         ),
         "listed_loans": "SELECT * FROM s_listed_loans",
+        "typical_values": serving_sql.typical_values_sql("s_listed_loans"),
         "loan_history": "SELECT * FROM s_loan_history",
         "portfolio_summary": "SELECT * FROM s_portfolio_summary",
         "code_labels": "SELECT * FROM code_labels_src",
