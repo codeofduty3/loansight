@@ -93,6 +93,7 @@ def show_reply(n: int, entry: dict) -> None:
         with st.expander(label, expanded=status == "error"):
             st.code(reply["sql"], language="sql")
     ui.tool_calls(reply.get("tool_calls"))
+    st.caption(reports.answer_footer(reply))
     if not frame.empty:
         st.download_button(
             "Download rows (CSV)",
