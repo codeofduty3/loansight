@@ -15,6 +15,7 @@ def test_a_data_question_shows_its_sql_and_rows(fake):
         "question": "Which states have the most tier 1 loans?",
         "release": "2026-06",
         "confirm_token": None,
+        "history": [],
     }
     assert "Portfolio Analyst" in at.markdown[1].value
     assert list(at.dataframe[0].value.columns) == ["state", "loans"]
@@ -49,3 +50,49 @@ def test_a_suggestion_asks_it(fake):
     at.button(key="ask_suggest_2").click().run()
     assert not at.exception
     assert fake.last("ask")["question"] == "Which states have the most tier 1 loans?"
+
+
+def test_a_follow_up_sends_the_first_turn_as_history(fake):
+    at = ask(open_app(fake, page=PAGE), "Which states have the most tier 1 loans?")
+    ask(at, "And only for Texas?")
+    assert fake.last("ask")["history"] == [
+        {
+            "question": "Which states have the most tier 1 loans?",
+            "answer": "Texas has the most loans in tier 1.",
+            "release": "2026-06",
+            "status": "answered",
+        }
+    ]
+
+
+def test_a_vague_question_is_asked_back_and_the_reply_continues_it(fake):
+    at = ask(open_app(fake, page=PAGE), "Which ones?")
+    assert "Which loans: the whole list, or one tier?" in at.markdown[2].value
+    ask(at, "Tier 1 only")
+    assert fake.last("ask")["history"] == [
+        {
+            "question": "Which ones?",
+            "answer": "Which loans: the whole list, or one tier?",
+            "release": "2026-06",
+            "status": "needs_clarification",
+        }
+    ]
+
+
+def test_follow_ups_send_the_latest_five_turns_and_say_so(fake):
+    at = open_app(fake, page=PAGE)
+    for n in range(1, 8):
+        at = ask(at, f"Question {n}")
+    assert [t["question"] for t in fake.last("ask")["history"]] == [f"Question {n}" for n in range(2, 7)]
+    assert any("last 5 answers" in c.value for c in at.caption)
+
+
+def test_refused_turns_are_not_sent_as_history(fake):
+    at = ask(open_app(fake, page=PAGE), "What is the race of the borrower on loan 1?")
+    ask(at, "Which states have the most tier 1 loans?")
+    assert fake.last("ask")["history"] == []
+
+
+def test_the_answer_footer_names_the_release_and_serving_file(fake):
+    at = ask(open_app(fake, page=PAGE), "Which states have the most tier 1 loans?")
+    assert any(c.value.startswith("Data: June 2026 release") for c in at.caption)

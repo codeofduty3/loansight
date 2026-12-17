@@ -83,6 +83,14 @@ class Settings:
     fannie_expected_fields: int = field(default_factory=lambda: int(_env("FANNIE_EXPECTED_FIELDS", "114")))
     fannie_poll_seconds: int = field(default_factory=lambda: int(_env("FANNIE_POLL_MINUTES", "15")) * 60)
     # API mode: these come from the Fannie Mae Developer Portal app (see README).
+    # The API's POST /serving/reload, called after export_serving writes the pointer (api_reload.py).
+    # Empty: no call. The key is the API's LOANSIGHT_API_KEY.
+    api_reload_url: str = field(default_factory=lambda: _env("API_RELOAD_URL"))
+    api_reload_key: str = field(default_factory=lambda: _env("API_RELOAD_KEY"))
+    # Production's API, called only when a release is promoted (serving_promote.py).
+    # Its key is production's LOANSIGHT_API_KEY.
+    api_reload_production_url: str = field(default_factory=lambda: _env("API_RELOAD_PRODUCTION_URL"))
+    api_reload_production_key: str = field(default_factory=lambda: _env("API_RELOAD_PRODUCTION_KEY"))
     fannie_token_url: str = field(default_factory=lambda: _env("FANNIE_TOKEN_URL"))
     fannie_client_id: str = field(default_factory=lambda: _env("FANNIE_CLIENT_ID"))
     fannie_client_secret: str = field(default_factory=lambda: _env("FANNIE_CLIENT_SECRET"))
@@ -121,6 +129,11 @@ class Settings:
     def latest_hmda_candidate_year(self) -> int:
         # HMDA for year N is published the following year, so N can be at most this year - 1.
         return date.today().year - 1
+
+    @property
+    def production_root(self) -> str:
+        """Where production's own copy of gold, silver and its serving files lives (serving_promote.py)."""
+        return f"{self.s3_root}/production"
 
     def path(self, *parts: str) -> str:
         """A key under S3_ROOT: path("manifests", "latest.json") -> loansight/manifests/latest.json."""

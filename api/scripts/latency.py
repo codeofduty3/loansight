@@ -20,11 +20,26 @@ from collections import deque
 import httpx
 
 QUESTIONS = [
-    "How many loans are on the payment-trouble list in each tier?",
+    "How many listed loans are there in each tier?",
     "What is the average credit score of the listed loans in each tier?",
     "Which five states have the most listed loans?",
     "What is the average debt-to-income ratio of the listed loans by tier?",
     "How many listed loans are there by loan purpose?",
+    "What share of listed loans are in forbearance?",
+    "How many listed loans were originated in 2019?",
+    "What is the median original interest rate of the listed loans?",
+    "Which channel has the most listed loans?",
+    "How many listed loans have at least one payment 30 days late in the last 12 months?",
+    "What is the average original loan-to-value ratio by tier?",
+    "How many listed loans have a co-borrower?",
+    "Which ten metropolitan areas have the most listed loans?",
+    "What is the average loan age of listed loans in tier 4?",
+    "How many listed loans are in each property type?",
+    "What is the average unpaid balance of listed loans by state for the top five states?",
+    "How many listed loans were originated in each acquisition quarter?",
+    "What is the distribution of credit scores among tier 1 listed loans?",
+    "How many listed loans are single-family versus condo?",
+    "What share of listed loans are first-time homebuyers?",
 ]
 # Tokens to expect before an endpoint has answered once (the SQL prompt alone is about 4,700).
 FIRST_GUESS = {"/ask": 6000, "/explain": 2500}
@@ -39,7 +54,7 @@ def percentile(values: list[float], p: float) -> float:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://localhost:8000")
-    ap.add_argument("--ask", type=int, default=3, help="questions to send to /ask (at most 5)")
+    ap.add_argument("--ask", type=int, default=3, help="questions to send to /ask (at most 20)")
     ap.add_argument("--loan-id", action="append", default=[], help="a listed loan to send to /explain")
     ap.add_argument("--tpm", type=int, default=7500, help="tokens a minute to stay under")
     args = ap.parse_args()

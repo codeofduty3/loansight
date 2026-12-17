@@ -15,12 +15,14 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
-AgentStatus = Literal["answered", "fallback", "needs_confirmation", "refused", "error"]
+AgentStatus = Literal["answered", "fallback", "needs_confirmation", "needs_clarification", "refused", "error"]
 AskRoute = Literal["analyst", "explainer", "out_of_scope", "guardrail"]
 Confidence = Literal["high", "medium", "low"]
 OrderSource = Literal["rule", "model"]
 # A quarter-end month, YYYY-MM: the release and its data-as-of month (common/loansight_common/releases.py)
 ReleaseMonth = Annotated[str, Field(pattern=r"^\d{4}-(03|06|09|12)$", examples=["2026-06"])]
+# Earlier turns of a conversation that /ask accepts: the most recent ones; the client sends no more
+MAX_HISTORY_TURNS = 5
 
 
 class SpecModel(BaseModel):
@@ -63,6 +65,18 @@ class Usage(SpecModel):
     models: list[str] = Field(default_factory=list)
 
 
+class ToolCall(SpecModel):
+    """One data-tool call an agent made for this request, in the order it was made."""
+
+    omit_when_none = frozenset({"error_code"})
+
+    tool: str = Field(examples=["get_loan", "run_sql", "search_guidance"])
+    args: dict[str, Any] = Field(description="The arguments the agent sent, without the trace ID")
+    ok: bool
+    error_code: str | None = None
+    latency_ms: float
+
+
 class AgentEnvelope(SpecModel):
     """Fields every agent response carries."""
 
@@ -87,6 +101,10 @@ class AgentEnvelope(SpecModel):
     )
     warnings: list[str]
     usage: Usage | None = None
+    tool_calls: list[ToolCall] = Field(
+        description="The data-tool calls this request made, in order; empty when it made none, and for an "
+        "explanation served from the cache (no agent ran)",
+    )
     latency_ms: float
 
 
@@ -166,12 +184,32 @@ class ExplainResponse(AgentEnvelope):
 # ======================================================================================
 # /ask
 # ======================================================================================
+class AskTurn(SpecModel):
+    """One earlier turn of the conversation, as the client sends it back: the question, the answer text
+    the analyst showed for it, and the release it was asked about."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(default="", max_length=4000)
+    release: ReleaseMonth
+    status: AgentStatus | None = Field(
+        default=None,
+        description="The status the answer had; a needs_clarification turn counts toward the cap",
+    )
+
+
 class AskRequest(SpecModel):
     model_config = ConfigDict(extra="forbid")
     omit_when_none = frozenset({"release", "confirm_token"})
 
     question: str = Field(min_length=1, max_length=500)
     release: ReleaseMonth | None = None
+    history: list[AskTurn] = Field(
+        default_factory=list,
+        max_length=MAX_HISTORY_TURNS,
+        description="Earlier turns, oldest first, so a follow-up can refer to them",
+    )
     confirm_token: str | None = Field(
         default=None, description="From a needs_confirmation response, to run the expensive query"
     )

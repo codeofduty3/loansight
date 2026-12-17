@@ -34,6 +34,8 @@ def con() -> duckdb.DuckDBPyConnection:
             ('L3', DATE '2025-09-01', '2024Q2', 'VT', '00000', 300000),
             ('L4', DATE '2025-06-01', '2023Q1', 'RI', '39300', 120000),
             ('L5', DATE '2025-06-01', '2023Q1', 'VT', '00000', 180000);
+        -- servicer (field 6) is null for every loan unless a test sets it
+        ALTER TABLE snapshots ADD COLUMN servicer VARCHAR;
         CREATE TABLE flags AS
         SELECT loan_id, release_month,
                loan_id IN ('L1', 'L3') AS r1_30dpd, false AS r2_60dpd,
@@ -127,6 +129,21 @@ def test_portfolio_summary_counts_and_live_nulls(con):
     assert live_ri == (2, 1, "so_far")  # L1 and L2 active at the live release; L1 in trouble
 
 
+def test_portfolio_summary_splits_by_servicer_and_names_blanks(con):
+    """A blank field 6 (null servicer) is its own group, 'Not reported', so the groups add up."""
+    con.execute(
+        "UPDATE snapshots SET servicer = CASE loan_id WHEN 'L1' THEN 'Alpha Servicer' "
+        "WHEN 'L2' THEN 'Beta Servicer' ELSE NULL END"  # L4 is blank
+    )
+    sql = sv.portfolio_summary_sql("snapshots", "flags", "outcomes", "scores", "watchlist", "served", LIVE)
+    rows = con.execute(
+        f"SELECT servicer, active_loans, trouble_loans FROM ({sql}) "
+        "WHERE release_month = DATE '2025-06-01' AND property_state = 'RI' ORDER BY servicer"
+    ).fetchall()
+    assert rows == [("Alpha Servicer", 1, 1), ("Beta Servicer", 1, 0), ("Not reported", 1, 0)]
+    assert sum(r[1] for r in rows) == 3  # the RI total is unchanged
+
+
 def test_loan_index_outcomes_and_spell_dating(con):
     idx = con.execute(
         "SELECT loan_id, final_outcome, outcome_month FROM ("
@@ -174,3 +191,34 @@ def test_queue_results_counts_each_order_and_marks_complete_releases():
         (date(2025, 6, 1), 1, "rule", 3, 2, 1, 1, 2, True),
         (date(2025, 9, 1), 1, "rule", 1, 0, 0, 0, None, False),
     ]
+
+
+# ------------------------------------------------------------------ typical_values (Risk Explainer)
+def test_typical_values_has_percentiles_per_release_and_feature_with_two_loans():
+    """Only features with at least two loans on the list at a release get a row; the rest are left out."""
+    c = duckdb.connect()
+    cols = ", ".join(f'"{f}" DOUBLE' for f in sv.TYPICAL_FEATURES)
+    c.execute(f"CREATE TABLE lst (release_month DATE, {cols})")
+    nulls = ", ".join("NULL" for _ in sv.TYPICAL_FEATURES)
+    # dti: three loans at 2025-06 (30, 36, 40); a single loan at 2025-09 (no typical value)
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-06-01', {nulls})")
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-06-01', {nulls})")
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-06-01', {nulls})")
+    c.execute(f"INSERT INTO lst VALUES (DATE '2025-09-01', {nulls})")
+    c.execute(
+        "UPDATE lst SET dti = CASE WHEN release_month = DATE '2025-06-01' THEN "
+        "CASE WHEN rowid = 0 THEN 30 WHEN rowid = 1 THEN 36 ELSE 40 END ELSE 22 END"
+    )
+    rows = c.execute(
+        f"SELECT release_month, feature, n, p25, median, p75 FROM ({sv.typical_values_sql('lst')}) "
+        "ORDER BY 1, 2"
+    ).fetchall()
+    assert rows == [(date(2025, 6, 1), "dti", 3, 33.0, 36.0, 38.0)]
+
+
+def test_typical_values_features_are_numeric_listed_loans_columns_only():
+    from loansight_common.schemas import LISTED_LOANS
+
+    names = set(LISTED_LOANS.names)
+    assert set(sv.TYPICAL_FEATURES) <= names
+    assert {"tier", "pd_calibrated"}.isdisjoint(sv.TYPICAL_FEATURES)

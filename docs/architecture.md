@@ -8,11 +8,14 @@ How the parts of LoanSight fit together and where each one runs.
 
 ## System diagram
 
-_TODO (Z2, #44): The architecture diagram as built, then one row per component. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
-
 | Component | Runs on | Does | Talks to |
 |---|---|---|---|
-| _[API]_ | _[API EC2 instance (Docker)]_ | _[Serves the app from the serving file]_ | _[S3, SQLite, LLM providers]_ |
+| Pipeline (Airflow and Spark, `pipeline/`) | Processing EC2 instance `loansight-processing` (r6i.2xlarge), started by `daily_run` and stopped when its run ends | Downloads each Fannie Mae release, builds silver and gold tables, runs the risk steps and exports the serving file | S3 `loansight/`, the Fannie Mae and CFPB sources |
+| Risk (`risk/`) | Library called by the pipeline's risk tasks | Rules and tiers, model training and scoring, the watchlist and the fairness report | DuckDB reading gold and silver parquet from S3 |
+| Serving file (`serving/{release}/loansight.duckdb`) | S3 under `loansight/serving/` | The read-only database the API serves for one release, with the pointers that say which release is staging and which is production | Written by `export_serving`; read by the API |
+| API (FastAPI, `api/`) | API EC2 instance `loansight-api`, one container each for production and staging, behind Caddy | Serves each release from its serving file; reviews, lists, fairness, `/serving/reload`, and `/ask` and `/explain` through the AI service | The serving file on S3, the API key from Parameter Store, the LLM providers |
+| AI service (`ai/`) | Inside the API container (`api/loansight_api/agents.py`) | Runs the `/ask` and `/explain` agents with their guardrails, and the RAG over the Fannie Mae guide | The API's data tools, `rag/` on S3, the LLM providers |
+| App (Streamlit, `app/`) | Two containers on the API instance (production and staging), behind Caddy | The reviewer pages; calls the API inside the instance, so the API key never leaves it | The API, over the instance's Docker network |
 
 ## Data flow
 
@@ -32,7 +35,7 @@ reading gold and silver parquet straight from S3).
 | 5 | `build_gold_auto` (after the manifest; `build_gold` on a param run) | Silver performance once, cached for every pass (snapshot, outcome refreshes, `dq_gold`); `silver/fannie_origination` | `gold/loan_snapshots/release={t}/`; refreshed `gold/loan_outcomes/release={t'}/` for the four releases before `t` |
 | 6 | `rules_and_tiers` → `retrain_model` → `score_trouble_loans` | The release's snapshots; the training and held-out releases' snapshots and outcomes; the registry and the model in use | `gold/loan_flags/release={t}/`, a `gold/model_registry` row and `models/{version}/model.json`, `gold/loan_scores/release={t}/` |
 | 7 | `build_watchlist` → `fairness_report` | The flags, scores and previous release's list; `gold/hmda_context` bands (old metro codes mapped) | `gold/watchlist/`, `gold/list_movement/`, `gold/fairness_report/` for the release; `fairness_report` again for the four releases before it, whose outcomes gold just refreshed |
-| 8 | `export_serving` | Every served release's gold tables; silver performance for the listed loans' history and the loan index | `serving/{release}/loansight.duckdb` (checked against `SERVING_TABLES` first), then `serving/current.json` last; the record under `bronze/_manifests/serving/` |
+| 8 | `export_serving` | Every served release's gold tables; silver performance for the listed loans' history and the loan index | `serving/{release}/loansight.duckdb` (checked against `SERVING_TABLES` first), then `serving/{release}/pointer.json` and `serving/staging.json` last; `serving/production.json` only on promotion (`promote_serving`); the record under `bronze/_manifests/serving/`; then `POST /serving/reload` on the API when `API_RELOAD_URL` is set (a failure only leaves the switch to the API's 15-minute timer) |
 | 9 | `rag_refresh` (in `daily_run`, beside the release run) | The Fannie Mae guide pages; `rag/raw/glossary.pdf` and `rag/current.json` in S3 | `rag/{corpus_version}/`, then `rag/current.json` |
 
 HMDA flows in its own DAG: `bronze/hmda/` → `silver/hmda_clean/` →
@@ -53,8 +56,6 @@ history and stops the instance at the end.
 | `fannie_release` | Triggered by `daily_run`; by `fannie_backfill` with the `release` param for the backfill; by hand with the param for reruns | `choose_mode` → `detect_release` → `list_quarters` → `download_zip` → `gate_layout` → `spark_to_silver` → `write_manifest` → `gold_release_month` → `build_gold_auto` → `record_gold_auto` → `rules_and_tiers` → `retrain_model` → `score_trouble_loans` → `build_watchlist` → `fairness_report` → `export_serving` (and `cleanup_local`); the param path still ends at `record_gold`: risk reruns go through `risk_backfill` | Processing instance |
 | `risk_backfill` | By `fannie_backfill` after the gold replay; by hand for reruns. Params `start_release`, `end_release`, `stop_instance` | `list_releases` → `run_risk_steps` (the five risk tasks per release, oldest first, skipping a release whose fairness report exists) → `export_serving` (the last release only) → `stop_instance` (`all_done`; skipped when `fannie_backfill` triggered the run) | Processing instance |
 | `hmda_bronze` | `@daily`, on its own: an hourly sensor inside the run checks the CFPB API, and the DAG retriggers itself after a load | `wait_for_new_hmda` → `download_state` → `spark_bronze` → `write_manifests` → `spark_silver` → `spark_gold` → `write_context_manifests` → `resume_watching` | Processing instance |
-| `train_stack` | By hand | `sample_quarters` → `fetch_hmda_rates` → `spark_train_stack` → `report` → `publish_to_s3` | Dev stack |
-| `gold_marts` | The `train_stack` asset | `spark_gold_marts` → `report` → `publish_to_s3` | Dev stack |
 
 | Proposal | As built | Why |
 |---|---|---|
@@ -130,7 +131,7 @@ Staging and production run the same code from different branches: a merge to `st
 | API secrets | Parameter Store `/loansight/api/staging/` | Parameter Store `/loansight/api/production/` |
 | Settings that aren't secret | `/opt/loansight/staging.env` (`LOANSIGHT_ENV=staging`) | `/opt/loansight/production.env` (`LOANSIGHT_ENV=production`) |
 | Reviews and LLM call log (SQLite) | `/opt/loansight/data/staging/loansight.sqlite` | `/opt/loansight/data/production/loansight.sqlite` |
-| Serving file and guidance index | `serving/current.json`, `rag/current.json` (shared) | The same files |
+| Serving file and guidance index | `serving/staging.json` and `serving/production.json`, `rag/current.json` (shared) | The same files |
 | Streamlit app URL | `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), no password | `https://app.98-91-144-139.sslip.io`, no password |
 | Streamlit app container | `app-staging` on `loansight-api`, capped at 512 MB; image `loansight-app:staging-<commit>` | `app-production` on `loansight-api`, capped at 512 MB; image `loansight-app:production-<commit>` |
 | App secrets | `api_url` `http://api-staging:8000`, `api_key` from `/loansight/api/staging/LOANSIGHT_API_KEY`; reviewer list `/loansight/app/staging/access/reviewers` | The same under `production` |
@@ -146,8 +147,16 @@ Staging and production run the same code from different branches: a merge to `st
 
 ## Repository layout
 
-_TODO (Z2, #44): The top-level folders as built. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
-
 | Folder | What it holds | Owner |
 |---|---|---|
-| _[`pipeline/`]_ | _[Airflow DAGs and Spark jobs]_ | _[Julio]_ |
+| [`common/`](../common/README.md) | Shared schemas, the serving-file contract, label and feature logic | Dany, Julio |
+| `pipeline/` | Airflow DAGs, Spark jobs, data-quality checks | Julio |
+| [`risk/`](../risk/README.md) | Rules and tiers, the model, retraining, the 14-release check, lists, fairness | Dany |
+| `ai/` | LLM gateway, MCP server, RAG, agents, guardrails, LLM evaluation | Kahan |
+| [`api/`](../api/README.md) | FastAPI service | Dany, Kahan |
+| [`app/`](../app/README.md) | Streamlit app | Dany |
+| [`infra/`](../infra/README.md) | Terraform for AWS | Dany, Julio |
+| [`tests/`](../tests/README.md) | Cross-component tests and shared fixtures | All |
+| [`docs/`](README.md) | As-built documentation and the API spec | All |
+| [`research/`](../research/README.md) | Proof-of-concept notebooks and scripts behind the design | — |
+| `scripts/` | `check_links.py` (the link check in `make links`), `rehearse_risk.py`, and `ci/` | — (not in the README's owner table; needs an owner) |

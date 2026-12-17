@@ -8,8 +8,8 @@ info:
     FastAPI serves the live version of this spec at `/docs` (Swagger UI) and `/openapi.json`.
 
     **Data behind the endpoints**
-    - The list, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in `serving/current.json`.
-      The API reads `current.json` at startup and every 15 minutes. A new file is downloaded and checked (size, SHA-256, served releases)
+    - The list, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in its environment's pointer (`serving/staging.json` or `serving/production.json`).
+      The API reads its pointer at startup and every 15 minutes. A new file is downloaded and checked (size, SHA-256, served releases)
       before it replaces the live one, so the live release changes without a restart and a bad file leaves the previous release live.
     - A loan not on the list is read from the full gold tables in S3 (about 1–3 seconds).
     - Review decisions and LLM call logs are in SQLite on the API instance.
@@ -101,6 +101,10 @@ paths:
         - name: msa
           in: query
           schema: {type: string}
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it (`servicer` on the loan)
+          schema: {type: string}
         - name: change
           in: query
           schema: {$ref: '#/components/schemas/Change'}
@@ -142,6 +146,10 @@ paths:
           in: query
           required: true
           schema: {type: string, enum: [state, acq_year, channel, purpose, msa]}
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it; counts only that servicer's loans in each group (`servicer` is not a `group_by` here)
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: One row per group, sorted by share on the list (by `on_list` for `channel` and `purpose`)
@@ -159,6 +167,10 @@ paths:
       summary: How payment-trouble loans moved since the previous release
       parameters:
         - $ref: '#/components/parameters/Release'
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it; counts only that servicer's loans (a loan that left the list counts under its servicer at the previous release)
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: One cell per previous status × status now (`list_movement`)
@@ -186,6 +198,13 @@ paths:
           in: query
           description: One tier's queue; all four when left out
           schema: {type: integer, minimum: 1, maximum: 4}
+        - name: servicer
+          in: query
+          description: >-
+            Servicer name as Fannie Mae reports it (`Not reported` for a blank one). Keeps only that
+            servicer's loans: each queue is that servicer's next 50 unreviewed loans, and the tier counts and
+            review counts cover only its loans
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: One queue per tier, each in `queue_rank` order
@@ -291,6 +310,7 @@ paths:
       summary: Risk Explainer — plain-English explanation of why a loan is on the list, with sources
       description: |
         One call to `llm-large` (plus one rewrite if the output fails validation or grounding), usually 5–10 seconds.
+        An answered explanation is kept for the loan, the release and the serving file, so asking again returns the same explanation at once, with `usage.cache_hits` 1 and no model call. A template fallback is not kept.
         Every number in the narrative must appear in the loan's facts, and every citation must be one
         of the passages retrieved. If the LLM is unavailable or both attempts fail, the response is still
         200, with `status: fallback` and a template explanation built from the loan's facts alone.
@@ -322,11 +342,15 @@ paths:
         Always returns one `AskResponse`. `status` says what happened:
         - `answered`: an answer that passed the grounding check (for a data question, with the SQL and rows behind it);
         - `fallback`: the LLM was unavailable or the answer failed its checks twice; the rows (or the template explanation) are returned without a generated narrative;
+        - `needs_clarification`: the question is too vague to query (no population, metric or period that a default can fill); `answer` is one short question naming what is needed, and no query ran. Answer it in the next request, with the earlier turns in `history`;
         - `needs_confirmation`: the query reads the full loan tables in S3 (gold), not only the serving file; `sql` is the query waiting and `estimated_rows` the rows it reads; send the same question again with `confirm_token` to run it;
         - `refused`: off-topic, prompt injection, or a question about a borrower's race, ethnicity, sex or age;
         - `error`: the query could not be built after 3 attempts; the last SQL tried is returned for manual review.
 
+        After two `needs_clarification` answers in a row, the analyst does not ask a third time: it answers with the defaults and says which it used.
         `route` says which agent answered. For a "why was loan X flagged" question, `explanation` holds the Risk Explainer's answer.
+
+        Conversation: the client sends the earlier turns in `history` (oldest first, at most 5, the most recent; older turns are not used), each with the question, the answer text shown for it and its release. The router and the analyst read them, so "those loans", "the 5 states" or "the same release" resolve against the earlier turns. The Risk Explainer does not use them: it takes a loan ID.
       requestBody:
         required: true
         content:
@@ -350,13 +374,17 @@ paths:
         - $ref: '#/components/parameters/Release'
         - name: group_by
           in: query
-          schema: {type: string, enum: [acq_year, state, msa], default: acq_year}
+          schema: {type: string, enum: [acq_year, state, msa, servicer], default: acq_year}
         - name: acq_year
           in: query
           schema: {type: integer, minimum: 2019}
         - name: state
           in: query
           schema: {type: string, pattern: '^[A-Z]{2}$'}
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it (`Not reported` for a blank one); narrows every group and the totals
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: Totals and one row per group (`portfolio_summary`)
@@ -461,6 +489,29 @@ paths:
               schema: {$ref: '#/components/schemas/QueueResults'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '503': {$ref: '#/components/responses/ServingUnavailable'}
+
+  /serving/reload:
+    post:
+      tags: [Releases and model]
+      operationId: reloadServing
+      summary: Read this environment's serving pointer now and switch to the file it names if it changed
+      description: |
+        The API also reads the pointer every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900 by default). The
+        pipeline calls this right after `export_serving` writes staging's pointer, and after `promote_serving`
+        writes production's, so a new file goes live without waiting for that timer. A pointer that fails the checks leaves the API on the release
+        it had, and the response is 503. Calling it again with the same pointer changes nothing.
+      responses:
+        '200':
+          description: The pointer was read. `changed` is true when the API switched to a new file
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServingReload'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503':
+          description: The pointer or the file it names could not be loaded; the API keeps the release it had
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
 
   /health:
     get:
@@ -595,6 +646,7 @@ components:
         top_drivers:
           type: array
           maxItems: 3
+          description: Up to three terms that vary within the loan's tier (terms the same for the whole tier are left out; #172)
           items: {$ref: '#/components/schemas/Driver'}
 
     Outcome:
@@ -706,7 +758,7 @@ components:
           items:
             type: object
             properties:
-              group: {type: string, description: 'The group''s value: a state, an acquisition year, a metro code, or a Fannie Mae code for `channel` and `purpose`, which the `/watchlist` filters take'}
+              group: {type: string, description: 'The group''s value: a state, an acquisition year, a metro code, a Fannie Mae code for `channel` and `purpose`, or a servicer name, which the `/watchlist` filters take'}
               label: {type: [string, 'null'], description: 'Text for a `channel` or `purpose` code, from `code_labels`; null for the other groupings'}
               active_loans: {type: [integer, 'null'], description: 'Active loans in the group; null for `channel` and `purpose`, which `portfolio_summary` does not break down'}
               on_list: {type: integer}
@@ -835,7 +887,7 @@ components:
 
     AgentStatus:
       type: string
-      enum: [answered, fallback, needs_confirmation, refused, error]
+      enum: [answered, fallback, needs_confirmation, needs_clarification, refused, error]
 
     Usage:
       type: object
@@ -850,10 +902,21 @@ components:
           type: array
           items: {type: string}
 
+    ToolCall:
+      type: object
+      description: One data-tool call an agent made for this request, in the order it was made
+      required: [tool, args, ok, latency_ms]
+      properties:
+        tool: {type: string, examples: [get_loan, run_sql, search_guidance]}
+        args: {type: object, description: The arguments the agent sent, without the trace ID, additionalProperties: true}
+        ok: {type: boolean}
+        error_code: {type: string, description: Left out when the call succeeded}
+        latency_ms: {type: number}
+
     AgentEnvelope:
       type: object
       description: Fields every agent response carries
-      required: [trace_id, status, release, answer, grounded, fallback_used, warnings, latency_ms]
+      required: [trace_id, status, release, answer, grounded, fallback_used, warnings, tool_calls, latency_ms]
       properties:
         trace_id: {type: string, description: Links the response to its rows in `llm_calls`}
         status: {$ref: '#/components/schemas/AgentStatus'}
@@ -868,6 +931,10 @@ components:
           type: array
           items: {type: string}
         usage: {$ref: '#/components/schemas/Usage'}
+        tool_calls:
+          type: array
+          description: The data-tool calls this request made, in order; empty when it made none, and for an explanation served from the cache (no agent ran)
+          items: {$ref: '#/components/schemas/ToolCall'}
         latency_ms: {type: number}
 
     ExplainRequest:
@@ -933,12 +1000,32 @@ components:
               type: array
               items: {$ref: '#/components/schemas/Citation'}
 
+    AskTurn:
+      type: object
+      description: One earlier turn of the conversation, as the client sends it back in `AskRequest.history`
+      required: [question, release]
+      additionalProperties: false
+      properties:
+        question: {type: string, minLength: 1, maxLength: 500}
+        answer: {type: string, maxLength: 4000, description: The answer text the analyst showed for the question}
+        release: {$ref: '#/components/schemas/ReleaseMonth'}
+        status:
+          type: [string, 'null']
+          enum: [answered, fallback, needs_confirmation, needs_clarification, refused, error, null]
+          description: The status the answer had. Two `needs_clarification` turns in a row cap the analyst's clarifying questions; after them it answers with its defaults
+
     AskRequest:
       type: object
       required: [question]
+      additionalProperties: false
       properties:
         question: {type: string, minLength: 1, maxLength: 500}
         release: {$ref: '#/components/schemas/ReleaseMonth'}
+        history:
+          type: array
+          maxItems: 5
+          description: Earlier turns, oldest first. At most 5; a longer history is refused (422), so send the most recent turns
+          items: {$ref: '#/components/schemas/AskTurn'}
         confirm_token:
           type: string
           description: From a `needs_confirmation` response, to run the expensive query
@@ -1167,6 +1254,14 @@ components:
         defaults_chosen: {type: integer, description: "Defaults in the tier's first `queue_size` by `rank_in_tier`, the order the tier used"}
         defaults_rule: {type: integer, description: "The same by `rule_rank_in_tier`, the r2 rule order"}
         defaults_model: {type: [integer, 'null'], description: "The same by the model (`pd_calibrated` highest first, ties by `loan_id`); null when no model scored the release"}
+
+    ServingReload:
+      type: object
+      required: [changed, live_release, sha256]
+      properties:
+        changed: {type: boolean, description: True when the API switched to a new serving file}
+        live_release: {type: string, example: '2026-06'}
+        sha256: {type: string, description: SHA-256 of the serving file the API serves now}
 
     Health:
       type: object

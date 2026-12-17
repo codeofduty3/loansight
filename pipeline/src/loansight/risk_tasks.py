@@ -14,7 +14,8 @@ written back as one parquet file per release partition:
   ``gold/fairness_report``.
 - ``run_export``: the ten serving tables into ``serving/{release}/loansight.duckdb``
   (shared SQL in ``loansight_common.serving_sql``), checked by ``check_duckdb``, then
-  ``serving/current.json`` last.
+  ``serving/{release}/pointer.json`` and ``serving/staging.json`` last. Production reads
+  ``serving/production.json``, which only ``serving_promote.promote`` writes.
 
 Every write replaces its whole partition, so a rerun of any step is safe; only
 ``run_retrain`` appends (a registry row per retrain), so it skips itself when the
@@ -45,6 +46,8 @@ log = logging.getLogger(__name__)
 # loans seen under both codes in these two releases give the old-to-new metro map.
 MSA_SWITCH_RELEASES = ("2025-06", "2026-06")
 MSA_CROSSWALK_MIN_LOANS = 50
+# The pointer staging's API reads (the newest build). Production: serving/production.json.
+STAGING_POINTER = "staging.json"
 
 
 # ----------------------------------------------------------------------- paths and connections
@@ -233,6 +236,27 @@ def model_in_use(registry: pd.DataFrame | None) -> tuple[str, str] | None:
     return in_use
 
 
+def scoring_model(release: str, registry: pd.DataFrame | None) -> tuple[str, str] | None:
+    """(model_version, artifact_path) that scores ``release``: its own model when that was promoted.
+
+    When the release's own model is missing or was not promoted, the newest promoted model trained
+    on this release or an earlier one scores it (never a model from a later release). A model from
+    a later release did not exist when the release was scored, so using it would be a look-ahead.
+    """
+    if registry is None or registry.empty:
+        return None
+    own = registry[registry["model_version"] == f"{release}_r1"].sort_values("trained_at")
+    if not own.empty and bool(own.iloc[-1]["promoted"]):
+        return (str(own.iloc[-1]["model_version"]), str(own.iloc[-1]["artifact_path"]))
+    earlier = registry[
+        registry["model_version"].str.split("_").str[0].le(release) & registry["promoted"].astype(bool)
+    ]
+    if earlier.empty:
+        return None
+    last = earlier.sort_values("trained_at").iloc[-1]
+    return (str(last["model_version"]), str(last["artifact_path"]))
+
+
 def _load_model(cfg: Settings, artifact_path: str):
     from loansight_risk.model import Model
 
@@ -313,12 +337,12 @@ def run_retrain(release: str, cfg: Settings | None = None, *, force: bool = Fals
 
 
 def run_scores(release: str, cfg: Settings | None = None) -> dict[str, Any]:
-    """gold/loan_scores for the release, scored by the model in use."""
+    """gold/loan_scores for the release, scored by the model that scored it (see :func:`scoring_model`)."""
     from loansight_risk import retrain as rt
 
     cfg = cfg or get_settings()
     con = connect(cfg)
-    current = model_in_use(registry_df(con, cfg))
+    current = scoring_model(release, registry_df(con, cfg))
     if current is None:
         raise RuntimeError(f"no model in the registry: run retrain before scoring {release}")
     model = _load_model(cfg, current[1])
@@ -536,6 +560,7 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
         "model_registry": f"SELECT * FROM {registry}",  # noqa: S608
         "design_check": "SELECT * FROM _ex_design",
         "listed_loans": "SELECT * FROM _ex_listed",
+        "typical_values": sv.typical_values_sql("_ex_listed"),
         "queue_results": sv.queue_results_sql(watch, "_ex_listed"),
         "loan_history": sv.loan_history_sql("_ex_listed", perf),
         "portfolio_summary": sv.portfolio_summary_sql(snap, flags, out, scores, watch, "_ex_served", live),
@@ -579,7 +604,13 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
         model_version=model_version,
         built_at=datetime.now(UTC).replace(microsecond=0),
     )
-    storage.put_json(cfg, cfg.path("serving", "current.json"), pointer.model_dump(mode="json"))
+    body = pointer.model_dump(mode="json")
+    # Every build is kept under its release (promote reads it from there), and staging follows the newest.
+    storage.put_json(cfg, cfg.path("serving", release, "pointer.json"), body)
+    storage.put_json(cfg, cfg.path("serving", STAGING_POINTER), body)
     out_db.unlink(missing_ok=True)
-    log.info("serving file live: %s (%s releases, model %s)", file_key, len(served), model_version)
-    return pointer.model_dump(mode="json")
+    log.info("serving file live on staging: %s (%s releases, model %s)", file_key, len(served), model_version)
+    from loansight.api_reload import reload_api
+
+    reload_api(cfg)  # staging's API serves the new file now; a failure only means it waits for its timer
+    return body

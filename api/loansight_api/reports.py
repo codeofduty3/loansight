@@ -1,7 +1,7 @@
 """What ``/portfolio/summary`` and ``/fairness`` return, read from the serving file (issue P2).
 
-``portfolio_summary`` has one row per release × acquisition year × state × metro; a group here adds its
-rows up. Its probability percentiles can't be added up, so they are computed again from the group's
+``portfolio_summary`` has one row per release × acquisition year × state × metro × servicer; a group here
+adds its rows up. Its probability percentiles can't be added up, so they are computed again from the group's
 payment-trouble loans with the same ``quantile_cont``. ``fairness_report`` rows are returned as stored.
 """
 
@@ -50,9 +50,10 @@ def read_portfolio(
     group_by: str,
     acq_year: int | None,
     state: str | None,
+    servicer: str | None = None,
 ) -> PortfolioSummary:
-    """Totals and one row per group (``acq_year``, ``state`` or ``msa``) of the loans matching the
-    filters, groups in ascending order."""
+    """Totals and one row per group (``acq_year``, ``state``, ``msa`` or ``servicer``) of the loans
+    matching the filters, groups in ascending order."""
     where, params, list_where, list_params = "", [], "", []
     if acq_year is not None:
         where += " AND acquisition_year = ?"
@@ -64,6 +65,11 @@ def read_portfolio(
         params.append(state)
         list_where += f" AND {GROUPS['state'][0]} = ?"
         list_params.append(state)
+    if servicer is not None:
+        where += " AND servicer = ?"
+        params.append(servicer)
+        list_where += f" AND {GROUPS['servicer'][0]} = ?"
+        list_params.append(servicer)
 
     status = _status(cur, release, live_release)
     list_expr, portfolio_expr, _ = GROUPS[group_by]

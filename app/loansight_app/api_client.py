@@ -86,16 +86,18 @@ class LoanSightClient:
     def watchlist_csv(self, release: str | None = None, **filters: Any) -> str:
         return self.get_csv("/watchlist", release=release, **filters)
 
-    def watchlist_summary(self, release: str | None, group_by: str) -> dict:
-        return self.get("/watchlist/summary", release=release, group_by=group_by)
+    def watchlist_summary(self, release: str | None, group_by: str, servicer: str | None = None) -> dict:
+        return self.get("/watchlist/summary", release=release, group_by=group_by, servicer=servicer)
 
-    def watchlist_movement(self, release: str | None = None) -> dict:
-        return self.get("/watchlist/movement", release=release)
+    def watchlist_movement(self, release: str | None = None, servicer: str | None = None) -> dict:
+        return self.get("/watchlist/movement", release=release, servicer=servicer)
 
     # Reviews
 
-    def review_queue(self, release: str | None = None, tier: int | None = None) -> dict:
-        return self.get("/review-queue", release=release, tier=tier)
+    def review_queue(
+        self, release: str | None = None, tier: int | None = None, servicer: str | None = None
+    ) -> dict:
+        return self.get("/review-queue", release=release, tier=tier, servicer=servicer)
 
     def review(
         self, loan_id: str, release: str, decision: str, analyst: str, reason: str | None = None
@@ -120,9 +122,15 @@ class LoanSightClient:
         group_by: str = "acq_year",
         acq_year: int | None = None,
         state: str | None = None,
+        servicer: str | None = None,
     ) -> dict:
         return self.get(
-            "/portfolio/summary", release=release, group_by=group_by, acq_year=acq_year, state=state
+            "/portfolio/summary",
+            release=release,
+            group_by=group_by,
+            acq_year=acq_year,
+            state=state,
+            servicer=servicer,
         )
 
     def fairness(self, release: str | None = None, group_type: str = "hmda_minority") -> dict:
@@ -142,6 +150,18 @@ class LoanSightClient:
     def explain(self, loan_id: str, release: str | None = None) -> dict:
         return self.post("/explain", {"loan_id": loan_id, "release": release}, timeout=AGENT_TIMEOUT)
 
-    def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
-        body = {"question": question, "release": release, "confirm_token": confirm_token}
+    def ask(
+        self,
+        question: str,
+        release: str | None = None,
+        confirm_token: str | None = None,
+        history: list[dict] | None = None,
+    ) -> dict:
+        """``history``: the earlier turns, each {question, answer, release}, oldest first."""
+        body = {
+            "question": question,
+            "release": release,
+            "confirm_token": confirm_token,
+            "history": history or [],
+        }
         return self.post("/ask", body, timeout=AGENT_TIMEOUT)

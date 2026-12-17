@@ -1,5 +1,5 @@
 """Portfolio: how the book looks at the selected release, and its default rates at the latest
-release whose 12-month outcomes are complete."""
+release whose 12-month outcomes are complete (or any earlier complete release, for the chart by year)."""
 
 import altair as alt
 import streamlit as st
@@ -16,7 +16,7 @@ defaulted = reports.defaulted_title(complete)
 st.title("Portfolio")
 st.caption(
     "How the book looks at the selected release: its size, the payment-trouble list, and default "
-    "rates by acquisition year, state and metro. Every loan Fannie Mae acquired from 2019 on that is "
+    "rates by acquisition year and by state or metro. Every loan Fannie Mae acquired from 2019 on that is "
     "active at the release."
 )
 
@@ -26,7 +26,10 @@ states = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "state")[
 f1, f2, _ = st.columns([1, 1, 3])
 year = f1.selectbox("Acquisition year", [None, *years], format_func=lambda y: "All" if y is None else y)
 state = f2.selectbox("State", [None, *states], format_func=lambda s: "All states" if s is None else s)
-filters = {"acq_year": int(year) if year else None, "state": state}
+servicer = ui.servicer()  # the sidebar's filter
+filters = {"acq_year": int(year) if year else None, "state": state, "servicer": servicer}
+# The filters that narrow the charts below, which take the state and servicer but not the year.
+narrowed = " and ".join(v for v in (state, servicer) if v)
 
 now = ui.fetch(c.portfolio_summary, rel, "acq_year", **filters)
 totals = now.get("totals") or {}
@@ -62,23 +65,35 @@ with k4.container(border=True):
         else "No model scored this release, so its loans have no probability."
     )
 
-left, right = st.columns(2)
-with left.container(border=True):
-    st.subheader(f"{defaulted}, by acquisition year")
-    if then:
-        by_year = ui.fetch(c.portfolio_summary, complete, "acq_year", state=state)["groups"]
+with st.container(border=True):
+    # The release picked above, when its 12 months are complete; else the latest one that is.
+    start = rel if rel in reports.complete_releases(all_releases) else complete
+    st.subheader(
+        f"{reports.defaulted_title(start)}, by acquisition year" if start else "Defaults by acquisition year"
+    )
+    if start and start != rel:
+        st.caption(
+            f"{fmt.release_label(rel)} is not complete yet, so this chart shows {fmt.release_label(start)}, "
+            "the latest release whose 12 months are over."
+        )
+    if start:
+        by_year = ui.fetch(c.portfolio_summary, start, "acq_year", state=state, servicer=servicer)["groups"]
         data = [
-            {"Year": g["group"], "Default rate": g.get("default_rate"), "Loans": g.get("active_loans")}
+            {
+                "Acquisition year": g["group"],
+                "Default rate": g.get("default_rate"),
+                "Loans": g.get("active_loans"),
+            }
             for g in by_year
         ]
         chart = (
             alt.Chart(alt.Data(values=data))
             .mark_bar(color="#1f77b4")
             .encode(
-                x=alt.X("Year:N", title=None, sort=None),
-                y=alt.Y("Default rate:Q", axis=alt.Axis(format="%"), title="12-month default rate"),
+                x=alt.X("Acquisition year:N", title="Acquisition year", sort=None),
+                y=alt.Y("Default rate:Q", axis=alt.Axis(format="%"), title="12-month default rate (%)"),
                 tooltip=[
-                    "Year:N",
+                    "Acquisition year:N",
                     alt.Tooltip("Default rate:Q", format=".2%"),
                     alt.Tooltip("Loans:Q", format=","),
                 ],
@@ -86,56 +101,24 @@ with left.container(border=True):
         )
         st.altair_chart(chart.properties(height=380), width="stretch")
         st.caption(
-            (f"{state} only. " if state else "")
-            + f"Loans acquired after {fmt.release_label(complete)} aren't counted."
-        )
-    else:
-        st.info("Shown once a served release has complete 12-month outcomes.")
-
-with right.container(border=True):
-    st.subheader(f"{defaulted}, 15 biggest states")
-    if then:
-        by_state = ui.fetch(c.portfolio_summary, complete, "state", acq_year=filters["acq_year"])["groups"]
-        biggest = sorted(by_state, key=lambda g: -(g.get("active_loans") or 0))[:15]
-        data = [
-            {"State": g["group"], "Default rate": g.get("default_rate"), "Loans": g.get("active_loans")}
-            for g in biggest
-        ]
-        overall = reports.weighted_rate(by_state)
-        bars = alt.Chart(alt.Data(values=data)).encode(
-            y=alt.Y("State:N", sort="-x", title=None),
-            x=alt.X("Default rate:Q", axis=alt.Axis(format="%"), title="12-month default rate"),
-            tooltip=[
-                "State:N",
-                alt.Tooltip("Default rate:Q", format=".2%"),
-                alt.Tooltip("Loans:Q", format=",", title="Active loans"),
-            ],
-        )
-        chart = bars.mark_bar(color="#1f77b4") + bars.mark_text(align="left", dx=3, fontSize=11).encode(
-            text=alt.Text("Default rate:Q", format=".2%")
-        )
-        if overall is not None:
-            chart += (
-                alt.Chart(alt.Data(values=[{"All states": overall}]))
-                .mark_rule(color="#d62728", strokeDash=[4, 4])
-                .encode(x="All states:Q", tooltip=[alt.Tooltip("All states:Q", format=".2%")])
-            )
-        st.altair_chart(chart.properties(height=380), width="stretch")
-        st.caption(
-            (f"Loans acquired in {year} only. " if year else "")
-            + f"Loans acquired after {fmt.release_label(complete)} aren't counted. "
-            + (f"Red dashed line: all states, {fmt.pct(overall, 2)}. " if overall is not None else "")
-            + "For the other states, pick State under By group below."
+            (f"{narrowed} only. " if narrowed else "")
+            + f"Each bar: the share of that year's loans active in {fmt.release_label(start)} "
+            + "that defaulted within the 12 months after it. "
+            + f"Loans acquired after {fmt.release_label(start)} aren't counted."
         )
     else:
         st.info("Shown once a served release has complete 12-month outcomes.")
 
 left, right = st.columns(2)
 with left.container(border=True):
-    st.subheader("The list by tier and acquisition year")
-    by_year_now = ui.fetch(c.portfolio_summary, rel, "acq_year", state=state)["groups"]
+    st.subheader("Loans on the payment-trouble list, by acquisition year and tier")
+    by_year_now = ui.fetch(c.portfolio_summary, rel, "acq_year", state=state, servicer=servicer)["groups"]
     data = [
-        {"Year": g["group"], "Tier": f"Tier {t}", "Loans": (g.get("loans_by_tier") or {}).get(str(t)) or 0}
+        {
+            "Acquisition year": g["group"],
+            "Tier": f"Tier {t}",
+            "Loans": (g.get("loans_by_tier") or {}).get(str(t)) or 0,
+        }
         for g in by_year_now
         for t in fmt.TIERS
     ]
@@ -143,56 +126,58 @@ with left.container(border=True):
         alt.Chart(alt.Data(values=data))
         .mark_bar()
         .encode(
-            x=alt.X("Year:N", title=None, sort=None),
-            y=alt.Y("Loans:Q", title="Loans on the list"),
+            x=alt.X("Acquisition year:N", title="Acquisition year", sort=None),
+            y=alt.Y("Loans:Q", title="Loans (count)"),
             color=alt.Color(
                 "Tier:N",
                 scale=alt.Scale(range=["#08306b", "#2171b5", "#6baed6", "#c6dbef"]),
-                legend=alt.Legend(orient="bottom", title=None),
+                legend=alt.Legend(orient="bottom", title="Tier (1 = worst)"),
             ),
             order=alt.Order("Tier:N"),
-            tooltip=["Year:N", "Tier:N", alt.Tooltip("Loans:Q", format=",")],
+            tooltip=["Acquisition year:N", "Tier:N", alt.Tooltip("Loans:Q", format=",")],
         )
     )
-    st.altair_chart(chart.properties(height=260), width="stretch")
+    st.altair_chart(chart.properties(height=260, padding={"left": 16, "right": 8}), width="stretch")
     st.caption(
-        f"At {fmt.release_label(rel)}" + (f", {state} only" if state else "") + ". Tier 1 is the worst."
+        f"At {fmt.release_label(rel)}" + (f", {narrowed} only" if narrowed else "") + ". Tier 1 is the worst."
     )
 
 with right.container(border=True):
-    st.subheader("The list over time")
+    st.subheader("Borrowers in payment trouble, over time")
     data = [
         {
-            "Release": r["release"],
-            "Share on the list": reports.share(r.get("trouble_loans"), r.get("active_loans")),
-            "On the list": r.get("trouble_loans"),
+            "Release": fmt.release_label(r["release"]),
+            "Share in payment trouble": reports.share(r.get("trouble_loans"), r.get("active_loans")),
+            "Loans in payment trouble": r.get("trouble_loans"),
         }
         for r in sorted(all_releases, key=lambda r: r["release"])
         if r.get("active_loans")
     ]
     if data:
-        top = reports.axis_top(d["Share on the list"] for d in data)
+        top = reports.axis_top(d["Share in payment trouble"] for d in data)
+        order = [d["Release"] for d in data]
         chart = (
             alt.Chart(alt.Data(values=data))
             .mark_line(point=True)
             .encode(
-                x=alt.X("Release:O", title=None),
+                x=alt.X("Release:O", sort=order, title="Release (quarter-end)"),
                 y=alt.Y(
-                    "Share on the list:Q",
+                    "Share in payment trouble:Q",
                     axis=alt.Axis(format="%"),
                     scale=alt.Scale(domain=[0, top], nice=False),
-                    title="Share of active loans",
+                    title=["Share in payment", "trouble (%)"],
                 ),
                 tooltip=[
                     "Release:O",
-                    alt.Tooltip("Share on the list:Q", format=".1%"),
-                    alt.Tooltip("On the list:Q", format=","),
+                    alt.Tooltip("Share in payment trouble:Q", format=".1%"),
+                    alt.Tooltip("Loans in payment trouble:Q", format=","),
                 ],
             )
         )
-        st.altair_chart(chart.properties(height=260), width="stretch")
+        st.altair_chart(chart.properties(height=260, padding={"left": 16, "right": 8}), width="stretch")
         st.caption(
-            "Share of active loans on the list at every served release. The filters above don't apply."
+            "Loans on the payment-trouble list (behind on payments now, in forbearance, or late in the last "
+            "12 months), as a share of active loans at each served release. The filters above don't apply."
         )
     else:
         st.info("The releases carry no loan counts.")
@@ -202,13 +187,15 @@ with st.container(border=True):
     head.subheader("By group")
     group_by = pick.selectbox(
         "Group by",
-        list(reports.PORTFOLIO_GROUPS),
+        ui.group_choices(reports.PORTFOLIO_GROUPS, "pf_group_by"),  # no servicer group with one servicer
         format_func=reports.PORTFOLIO_GROUPS.get,
         key="pf_group_by",
     )
     label = reports.PORTFOLIO_GROUPS[group_by]
     groups = ui.fetch(c.portfolio_summary, rel, group_by, **filters)["groups"]
     frame = reports.portfolio_frame(groups, label)
+    if group_by == "msa" and not frame.empty:
+        frame[label] = frame[label].map(fmt.msa_label)  # the city or cities, with the code
     if frame.empty:
         st.info("No active loans match these filters.")
     else:

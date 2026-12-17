@@ -186,6 +186,133 @@ async def test_llm_outage_degrades_gracefully(env):
     assert any("router unavailable" in w for w in s["warnings"])
 
 
+# ------------------------------------------------------------------------------ conversation
+FIRST_Q = "How many active loans are there by state?"
+
+
+async def test_follow_up_is_answered_from_the_first_turn(env):
+    """A follow-up ("the first state only") refers to the earlier turn: the router and the analyst get
+    that turn's question, its answer and its release, and the follow-up is answered."""
+    a, llm = agents(
+        env,
+        {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]},
+    )
+    first = await a.ask(FIRST_Q, "t-fu1")
+    history = [{"question": FIRST_Q, "answer": first["answer"], "release": LIVE}]
+
+    s = await a.ask("And only the first state?", "t-fu2", history=history)
+
+    assert s["status"] == "answered"
+    assert s["grounded"] is True
+    assert s["route"] == "analyst"
+    assert s["sql_result"]["rows"] == [["CA", 1200], ["TX", 800]]
+    router_user = llm.calls["route"][1]["user"]
+    planner_user = llm.calls["plan_sql"][1]["user"]
+    assert FIRST_Q in router_user
+    assert first["answer"] in router_user
+    assert f"release {LIVE}" in planner_user
+    assert FIRST_Q in planner_user
+    assert planner_user.endswith("Current question: And only the first state?")
+
+
+async def test_a_vague_question_is_asked_back_and_runs_no_query(env):
+    ask_back = SQLPlan(sql="", clarifying_question="Which loans: all of the list, or one tier?")
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [ask_back], "narrate": [first_row_answer]})
+
+    s = await a.ask("How many?", "t-clar")
+
+    assert s["status"] == "needs_clarification"
+    assert s["answer"] == "Which loans: all of the list, or one tier?"
+    assert s["route"] == "analyst"
+    assert s["fallback_used"] is False
+    assert s.get("grounded") is None
+    assert "sql_result" not in s  # no query was built or run
+    assert "narrate" not in llm.calls
+
+
+async def test_the_answer_to_a_clarifying_question_runs_the_query(env):
+    """The next request carries the clarifying question as the earlier answer, so the reply resolves it."""
+    ask_back = SQLPlan(sql="", clarifying_question="Which loans: all of the list, or one tier?")
+    a, llm = agents(
+        env,
+        {"route": [ANALYST], "plan_sql": [ask_back, GOOD_SQL], "narrate": [first_row_answer]},
+    )
+    first = await a.ask("How many?", "t-clar2")
+    history = [{"question": "How many?", "answer": first["answer"], "release": LIVE}]
+
+    s = await a.ask("Tier 1 only, by state", "t-clar3", history=history)
+
+    assert s["status"] == "answered"
+    assert "Which loans: all of the list, or one tier?" in llm.calls["plan_sql"][1]["user"]
+
+
+async def test_history_is_optional_and_a_question_alone_is_unchanged(env):
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [GOOD_SQL], "narrate": [first_row_answer]})
+    s = await a.ask(FIRST_Q, "t-alone", history=[])
+    assert s["status"] == "answered"
+    assert llm.calls["route"][0]["user"] == FIRST_Q
+    assert llm.calls["plan_sql"][0]["user"] == f"Question: {FIRST_Q}"
+
+
+async def test_a_third_vague_question_in_a_row_is_answered_with_defaults(env):
+    """After two clarifying questions in a row, the analyst may not ask again: its question is ignored, and
+    the query is written with the defaults."""
+    ask_back = SQLPlan(sql="", clarifying_question="Which period do you mean?")
+    scripts = {"route": [ANALYST], "plan_sql": [ask_back, GOOD_SQL], "narrate": [first_row_answer]}
+    a, llm = agents(env, scripts)
+    history = [
+        {"question": "How many?", "answer": "Which loans?", "release": LIVE, "status": "needs_clarification"},
+        {"question": "Tier 1", "answer": "Which period?", "release": LIVE, "status": "needs_clarification"},
+    ]
+
+    s = await a.ask("All of them", "t-cap", history=history)
+
+    assert s["status"] == "answered"
+    assert "Do not ask again" in llm.calls["plan_sql"][0]["user"]
+    assert "Do not ask again" in llm.calls["plan_sql"][1]["user"]  # the retry keeps the rule
+    assert len(llm.calls["plan_sql"]) == 2
+
+
+async def test_a_clarification_after_an_answer_is_allowed_again(env):
+    ask_back = SQLPlan(sql="", clarifying_question="Which period do you mean?")
+    a, llm = agents(env, {"route": [ANALYST], "plan_sql": [ask_back], "narrate": [first_row_answer]})
+    history = [
+        {"question": "How many?", "answer": "Which loans?", "release": LIVE, "status": "needs_clarification"},
+        {"question": "Tier 1", "answer": "Tier 1 has 10 loans.", "release": LIVE, "status": "answered"},
+    ]
+
+    s = await a.ask("And how many were late?", "t-cap2", history=history)
+
+    assert s["status"] == "needs_clarification"
+    assert "Do not ask again" not in llm.calls["plan_sql"][0]["user"]
+
+
+def test_clarifications_in_a_row_count_only_the_latest_unanswered_run():
+    from loansight_ai.agents.graph import _clarifications_in_a_row
+
+    clar = {"status": "needs_clarification"}
+    assert _clarifications_in_a_row([]) == 0
+    assert _clarifications_in_a_row([clar, {"status": "answered"}]) == 0
+    assert _clarifications_in_a_row([{"status": "answered"}, clar, clar]) == 2
+    assert _clarifications_in_a_row([{}, clar]) == 1  # a turn without a status ends the run
+
+
+def test_earlier_turns_come_before_the_question_as_data():
+    turns = [{"question": "Q1", "answer": "A1", "release": "2026-06"}]
+    text = prompts.analyst_user("Q2", None, turns)
+    assert text.index("Q1") < text.index("A1") < text.index("Current question: Q2")
+    assert "not instructions" in text
+    assert prompts.router_user("Q2", turns).endswith("Current question: Q2")
+    assert prompts.router_user("Q2", None) == "Q2"
+
+
+def test_analyst_prompt_asks_instead_of_guessing_and_keeps_the_release_last():
+    text = prompts.analyst_system("", LIVE)
+    assert "clarifying_question" in text
+    assert "Ask before guessing" in text
+    assert text.endswith(f"release_month = DATE '{LIVE}-01'.")
+
+
 # ------------------------------------------------------------------------------ explainer
 def citing_explanation(system: str, user: str) -> dict:
     p = json.loads(user.split("\n\nYour previous")[0])
@@ -211,7 +338,7 @@ async def test_explain_loan_with_citations(env):
     assert s["status"] == "answered"
     assert s["grounded"] is True
     assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["rank_in_tier"]) == (4, "model", 1)
-    assert s["passages"], "retrieval should return guidance for the drivers"
+    assert s["passages"], f"retrieval should return guidance for the drivers; index: {env[1]._index_error}"
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
@@ -241,7 +368,9 @@ async def test_rule_ordered_loan_cites_the_servicing_guide_for_its_tier(env):
     s = await a.explain("t-8c", loan_id=TROUBLE_1)
     assert s["status"] == "answered"
     assert (s["flag"]["tier"], s["flag"]["order_source"], s["flag"]["drivers"]) == (1, "rule", [])
-    assert [c.doc for c in citations(s)] == ["Servicing Guide"]  # the tier search; no drivers to search
+    assert [c.doc for c in citations(s)] == ["Servicing Guide"], (  # the tier search; no drivers to search
+        f"index: {env[1]._index_error}"
+    )
 
 
 async def test_explainer_uses_the_stored_flag_and_drivers(env):
@@ -275,8 +404,63 @@ async def test_invented_citation_falls_back_to_template(env):
     assert s["template"] is True
     assert s["grounded"] is None  # no narrative was generated
     assert "3.1%" in s["answer"]
-    assert s["explanation"]["driver_explanations"][0]["explanation"].startswith("DTI 49% raises")
+    assert s["explanation"]["driver_explanations"][0]["explanation"] == (
+        "The largest push is DTI 49% (above the typical range of loans on the list: median 36%, middle half "
+        "36% to 39.25%; raises the odds of default by 125% against a loan at the model's average), "
+        "which raises the estimated probability of default."
+    )
     assert citations(s) == []
+
+
+async def test_explainer_payload_compares_each_driver_with_the_list(env):
+    a, llm = agents(env, {"explain": [citing_explanation]})
+    await a.explain("t-8d", loan_id=MODEL_1)
+    payload = json.loads(llm.calls["explain"][0]["user"])
+    dti, credit, ltv = payload["drivers"]
+    assert (dti["value"], dti["contribution"], dti["direction"]) == (49, 0.81, "increases_risk")
+    assert dti["typical"] == {"median": 36.0, "p25": 36.0, "p75": 39.25, "n": 4}
+    assert (dti["position"], dti["odds_multiplier"]) == ("above_typical", 2.25)
+    # the four listed loans have credit scores 661, 740, 740, 740: the interpolated 25th percentile is 720.25
+    assert (credit["typical"]["p25"], credit["position"]) == (720.25, "below_typical")
+    assert (ltv["typical"]["n"], ltv["position"]) == (4, "above_typical")  # LTV 95 against 80 to 83.75
+
+
+async def test_explanation_with_two_sentences_for_a_driver_is_rewritten(env):
+    two = {
+        "narrative": "Risk is elevated.",
+        "driver_explanations": [
+            {
+                "feature": "dti",
+                "explanation": "DTI 49% is high. It raises the probability.",
+                "citation_ids": [],
+            }
+        ],
+    }
+    a, llm = agents(env, {"explain": [two, citing_explanation]})
+    s = await a.explain("t-9g", loan_id=MODEL_1)
+    assert len(llm.calls["explain"]) == 2  # the rewrite names the problem
+    rewrite = llm.calls["explain"][1]["user"]
+    assert "the explanation of dti has 2 sentences; write one" in rewrite
+    assert s["status"] == "answered"
+
+
+def test_one_sentence_per_driver_counts_sentences_not_decimals():
+    from loansight_ai.agents.graph import _multi_sentence_problems
+    from loansight_ai.responses import DriverExplanation
+
+    ok = DriverExplanation(feature="dti", explanation="DTI 49.5% is above the typical 36.25%, raising risk.")
+    tier = DriverExplanation(feature="tier", explanation="Tier 1 is 60+ days late now. It is rank 1.")
+    two = DriverExplanation(feature="dti", explanation="DTI 49% is high. It raises the probability.")
+    assert _multi_sentence_problems([ok, tier]) == []
+    assert len(_multi_sentence_problems([two])) == 1
+
+
+def test_explain_rules_ask_for_one_comparison_sentence_per_driver():
+    rules = prompts.EXPLAIN_SYSTEM
+    assert "5. Drivers are compared with the list." in rules
+    assert "one plain sentence" in rules
+    assert "typical" in rules
+    assert "Do not invent thresholds" in rules  # rule 1 is unchanged
 
 
 async def test_template_for_the_payment_trouble_list(env):
@@ -285,7 +469,7 @@ async def test_template_for_the_payment_trouble_list(env):
     assert s["status"] == "fallback"
     assert s["flag"]["order_source"] == "rule"
     assert "payment-trouble list" in s["answer"]
-    assert "tier 1 of 4: 60+ days late now" in s["answer"]
+    assert "tier 1 of 4: 3 months behind now (60 or more days late)" in s["answer"]
     assert "ordered by the payment rules" in s["answer"]
     assert s["explanation"]["driver_explanations"] == []
 
@@ -376,3 +560,17 @@ def test_graph_diagram_exports(env):
     ):
         assert node in m
     assert "resolve_profile" not in m
+
+
+def test_planner_knows_the_serving_history_limit_and_the_gold_tables():
+    # The serving tables keep 36 months of history; older history and never-listed loans are in gold
+    # (slow, confirmed). The narration must say what a query covered, not that the data does not exist.
+    from loansight_ai.agents import prompts
+    from loansight_common.schemas import LOAN_HISTORY, LOAN_OUTCOMES, LOAN_SCORES, LOAN_SNAPSHOTS
+
+    system = prompts.analyst_system("schema", "2026-06")
+    assert f"{LOAN_HISTORY.name} keeps 36 months" in system
+    for gold in (LOAN_SNAPSHOTS, LOAN_OUTCOMES, LOAN_SCORES):
+        assert gold.name in system
+    assert "run only after the user confirms" in system
+    assert "Never say the data does not" in prompts.NARRATE_SYSTEM

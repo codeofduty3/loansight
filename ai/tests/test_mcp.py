@@ -11,8 +11,10 @@ import duckdb
 import pytest
 
 from loansight_ai.config import Settings
+from loansight_ai.mcp_server.comparison import MIN_LOANS, display, position, typical_from_rows
 from loansight_ai.mcp_server.engine import ServingFileError
-from loansight_ai.mcp_server.service import HISTORY_MONTHS, DataService
+from loansight_ai.mcp_server.service import HISTORY_MONTHS, DataService, stored_drivers
+from loansight_common.releases import parse_release
 from loansight_common.schemas import SERVING_TABLES, ServingPointer
 from tests.fakes import HashEmbedder, build_environment
 from tests.serving_fake import (
@@ -111,11 +113,50 @@ def test_get_loan_in_a_model_ordered_tier(env):
         "value": 49,
         "contribution": 0.81,
         "direction": "increases_risk",
+        # typical DTI of the four loans on the list at the live release: median 36, middle half 36 to 39.25
+        "typical": {"median": 36.0, "p25": 36.0, "p75": 39.25, "n": 4},
+        "position": "above_typical",
+        "odds_multiplier": 2.25,
+        "odds_change_pct": 125,
     }
     assert [x["feature"] for x in r["drivers"]] == ["dti", "credit_score", "orig_ltv"]
     assert r["code_text"]["loan_purpose"] == "Cash-out refinance"
     assert len(r["history"]) == HISTORY_MONTHS
     assert r["history"][-1]["month"] == f"{LIVE}-01"
+
+
+def test_typical_values_are_the_list_at_that_release(env):
+    """Each typical value is a percentile over listed_loans at the loan's release, not a constant."""
+    _, svc = env
+    for release in RELEASES:
+        typical = svc.typical_values(parse_release(release))
+        check = svc.engine.query_internal(
+            "SELECT count(dti) AS n, quantile_cont(dti, 0.5) AS median, quantile_cont(dti, 0.25) AS p25, "
+            "quantile_cont(dti, 0.75) AS p75 FROM listed_loans WHERE release_month = ?",
+            [parse_release(release)],
+        )[0]
+        assert typical["dti"] == {
+            "median": round(check["median"], 2),
+            "p25": round(check["p25"], 2),
+            "p75": round(check["p75"], 2),
+            "n": check["n"],
+        }
+
+
+def test_typical_values_leave_out_tier_probability_and_codes(env):
+    _, svc = env
+    typical = svc.typical_values(parse_release(LIVE))
+    assert {"tier", "pd_calibrated", "loan_purpose", "property_state"}.isdisjoint(typical)
+    assert {"credit_score", "orig_ltv"} <= typical.keys()
+
+
+def test_driver_on_a_loan_with_no_typical_value_has_none(env):
+    _, svc = env
+    typical = svc.typical_values(parse_release(LIVE))
+    # a feature the list has no values for: no comparison, the odds multiplier stays
+    (d,) = stored_drivers({"x": 3.0}, [{"feature": "x", "contribution": -0.5}], {}, typical)
+    assert (d["typical"], d["position"]) == (None, None)
+    assert (d["odds_multiplier"], d["odds_change_pct"]) == (0.61, -39)
 
 
 def test_get_loan_in_a_rule_ordered_tier(env):
@@ -250,3 +291,54 @@ def test_missing_pointer_says_how_to_get_one(tmp_path):
     settings = Settings(var_dir=tmp_path, serving_pointer=tmp_path / "nope" / "current.json")
     with pytest.raises(ServingFileError, match="fixture-pull"):
         DataService(settings, embedder=HashEmbedder())
+
+
+# ------------------------------------------------------------------------------ comparison (typical values)
+def test_typical_from_rows_needs_two_loans_and_names_the_percentiles():
+    # The typical_values table has a row only for a feature with at least two loans (the SQL's HAVING);
+    # an orphan row with fewer is still left out here.
+    rows = [
+        {"feature": "dti", "n": 4, "p25": 36.0, "median": 36.0, "p75": 39.25},
+        {"feature": "orig_ltv", "n": 1, "p25": 95, "median": 95, "p75": 95},
+        {"feature": "not_a_feature", "n": 9, "p25": 1, "median": 1, "p75": 1},
+    ]
+    typical = typical_from_rows(rows)
+    assert MIN_LOANS == 2
+    assert typical == {"dti": {"median": 36.0, "p25": 36.0, "p75": 39.25, "n": 4}}
+
+
+def test_position_is_against_the_middle_half():
+    t = {"median": 36.0, "p25": 32.0, "p75": 44.0, "n": 100}
+    assert position(30, t) == "below_typical"
+    assert position(32, t) == "within_typical"  # the 25th percentile itself is within
+    assert position(44, t) == "within_typical"
+    assert position(49, t) == "above_typical"
+    assert position(None, t) is None
+    assert position(49, None) is None
+
+
+def test_display_shows_percent_features_with_a_sign_and_no_exponent():
+    assert display("dti", 36.0) == "36%"
+    assert display("dti", 38.5) == "38.5%"
+    assert display("credit_score", 720.0) == "720"
+    assert display("orig_upb", 1234567.0) == "1234567"  # no exponent notation for dollar amounts
+
+
+def test_a_failed_typical_values_read_gives_none_and_is_not_cached(env, monkeypatch):
+    """A serving file without the typical_values table (or a failed read) leaves the typical range out:
+    the explanation still works, and the next call tries again instead of remembering the failure."""
+    settings, _ = env
+    svc = DataService(settings, embedder=HashEmbedder())
+    calls = {"n": 0}
+    real = svc.engine.query_internal
+
+    def flaky(sql, params=None):
+        if "typical_values" in sql:
+            calls["n"] += 1
+            raise RuntimeError("out of memory")
+        return real(sql, params)
+
+    monkeypatch.setattr(svc.engine, "query_internal", flaky)
+    assert svc.typical_values(parse_release(LIVE)) == {}
+    assert svc.typical_values(parse_release(LIVE)) == {}
+    assert calls["n"] == 2

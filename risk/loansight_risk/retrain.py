@@ -331,7 +331,7 @@ def score_trouble_loans(
             "pd_raw": m._sigmoid(logit),
             "pd_calibrated": model.calibrate(logit),
             "tier": d["tier"].to_numpy(),
-            "top_drivers": model.top_drivers(d),
+            "top_drivers": model.top_drivers(d, varying_in_tier=True),
         }
     )
     out = out.sort_values(["tier", "pd_calibrated", "loan_id"], ascending=[True, False, True], kind="stable")

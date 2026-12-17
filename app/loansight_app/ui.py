@@ -1,22 +1,27 @@
-"""What every page shares: the API client, the release selector, Find a loan, errors and reviews."""
+"""What every page shares: the API client, the release selector, errors, reviews and the AI note."""
 
 from __future__ import annotations
 
+import functools
+import json
 import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote, unquote
 
 import httpx
+import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
 from loansight_app import fmt
-from loansight_app.api_client import APIError, LoanSightClient
+from loansight_app.api_client import APIError, LoanSightClient, _clean
 
 LOAN_DETAIL = "app_pages/loan_detail.py"
 CLIENT_KEY = "_api_client"  # tests seed a fake client here
 RELEASES_TTL = 300  # seconds before the sidebar asks /releases again
+DATA_TTL = 300  # seconds a GET answer is reused; a saved review clears them at once (see _save_review)
+RELEASE_HELP = "The quarter-end release every page shows."
 REVIEWER_COOKIE = "loansight_reviewer"  # the name picked at the gate, kept in this browser
 REMEMBER_DAYS = 365
 COOKIE_ACTION_KEY = "_reviewer_cookie"  # ("set", name) or ("clear", None), applied on the next run
@@ -27,9 +32,36 @@ API_DOWN = (
 )
 
 
+@functools.lru_cache(maxsize=4)
+def _connection(base_url: str, api_key: str) -> LoanSightClient:
+    """One HTTP connection pool per API, shared by every session (cache misses reuse it)."""
+    return LoanSightClient(base_url, api_key)
+
+
+@st.cache_data(ttl=DATA_TTL, show_spinner=False)
+def _read(base_url: str, api_key: str, path: str, params: tuple[tuple[str, Any], ...]) -> Any:
+    """One GET from the API. Cached across reruns and sessions: the data is the same for every reviewer
+    (the release, the list, the reviews), so a rerun or a page switch does not wait on the network again.
+    Errors are not cached; they raise as before."""
+    return _connection(base_url, api_key).get(path, **dict(params))
+
+
+class CachedClient(LoanSightClient):
+    """The API client, with its GET reads served from ``_read``. POSTs (reviews, the agents) are never
+    cached, and the CSV downloads still go straight to the API."""
+
+    def __init__(self, base_url: str, api_key: str) -> None:
+        super().__init__(base_url, api_key)
+        self._base_url, self._api_key = base_url, api_key
+
+    def get(self, path: str, **params: Any) -> Any:
+        clean = sorted(_clean(params).items(), key=lambda item: item[0])
+        return _read(self._base_url, self._api_key, path, tuple(clean))
+
+
 def client() -> LoanSightClient:
     if CLIENT_KEY not in st.session_state:
-        st.session_state[CLIENT_KEY] = LoanSightClient(st.secrets["api_url"], st.secrets["api_key"])
+        st.session_state[CLIENT_KEY] = CachedClient(st.secrets["api_url"], st.secrets["api_key"])
     return st.session_state[CLIENT_KEY]
 
 
@@ -161,6 +193,31 @@ def api_down() -> None:
     st.stop()
 
 
+TOOL_ARGS_CHARS = 200  # a long SQL query is cut short in the table; the expander shows the rest of the row
+
+
+def tool_calls(calls: list[dict] | None) -> None:
+    """The data tools an agent called for one answer, in order: the tool, the arguments it sent, whether
+    it worked and how long it took. The list comes from the API's ``tool_calls``."""
+    if not calls:
+        st.caption("No data tools ran for this answer.")
+        return
+    rows = []
+    for i, call in enumerate(calls, 1):
+        args = json.dumps(call["args"], ensure_ascii=False, default=str)
+        rows.append(
+            {
+                "#": i,
+                "Tool": call["tool"],
+                "Arguments": args if len(args) <= TOOL_ARGS_CHARS else args[: TOOL_ARGS_CHARS - 1] + "…",
+                "Result": "ok" if call["ok"] else (call.get("error_code") or "failed"),
+                "Time (ms)": call["latency_ms"],
+            }
+        )
+    with st.expander(f"Tool calls ({len(calls)})"):
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
 def fetch(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """Call the API; a network failure or a server error replaces the page with the banner.
 
@@ -193,38 +250,104 @@ def releases() -> list[dict]:
     return fetch(_releases)
 
 
-def sidebar() -> None:
-    """Release selector and Find a loan, rendered once by Home.py for every page."""
+def release_bar(*, at_top: bool) -> None:
+    """The release selector. On the home page (``at_top``) it sits at the top of the main area; on every
+    other page it is in the sidebar, where the reviewer is.
+
+    Rendered once by Home.py before the page, so every page reads the same ``release``.
+    """
+    try:
+        releases = _releases()
+    except (APIError, httpx.HTTPError):
+        releases = []
+        (st.container() if at_top else st.sidebar).warning("Releases unavailable: the API is not responding.")
+    st.session_state["_release_rows"] = {r["release"]: r for r in releases}
+    if not releases:
+        return
+    options = [r["release"] for r in releases]
+    live = next((r["release"] for r in releases if r.get("is_live")), options[0])
+    if st.session_state.get("release") not in options:
+        # A new tab opened from a loan link names its release in the address.
+        asked = st.query_params.get("release")
+        st.session_state["release"] = asked if asked in options else live
+
+    def label(release: str) -> str:
+        return fmt.release_label(release) + (" · live" if release == live else "")
+
+    row = current_release()
+    caption = (
+        f"Data as of **{fmt.release_label(row['release'])}** · Outcomes: "
+        f"{fmt.OUTCOME_STATUS_LABELS.get(row.get('outcome_status'), '—')}"
+    )
+    if not at_top:
+        with st.sidebar:
+            st.selectbox("Release", options, format_func=label, key="release", help=RELEASE_HELP)
+            st.caption(caption)
+        return
+    with st.container(border=True):
+        pick, servicer_pick, info = st.columns([1, 1, 2], vertical_alignment="center")
+        pick.selectbox("Release", options, format_func=label, key="release", help=RELEASE_HELP)
+        servicer_select(servicer_pick)  # on Home the Servicer filter sits beside the release
+        info.caption(caption)
+
+
+SERVICER_KEY = "servicer"  # the sidebar's Servicer filter, kept in session state for every page
+SERVICER_HELP = "Narrows the loan pages to one servicer. Pages marked as covering all servicers ignore it."
+
+
+def servicer() -> str | None:
+    """The servicer the sidebar filter names, or None for all servicers."""
+    return st.session_state.get(SERVICER_KEY)
+
+
+def servicer_select(where: Any) -> None:
+    """The Servicer selectbox, drawn in ``where`` (a sidebar or a column). Its choices are the servicers at
+    the selected release; a servicer that is not in them (another release) goes back to All servicers."""
+    rel = st.session_state.get("release")
+    if not rel:
+        return
+    groups = fetch(client().portfolio_summary, rel, "servicer")["groups"]
+    options = sorted(g["group"] for g in groups)
+    if servicer() not in [None, *options]:
+        st.session_state[SERVICER_KEY] = None
+    where.selectbox(
+        "Servicer",
+        [None, *options],
+        format_func=lambda s: "All servicers" if s is None else s,
+        key=SERVICER_KEY,
+        help=SERVICER_HELP,
+    )
+
+
+def servicer_bar() -> None:
+    """The Servicer filter in the sidebar, on every page but Home (where release_bar draws it beside the
+    release)."""
     with st.sidebar:
-        try:
-            releases = _releases()
-        except (APIError, httpx.HTTPError):
-            releases = []
-            st.warning("Releases unavailable: the API is not responding.")
-        st.session_state["_release_rows"] = {r["release"]: r for r in releases}
-        if releases:
-            options = [r["release"] for r in releases]
-            live = next((r["release"] for r in releases if r.get("is_live")), options[0])
-            if st.session_state.get("release") not in options:
-                # A new tab opened from a loan link names its release in the address.
-                asked = st.query_params.get("release")
-                st.session_state["release"] = asked if asked in options else live
+        servicer_select(st)
 
-            def label(release: str) -> str:
-                return fmt.release_label(release) + (" · live" if release == live else "")
 
-            st.selectbox("Release", options, format_func=label, key="release")
-            row = current_release()
-            st.caption(
-                f"Data as of **{fmt.release_label(row['release'])}** · Outcomes: "
-                f"{fmt.OUTCOME_STATUS_LABELS.get(row.get('outcome_status'), '—')}"
-            )
+def group_choices(groups: dict[str, str], key: str) -> list[str]:
+    """The keys of a group-by picker. Grouping by servicer is offered only with All servicers selected:
+    a single servicer has one group. A pick that is no longer offered is dropped, so the picker falls back
+    to its first choice."""
+    choices = [g for g in groups if not (g == "servicer" and servicer())]
+    if st.session_state.get(key) not in choices:
+        st.session_state.pop(key, None)
+    return choices
 
-        with st.form("find_loan", clear_on_submit=True, border=False):
-            loan_id = st.text_input("Find a loan (any loan, on the list or not)", placeholder="Loan ID")
-            if st.form_submit_button("Open", icon=":material/search:") and loan_id.strip():
-                open_loan(loan_id.strip())
 
+def not_by_servicer() -> None:
+    """Say, on a page the servicer filter does not reach, that it covers every servicer."""
+    if servicer():
+        st.info(
+            f"This page covers all servicers, so the Servicer filter ({servicer()}) does not apply here.",
+            icon=":material/info:",
+        )
+
+
+def sidebar() -> None:
+    """The reviewer, rendered once by Home.py for every page."""
+    with st.sidebar:
         st.caption(f"Reviewing as {analyst_email()}")
         if not signed_in_email():  # a picked reviewer; a signed-in user has no switch
             st.button("Switch reviewer", on_click=_switch_reviewer, icon=":material/swap_horiz:")
@@ -241,6 +364,14 @@ def require_release() -> dict:
     if row is None:
         api_down()
     return row
+
+
+AI_NOTE = "AI can make mistakes. Check an answer against the loan data and its sources before you rely on it."
+
+
+def ai_note() -> None:
+    """The general warning under every AI agent's output: small and quiet, but always there."""
+    st.caption(AI_NOTE, help="The Portfolio Analyst and the Risk Explainer are AI agents.")
 
 
 def open_loan(loan_id: str) -> None:
@@ -290,6 +421,7 @@ def _save_review(loan_id: str, release: str, decision: str, analyst: str, note: 
     """POST the decision; the saved review, or None after showing why it was not saved."""
     try:
         saved = fetch(client().review, loan_id, release, decision, analyst, note.strip() or None)
+        _read.clear()  # the queue, the list and the reviews changed: the next read goes to the API
     except APIError as exc:
         if exc.status == 409:
             st.warning(

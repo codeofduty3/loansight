@@ -13,6 +13,7 @@ st.caption(
     "Every loan an analyst reviewed: the decision, who made it and when, the loan's tier and "
     "probability then and at the live release, and whether it has defaulted since."
 )
+ui.not_by_servicer()
 
 DECISIONS = {"confirm": "Confirmed", "dismiss": "Dismissed", "all": "All decisions"}
 releases = list((st.session_state.get("_release_rows") or {}).keys())

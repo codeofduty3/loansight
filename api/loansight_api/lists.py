@@ -25,7 +25,14 @@ from loansight_api.models import (
 )
 from loansight_common.labels import add_months
 from loansight_common.releases import parse_release, previous_release
-from loansight_common.schemas import FROM_STATUSES, SERVING_TABLES, TIERS, TO_STATUSES, ColType
+from loansight_common.schemas import (
+    FROM_STATUSES,
+    SERVICER_NOT_REPORTED,
+    SERVING_TABLES,
+    TIERS,
+    TO_STATUSES,
+    ColType,
+)
 
 WATCHLIST = SERVING_TABLES["watchlist"].name
 LISTED_LOANS = SERVING_TABLES["listed_loans"]
@@ -49,6 +56,9 @@ GROUPS: dict[str, tuple[str, str | None, str | None]] = {
     "channel": ("l.channel", None, "channel"),
     "purpose": ("l.loan_purpose", None, "loan_purpose"),
     "msa": ("l.msa", "msa", None),
+    # The servicer Fannie Mae reports (field 6); a blank one groups as SERVICER_NOT_REPORTED, as
+    # portfolio_summary does. Only /portfolio/summary takes it: /watchlist/summary's enum omits it.
+    "servicer": (f"coalesce(l.servicer, '{SERVICER_NOT_REPORTED}')", "servicer", None),
 }
 CSV_COLUMNS = (
     *(name for name in WatchlistRow.model_fields if name not in ("top_drivers", "outcome")),
@@ -70,6 +80,7 @@ class ListFilters:
     change: str | None = None
     from_status: str | None = None
     loan_id: str | None = None
+    servicer: str | None = None
 
     def sql(self) -> tuple[str, list[Any]]:
         """`` AND ...`` clauses for the filters that are set, and their parameters."""
@@ -81,6 +92,7 @@ class ListFilters:
             "msa": "l.msa",
             "change": "w.change_since_previous",
             "loan_id": "w.loan_id",
+            "servicer": f"coalesce(l.servicer, '{SERVICER_NOT_REPORTED}')",
         }
         clauses, params = [], []
         for f in fields(self):
@@ -210,15 +222,18 @@ def watchlist_csv(rows: list[WatchlistRow]) -> str:
     return buf.getvalue()
 
 
-def _list_counts(cur: Any, expr: str, release: str) -> dict[str, dict[str, Any]]:
-    """Per group of the release's list: on_list, by_tier, new_this_release, defaulted."""
+def _list_counts(cur: Any, expr: str, release: str, servicer: str | None = None) -> dict[str, dict[str, Any]]:
+    """Per group of the release's list: on_list, by_tier, new_this_release, defaulted. ``servicer``
+    keeps only the loans of one servicer."""
     tiers = ", ".join(f"count(*) FILTER (w.tier = {t})" for t in TIERS)
+    clause = "" if servicer is None else f" AND {GROUPS['servicer'][0]} = ?"
+    params = [parse_release(release), *([] if servicer is None else [servicer])]
     out = {}
     for group, on_list, new, defaulted, *by_tier in cur.execute(
         f"""SELECT {expr}, count(*), count(*) FILTER (w.change_since_previous = 'new'),
                    count(*) FILTER (l.default_next_12m), {tiers}
-            FROM {LIST_FROM} WHERE w.release_month = ? GROUP BY 1""",  # noqa: S608
-        [parse_release(release)],
+            FROM {LIST_FROM} WHERE w.release_month = ?{clause} GROUP BY 1""",  # noqa: S608
+        params,
     ).fetchall():
         out[str(group)] = {
             "on_list": on_list,
@@ -229,12 +244,14 @@ def _list_counts(cur: Any, expr: str, release: str) -> dict[str, dict[str, Any]]
     return out
 
 
-def _active(cur: Any, expr: str, release: str) -> dict[str, int]:
+def _active(cur: Any, expr: str, release: str, servicer: str | None = None) -> dict[str, int]:
+    clause = "" if servicer is None else " AND servicer = ?"
+    params = [parse_release(release), *([] if servicer is None else [servicer])]
     return {
         str(group): int(n)
         for group, n in cur.execute(
-            f"SELECT {expr}, sum(active_loans) FROM {PORTFOLIO} WHERE release_month = ? GROUP BY 1",  # noqa: S608
-            [parse_release(release)],
+            f"SELECT {expr}, sum(active_loans) FROM {PORTFOLIO} WHERE release_month = ?{clause} GROUP BY 1",  # noqa: S608
+            params,
         ).fetchall()
     }
 
@@ -244,18 +261,24 @@ def _share(on_list: int, active: int | None) -> float | None:
 
 
 def read_summary(
-    cur: Any, release: str, live_release: str, served: list[str], group_by: str
+    cur: Any,
+    release: str,
+    live_release: str,
+    served: list[str],
+    group_by: str,
+    servicer: str | None = None,
 ) -> WatchlistSummary:
     """One row per group, highest share on the list first (most loans on the list first when the
-    serving file has no active-loan counts for the grouping)."""
+    serving file has no active-loan counts for the grouping). ``servicer`` narrows every group, and
+    the previous release's comparison, to one servicer's loans."""
     list_expr, portfolio_expr, code_field = GROUPS[group_by]
-    now = _list_counts(cur, list_expr, release)
-    active = _active(cur, portfolio_expr, release) if portfolio_expr else {}
+    now = _list_counts(cur, list_expr, release, servicer)
+    active = _active(cur, portfolio_expr, release, servicer) if portfolio_expr else {}
     prev, prev_active = {}, {}
     previous = previous_release(release)
     if portfolio_expr and previous in served:
-        prev = _list_counts(cur, list_expr, previous)
-        prev_active = _active(cur, portfolio_expr, previous)
+        prev = _list_counts(cur, list_expr, previous, servicer)
+        prev_active = _active(cur, portfolio_expr, previous, servicer)
     labels = code_labels(cur).get(code_field, {}) if code_field else {}
     empty = {"on_list": 0, "new": 0, "defaulted": 0, "by_tier": {str(t): 0 for t in TIERS}}
 
@@ -284,12 +307,15 @@ def read_summary(
     return WatchlistSummary(release=release, group_by=group_by, groups=groups)
 
 
-def read_movement(cur: Any, release: str) -> Movement:
-    """``list_movement`` for the release, in status order. The previous release is the quarter before,
-    whether or not the serving file serves it."""
+def read_movement(cur: Any, release: str, servicer: str | None = None) -> Movement:
+    """``list_movement`` for the release, in status order, added up over servicers unless ``servicer``
+    keeps one. The previous release is the quarter before, whether or not the serving file serves it."""
+    clause = "" if servicer is None else " AND servicer = ?"
+    params = [parse_release(release), *([] if servicer is None else [servicer])]
     rows = cur.execute(
-        f"SELECT from_status, to_status, loans, upb FROM {MOVEMENT} WHERE release_month = ?",  # noqa: S608
-        [parse_release(release)],
+        f"""SELECT from_status, to_status, sum(loans), sum(upb) FROM {MOVEMENT}
+            WHERE release_month = ?{clause} GROUP BY 1, 2""",  # noqa: S608
+        params,
     ).fetchall()
     rows.sort(key=lambda r: (FROM_STATUSES.index(r[0]), TO_STATUSES.index(r[1])))
     return Movement(

@@ -10,6 +10,8 @@ release = ui.require_release()
 rel = release["release"]
 c = ui.client()
 HISTORY = "ask_history"  # [{"question", "release", "reply"}], oldest first
+MAX_TURNS = 5  # AskRequest.history takes at most this many earlier turns
+MAX_ANSWER_CHARS = 4000  # AskTurn.answer
 SUGGESTIONS = (
     "How many loans moved to tier 1 since the last release?",
     "Default rate by acquisition year at the latest complete release",
@@ -22,14 +24,37 @@ st.caption(
     'flagged?" goes to the Risk Explainer. Anything else is politely refused. Answers use only '
     "numbers the query returned."
 )
+ui.not_by_servicer()
+ui.ai_note()
 history: list[dict] = st.session_state.setdefault(HISTORY, [])
 
 
+def usable(entries: list[dict]) -> list[dict]:
+    """The turns that are part of the conversation: a refusal carries no data, so it is left out."""
+    return [e for e in entries if e["reply"].get("status") != "refused"]
+
+
+def conversation(entries: list[dict]) -> list[dict]:
+    """The earlier turns the API takes with a question: the latest usable ones, at most MAX_TURNS."""
+    turns = [
+        {
+            "question": e["question"],
+            "answer": (e["reply"].get("answer") or "")[:MAX_ANSWER_CHARS],
+            "release": e["release"],
+            "status": e["reply"].get("status"),
+        }
+        for e in usable(entries)
+    ]
+    return turns[-MAX_TURNS:]
+
+
 def ask(question: str, confirm_token: str | None = None, replace: int | None = None) -> None:
-    """Send a question (or a confirmed one) and keep the reply in the conversation."""
-    with st.spinner("Working… (usually under 10 seconds)"):
+    """Send a question (or a confirmed one) and keep the reply in the conversation. The earlier turns go
+    with it, so a follow-up can refer to them; a confirmed question's own turn is not sent."""
+    earlier = conversation(history if replace is None else history[:replace])
+    with st.spinner("Working…"):
         try:
-            reply = ui.fetch(c.ask, question, rel, confirm_token)
+            reply = ui.fetch(c.ask, question, rel, confirm_token, earlier)
         except APIError as exc:
             reply = {"status": "error", "answer": f"The question was not accepted: {exc.detail}"}
     entry = {"question": question, "release": rel, "reply": reply}
@@ -68,6 +93,8 @@ def show_reply(n: int, entry: dict) -> None:
         label = "SQL used" if status != "error" else "Last SQL tried"
         with st.expander(label, expanded=status == "error"):
             st.code(reply["sql"], language="sql")
+    ui.tool_calls(reply.get("tool_calls"))
+    st.caption(reports.answer_footer(reply))
     if not frame.empty:
         st.download_button(
             "Download rows (CSV)",
@@ -101,6 +128,11 @@ picked = None
 for col, suggestion in zip(st.columns(len(SUGGESTIONS)), SUGGESTIONS, strict=True):
     if col.button(suggestion, key=f"ask_suggest_{SUGGESTIONS.index(suggestion)}", width="stretch"):
         picked = suggestion
+if len(usable(history)) > MAX_TURNS:
+    st.caption(
+        f"Follow-ups use the last {MAX_TURNS} answers. Earlier ones are not sent, so refer to the "
+        "loans or states again if you need them."
+    )
 if history and st.button("Clear the conversation", key="ask_clear", icon=":material/delete_sweep:"):
     history.clear()
     st.rerun()

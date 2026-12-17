@@ -163,6 +163,8 @@ class FakeClient:
             rows = [r for r in rows if r["change_since_previous"] == filters["change"]]
         if filters.get("loan_id"):
             rows = [r for r in rows if r["loan_id"] == filters["loan_id"]]
+        if filters.get("servicer"):
+            rows = [r for r in rows if r.get("servicer", "Big Bank, N.A.") == filters["servicer"]]
         queued = {r["loan_id"] for t in (1, 2, 3, 4) for r in self._queue(release, t)}
         items = [{**r, "in_review_queue": r["loan_id"] in queued} for r in rows]
         return {
@@ -179,19 +181,30 @@ class FakeClient:
         items = self.watchlist(release, **filters)["items"]
         return "loan_id,tier\n" + "".join(f"{r['loan_id']},{r['tier']}\n" for r in items)
 
-    def watchlist_summary(self, release: str | None, group_by: str) -> dict:
-        self._log("watchlist_summary", release=release, group_by=group_by)
+    def watchlist_summary(self, release: str | None, group_by: str, servicer: str | None = None) -> dict:
+        self._log("watchlist_summary", release=release, group_by=group_by, servicer=servicer)
         release = self._release(release)
+        values = {
+            "state": [(s, s, None) for s in STATES],
+            "servicer": [("Big Bank, N.A.", "servicer", None), ("Other Servicer", "servicer", None)],
+            "channel": [("R", "channel", "Retail"), ("C", "channel", "Correspondent")],
+            "msa": [("31080", "msa", None), ("12060", "msa", None)],
+        }[group_by]
         groups = []
-        for state in STATES:
-            rows = [r for r in self.rows[release] if r["state"] == state]
+        default = {"servicer": "Big Bank, N.A.", "channel": "R", "msa": "31080"}
+        for group, _field, label in values:
+            key = "state" if group_by == "state" else group_by
+            rows = [r for r in self.rows[release] if r.get(key, default.get(key)) == group]
+            if servicer:
+                rows = [r for r in rows if r.get("servicer", "Big Bank, N.A.") == servicer]
             groups.append(
                 {
-                    "group": state,
-                    "active_loans": 1000,
+                    "group": group,
+                    "label": label,
+                    "active_loans": 1000 if group_by in ("state", "acq_year") else None,
                     "on_list": len(rows),
-                    "share_on_list": len(rows) / 1000,
-                    "share_change_points": 0.1,
+                    "share_on_list": len(rows) / 1000 if group_by == "state" else None,
+                    "share_change_points": 0.1 if group_by == "state" else None,
                     "by_tier": {str(t): sum(r["tier"] == t for r in rows) for t in (1, 2, 3, 4)},
                     "new_this_release": sum(r["change_since_previous"] == "new" for r in rows),
                     "default_rate": None,
@@ -199,8 +212,8 @@ class FakeClient:
             )
         return {"release": release, "group_by": group_by, "groups": groups}
 
-    def watchlist_movement(self, release: str | None = None) -> dict:
-        self._log("watchlist_movement", release=release)
+    def watchlist_movement(self, release: str | None = None, servicer: str | None = None) -> dict:
+        self._log("watchlist_movement", release=release, servicer=servicer)
         return {
             "release": self._release(release),
             "previous_release": "2026-03",
@@ -211,8 +224,10 @@ class FakeClient:
             ],
         }
 
-    def review_queue(self, release: str | None = None, tier: int | None = None) -> dict:
-        self._log("review_queue", release=release, tier=tier)
+    def review_queue(
+        self, release: str | None = None, tier: int | None = None, servicer: str | None = None
+    ) -> dict:
+        self._log("review_queue", release=release, tier=tier, servicer=servicer)
         release = self._release(release)
         tiers = []
         for t in [tier] if tier else (1, 2, 3, 4):
@@ -378,12 +393,24 @@ class FakeClient:
         self._log("explain", loan_id=loan_id, release=release)
         return {
             "status": "fallback",
+            "release": "2026-06",
+            "data_version": "a1b2c3d4e5f6789012ab",
             "confidence": "low",
             "grounded": None,
             "fallback_used": True,
             "answer": "Template explanation.",
             "explanation": {"narrative": f"Loan {loan_id} is 60 days late now.", "template": True},
             "citations": [],
+            "tool_calls": [
+                {"tool": "get_loan", "args": {"loan_id": loan_id}, "ok": True, "latency_ms": 9.4},
+                {
+                    "tool": "search_guidance",
+                    "args": {"query": "60 days late", "k": 3},
+                    "ok": False,
+                    "error_code": "rag_unavailable",
+                    "latency_ms": 0.3,
+                },
+            ],
         }
 
     def portfolio_summary(
@@ -392,15 +419,30 @@ class FakeClient:
         group_by: str = "acq_year",
         acq_year: int | None = None,
         state: str | None = None,
+        servicer: str | None = None,
     ) -> dict:
-        self._log("portfolio_summary", release=release, group_by=group_by, acq_year=acq_year, state=state)
+        self._log(
+            "portfolio_summary",
+            release=release,
+            group_by=group_by,
+            acq_year=acq_year,
+            state=state,
+            servicer=servicer,
+        )
         release = self._release(release)
         known = OUTCOMES[release] != "unknown"
-        names = {"acq_year": [str(y) for y in YEARS], "state": list(STATES), "msa": ["19100", "26420"]}
+        names = {
+            "acq_year": [str(y) for y in YEARS],
+            "state": list(STATES),
+            "msa": ["19100", "26420"],
+            "servicer": ["Big Bank, N.A.", "Mortgage Servicing LLC"],
+        }
         if group_by == "acq_year" and acq_year:
             names["acq_year"] = [str(acq_year)]
         if group_by == "state" and state:
             names["state"] = [state]
+        if servicer:
+            names["servicer"] = [s for s in names["servicer"] if s == servicer]
 
         def row(group: str, k: int, n: int) -> dict:
             defaults = 10 + k if known else None
@@ -425,7 +467,7 @@ class FakeClient:
         self._log("fairness", release=release, group_type=group_type)
         release = self._release(release)
         complete = OUTCOMES[release] == "complete"
-        values = list(STATES) if group_type == "state" else list(BANDS)
+        values = list(STATES)
         rows = []
         for scope, flagged in (("list", 50), ("queue", 10)):
             for k, value in enumerate(values):
@@ -498,8 +540,16 @@ class FakeClient:
             raise APIError(404, "Not Found")
         return self.queue_results_body
 
-    def ask(self, question: str, release: str | None = None, confirm_token: str | None = None) -> dict:
-        self._log("ask", question=question, release=release, confirm_token=confirm_token)
+    def ask(
+        self,
+        question: str,
+        release: str | None = None,
+        confirm_token: str | None = None,
+        history: list[dict] | None = None,
+    ) -> dict:
+        self._log(
+            "ask", question=question, release=release, confirm_token=confirm_token, history=history or []
+        )
         release = self._release(release)
         base = {
             "trace_id": f"t{len(self.calls)}",
@@ -533,6 +583,15 @@ class FakeClient:
                 "grounded": True,
                 "confidence": "high",
                 "answer": f"Loan {lid} is 60 days late now.",
+                "tool_calls": [
+                    {"tool": "get_loan", "args": {"loan_id": lid}, "ok": True, "latency_ms": 9.1},
+                    {
+                        "tool": "search_guidance",
+                        "args": {"query": "60 days late, workout options", "k": 3},
+                        "ok": True,
+                        "latency_ms": 22.4,
+                    },
+                ],
                 "explanation": {
                     "loan_id": lid,
                     "release": release,
@@ -561,6 +620,13 @@ class FakeClient:
                 "estimated_rows": 2_400_000,
                 "confirm_token": "tok-1",
             }
+        if text == "which ones?" and not history:  # too vague: the agent asks back
+            return {
+                **base,
+                "status": "needs_clarification",
+                "route": "analyst",
+                "answer": "Which loans: the whole list, or one tier?",
+            }
         if "broken" in text:
             return {
                 **base,
@@ -573,6 +639,14 @@ class FakeClient:
             **base,
             "status": "answered",
             "route": "analyst",
+            "tool_calls": [
+                {
+                    "tool": "run_sql",
+                    "args": {"sql": "SELECT property_state, count(*) FROM listed_loans GROUP BY 1"},
+                    "ok": True,
+                    "latency_ms": 41.7,
+                },
+            ],
             "grounded": True,
             "confidence": "medium",
             "needs_review": "review" in text,

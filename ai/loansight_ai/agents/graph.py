@@ -39,7 +39,8 @@ from loansight_ai.config import Settings
 from loansight_ai.guardrails.input_guard import check_input
 from loansight_ai.guardrails.output_guard import check_output
 from loansight_ai.llm.gateway import LLMClient, LLMUnavailable
-from loansight_ai.responses import Citation, Driver, FlagExplanation
+from loansight_ai.mcp_server.comparison import display
+from loansight_ai.responses import Citation, Driver, DriverExplanation, FlagExplanation
 from loansight_ai.schemas import Narrative, RiskExplanation, RouteDecision, SQLPlan
 from loansight_common.labels import OUTCOME_WINDOW_MONTHS
 from loansight_common.schemas import ServingPointer
@@ -48,9 +49,12 @@ log = logging.getLogger(__name__)
 
 MAX_SQL_ATTEMPTS = 3
 MAX_REWRITES = 1
+# Clarifying questions the analyst may ask in a row; after that it answers with its defaults
+MAX_CLARIFICATIONS = 2
 # Facts the prompts state (default definition); the narrator may repeat them, so they count as evidence.
 DOMAIN_FACTS = f"{OUTCOME_WINDOW_MONTHS}-month default window; 90+ days delinquent"
 LOAN_ID_RE = re.compile(r"\b\d{12}\b")
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
 # Agent names logged with every LLM call (llm_calls.agent)
 ROUTER, ANALYST, EXPLAINER = "router", "portfolio_analyst", "risk_explainer"
 # Loan facts shown to the explainer LLM and used as grounding evidence
@@ -112,10 +116,24 @@ DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
 }
 
 
+def _multi_sentence_problems(explanations: list[DriverExplanation]) -> list[str]:
+    """A driver's explanation is one plain sentence. The tier item is exempt: it explains the payment
+    record."""
+    out = []
+    for item in explanations:
+        if item.feature == "tier":
+            continue
+        parts = [p for p in SENTENCE_BREAK.split(item.explanation.strip()) if p]
+        if len(parts) > 1:
+            out.append(f"the explanation of {item.feature} has {len(parts)} sentences; write one")
+    return out
+
+
 class AgentState(TypedDict, total=False):
     trace_id: str
     entry: Literal["ask", "explain"]
     question: str
+    history: list[dict]  # earlier turns of the conversation: question, answer, release (oldest first)
     next: str
     status: str
     route: str
@@ -150,6 +168,16 @@ def _warn(state: AgentState, msg: str) -> list[str]:
     return [*state.get("warnings", []), msg]
 
 
+def _clarifications_in_a_row(history: list[dict]) -> int:
+    """How many of the latest earlier turns were clarifying questions, without an answer in between."""
+    n = 0
+    for turn in reversed(history):
+        if turn.get("status") != "needs_clarification":
+            break
+        n += 1
+    return n
+
+
 def _pct(x: float | None) -> str:
     return "n/a" if x is None else f"{100 * x:.1f}%"
 
@@ -165,12 +193,18 @@ class LoanSightAgents:
 
     # ================================================================== public API
     async def ask(
-        self, question: str, trace_id: str, release: str | None = None, confirmed: bool = False
+        self,
+        question: str,
+        trace_id: str,
+        release: str | None = None,
+        confirmed: bool = False,
+        history: list[dict] | None = None,
     ) -> AgentState:
         return await self.graph.ainvoke(
             {
                 "entry": "ask",
                 "question": question,
+                "history": history or [],
                 "release": release,
                 "confirmed": confirmed,
                 "trace_id": trace_id,
@@ -226,7 +260,7 @@ class LoanSightAgents:
             d = await self.llm.complete_json(
                 "llm-small",
                 prompts.ROUTER_SYSTEM,
-                q,
+                prompts.router_user(q, state.get("history")),
                 RouteDecision,
                 agent=ROUTER,
                 node="route",
@@ -286,11 +320,14 @@ class LoanSightAgents:
                 "status": "answered",
                 "answer": f"Release {release} is not served; served releases: {', '.join(served)}.",
             }
+        can_ask = _clarifications_in_a_row(state.get("history") or []) < MAX_CLARIFICATIONS
         try:
             plan = await self.llm.complete_json(
                 "llm-large",
                 prompts.analyst_system(schema, release),
-                prompts.analyst_user(state["question"], state.get("sql_failures")),
+                prompts.analyst_user(
+                    state["question"], state.get("sql_failures"), state.get("history"), can_ask=can_ask
+                ),
                 SQLPlan,
                 agent=ANALYST,
                 node="plan_sql",
@@ -305,6 +342,15 @@ class LoanSightAgents:
                 "answer": "The language model is unavailable right now, so I couldn't translate the question "
                 "into a query. Please retry shortly or use the portfolio dashboard.",
                 "warnings": _warn(state, str(e)),
+            }
+        if plan.clarifying_question and can_ask:  # too vague to query: ask, run nothing
+            return {
+                "next": END,
+                "status": "needs_clarification",
+                "fallback_used": False,
+                "release": release,
+                "data_version": data_version,
+                "answer": plan.clarifying_question,
             }
         return {"next": "run_sql", "release": release, "sql_result": {"pending_sql": plan.sql}}
 
@@ -453,9 +499,9 @@ class LoanSightAgents:
             "rank_in_tier": listing.get("rank_in_tier"),
             "order_source": listing.get("order_source"),
             "reason": listing.get("reason"),
-            "tier_reason": loan.get("tier_reason"),
+            "tier_reason": _tier_reason(loan),
             "pd_calibrated": loan.get("pd_calibrated"),
-            "drivers": res["drivers"],
+            "drivers": [_with_note(d) for d in res["drivers"]],
         }
         code_text = res.get("code_text", {})
         facts = {k: (f"{code_text[k]} ({loan[k]})" if k in code_text else loan.get(k)) for k in LOAN_FACTS}
@@ -545,7 +591,8 @@ class LoanSightAgents:
         ]
         cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
-        if chk.ok:
+        problems = [*chk.problems, *_multi_sentence_problems(ex.driver_explanations)]
+        if not problems:
             return {
                 "next": END,
                 "status": "answered",
@@ -557,10 +604,10 @@ class LoanSightAgents:
         if state.get("explain_rewrites", 0) < MAX_REWRITES:
             return {
                 "next": "explain",
-                "explain_problems": chk.problems,
+                "explain_problems": problems,
                 "explain_rewrites": state.get("explain_rewrites", 0) + 1,
             }
-        return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(chk.problems))}
+        return {**self._template_explanation(state), "warnings": _warn(state, "; ".join(problems))}
 
     def _template_explanation(self, state: AgentState) -> AgentState:
         """Built only from the loan's facts in the serving file (proposal 5.5): the rule and tier, its place
@@ -579,14 +626,8 @@ class LoanSightAgents:
                 f" Its estimated {OUTCOME_WINDOW_MONTHS}-month probability of default is "
                 f"{_pct(fl['pd_calibrated'])}."
             )
-            for d in fl["drivers"][:3]:
-                verb = "raises" if d["direction"] == "increases_risk" else "lowers"
-                drivers.append(
-                    {
-                        "feature": d["feature"],
-                        "explanation": f"{d['label']} {verb} the estimated probability of default.",
-                    }
-                )
+            for i, d in enumerate(fl["drivers"][:3]):
+                drivers.append({"feature": d["feature"], "explanation": _driver_sentence(i, d)})
         return {
             "next": END,
             "status": "fallback",
@@ -597,7 +638,7 @@ class LoanSightAgents:
                 "narrative": narrative,
                 "driver_explanations": drivers,
                 "caveats": "Template explanation: the narrative generator was unavailable or failed "
-                "validation.",
+                "validation. " + BASELINE,
             },
             "answer": narrative,
         }
@@ -666,6 +707,91 @@ def flag_explanation(state: AgentState) -> FlagExplanation:
         caveats=ex.get("caveats"),
         template=state["template"],
     )
+
+
+_FIRST_DRIVER = {
+    "increases_risk": (
+        "The largest push is {label}{place}, which raises the estimated probability of default."
+    ),
+    "decreases_risk": (
+        "The largest offset is {label}{place}, which lowers the estimated probability of default."
+    ),
+}
+_LATER_DRIVER = {
+    "increases_risk": "{label}{place} also raises it.",
+    "decreases_risk": "{label}{place} pulls it down.",
+}
+
+
+BASELINE = (
+    "Each weight compares this loan with the average loan in the model's training data, so raises and "
+    "lowers are relative to that average."
+)
+
+
+def _tier_reason(loan: dict) -> str | None:
+    """The tier 1 reason in months, as the loan record has them. The stored text counts days as months x 30,
+    so it reads "480 days late now" for a loan that is 16 months behind."""
+    if loan.get("tier") != 1 or loan.get("months_delinquent_now") is None:
+        return loan.get("tier_reason")
+    m = int(loan["months_delinquent_now"])
+    text = f"{m} month{'' if m == 1 else 's'} behind now (60 or more days late)"
+    if loan.get("in_forbearance_now"):
+        text += ", in forbearance now"
+    return text
+
+
+def _with_note(d: dict) -> dict:
+    """The driver with a plain note where its value does not mean what its label says.
+
+    The model's months_delinquent_now term is 1 only when a loan is exactly 60 days (2 months) late, so
+    every other loan gets the same standardized value from it, whatever its delinquency."""
+    if d["feature"] != "months_delinquent_now" or d.get("value") is None:
+        return d
+    if int(d["value"]) == 2:
+        note = "This is the 60-day point the model measures, so the weight applies."
+    else:
+        note = (
+            f"The model only separates loans exactly 60 days late from the rest, so {int(d['value'])} months "
+            "behind carries the same weight as any other loan not at that point; the weight does not grow "
+            "with how far behind the loan is."
+        )
+    return {**d, "note": note}
+
+
+_POSITION_WORDS = {"below_typical": "below", "above_typical": "above", "within_typical": "within"}
+
+
+def _odds_phrase(pct: int) -> str:
+    """The change in the odds of default, in words and a whole percent, from the code's own number."""
+    if abs(pct) < 1:
+        return "leaves the odds of default about unchanged against a loan at the model's average"
+    verb = "raises" if pct > 0 else "reduces"
+    return f"{verb} the odds of default by {abs(pct)}% against a loan at the model's average"
+
+
+def _place(d: dict) -> str:
+    """The driver's value against the typical range of the list, and the change its weight makes to the
+    odds of default, in a parenthesis after the label. The typical range is left out when the list has no
+    typical value for the feature."""
+    parts = []
+    typical, where = d.get("typical"), _POSITION_WORDS.get(d.get("position") or "")
+    if typical and where:
+        feature = d["feature"]
+        parts.append(
+            f"{where} the typical range of loans on the list: median {display(feature, typical['median'])}, "
+            f"middle half {display(feature, typical['p25'])} to {display(feature, typical['p75'])}"
+        )
+    if d.get("odds_change_pct") is not None:
+        parts.append(_odds_phrase(d["odds_change_pct"]))
+    return f" ({'; '.join(parts)})" if parts else ""
+
+
+def _driver_sentence(rank: int, d: dict) -> str:
+    """One sentence per driver, worded by its rank and direction so the list does not repeat itself."""
+    table = _FIRST_DRIVER if rank == 0 else _LATER_DRIVER
+    sentence = table[d["direction"]].format(label=d["label"], place=_place(d))
+    return f"{sentence} {d['note']}" if d.get("note") else sentence
 
 
 def citations(state: AgentState) -> list[Citation]:

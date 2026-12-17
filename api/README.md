@@ -6,7 +6,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 
 | Issue | What | State |
 |---|---|---|
-| P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
+| P1 | `/health` dependency checks, reading the serving pointer and switching release, `/releases`, `/model/registry` | Built |
 | U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | U2 | `/model/queue-results`: defaults in each tier's first 50 by the order used, the r2 rule order and the model, per release with complete outcomes ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec. The SQLite file is copied to S3 after each review and nightly, and restored at startup ([Backups and restore](../docs/operations.md#backups-and-restore)). Every read endpoint has p95 under 1 s on the fixture ([Latency](#latency)) |
@@ -28,7 +28,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | Module | What it holds |
 |---|---|
 | `main.py` | The app, its routes, and the startup task that refreshes the serving file |
-| `serving.py` | `ServingState`: reads `serving/current.json`, fetches and checks the file it names, swaps it in |
+| `serving.py` | `ServingState`: reads the environment's serving pointer, fetches and checks the file it names, swaps it in |
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
 | `design_check.py` | What `/model/design-check` returns: the `design_check` rows and the rule-0 verdicts recomputed from them |
 | `queue_results.py` | What `/model/queue-results` returns: each tier's first-50 defaults by three orders, from `watchlist` and `listed_loans` |
@@ -47,15 +47,17 @@ docker build -f api/Dockerfile -t loansight-api .
 
 ## Release switching
 
-The API always reads one serving file, the one `serving/current.json` names. It switches to a new release without a restart:
+The API always reads one serving file: the one its pointer names. Staging's pointer is `serving/staging.json`, production's `serving/production.json` (set by `LOANSIGHT_SERVING_POINTER`). It switches to a new release without a restart:
 
-1. At startup, and then every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900, so 15 minutes), a background task reads `current.json` with `ServingPointer` from `common/`.
+1. At startup, and then every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900, so 15 minutes), a background task reads its pointer with `ServingPointer` from `common/`.
 2. If `sha256` is the same as the live file's, nothing else happens.
 3. Otherwise it gets the file. A local pointer's `path` is resolved against the folder above `serving/`, as `check_serving` does. An `s3://` pointer's file is downloaded once into `LOANSIGHT_SERVING_CACHE_DIR` as `{sha256}.duckdb`; older downloads, other than the live file, are deleted.
 4. It checks the file's size and SHA-256 against the pointer, opens it read-only, and checks that `watchlist` holds exactly the `served_releases`. It builds the `/releases` list once, here.
 5. Only then does it replace the live file. A request takes the live file once, so a switch during a request can't mix two releases; the old file closes when its last request finishes.
 
-6. With an `s3://` pointer, it writes `current.json` beside the downloaded file in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
+The same steps run on `POST /serving/reload` (`X-API-Key`, operation `reloadServing`), so a new file doesn't wait for the timer: `export_serving` calls staging's API after it writes `staging.json` when the pipeline has `API_RELOAD_URL` set; `promote_serving` calls production's after it writes `production.json` (`API_RELOAD_PRODUCTION_URL`). The response says whether the file changed; a pointer that fails the checks gives 503 and the API keeps its release.
+
+6. With an `s3://` pointer, it writes `current.json` beside the downloaded file (the agents' local pointer, not the S3 one) in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
 
 If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503, and so does every endpoint that reads the serving file.
 
@@ -130,7 +132,7 @@ A release is in the response when every `listed_loans` row of the release has `o
 |---|---|
 | `group`, `label` | The group's value; for `channel` and `purpose` the code, with its text from `code_labels` in `label` (null for the other groupings) |
 | `on_list`, `by_tier`, `new_this_release` | The group's loans on the list, per tier, and those with `change_since_previous` `new` |
-| `active_loans`, `share_on_list` | `portfolio_summary.active_loans` summed over the group, and `on_list` / `active_loans`. Null for `channel` and `purpose`: `portfolio_summary` is broken down only by acquisition year, state and metro |
+| `active_loans`, `share_on_list` | `portfolio_summary.active_loans` summed over the group, and `on_list` / `active_loans`. Null for `channel` and `purpose`: `portfolio_summary` is broken down only by acquisition year, state, metro and servicer |
 | `share_change_points` | (share now − share at the quarter before) × 100; null when the serving file doesn't serve that quarter, or the share is null |
 | `default_rate` | Of the group's loans on the list, the share with `default_next_12m` true (so far while the window is open); null for the live release |
 
@@ -152,13 +154,13 @@ An analyst confirms or dismisses a loan's flag with `POST /watchlist/{loan_id}/r
 | `reviewer` | text | `X-Analyst` |
 | `decided_at` | text | UTC time, ISO 8601 |
 
-A loan's current decision for a release is its latest row; a changed decision adds a row, so every earlier one is kept. The queues are not stored. On each request, each tier's queue is its 50 loans (`QUEUE_SIZE`, `review_queue_size`) with the lowest `rank_in_tier` in the release's `watchlist` and no review for that release, so a reviewed loan leaves and the next one fills in.
+A loan's current decision for a release is its latest row; a changed decision adds a row, so every earlier one is kept. The queues are not stored. On each request, each tier's queue is its 50 loans (`QUEUE_SIZE`, `review_queue_size`) with the lowest `rank_in_tier` in the release's `watchlist` and no review for that release, so a reviewed loan leaves and the next one fills in. With `servicer`, the same rule runs over that servicer's loans only, so the queue is its own; `/watchlist`'s `in_review_queue` still refers to the unfiltered queues.
 
 | Rule | As built |
 |---|---|
 | Who can be reviewed | A loan in its tier's queue for the release, or one that already has a review for it (a changed decision); otherwise 409. No such loan in `loan_index`, or a release not served: 404 |
 | Request | `release` (`YYYY-MM`), `decision`, and an optional `reason` on either decision, up to 1,000 characters; spaces around it are dropped. A bad body or a missing or malformed `X-Analyst`: 422 |
-| `/review-queue` | Every tier, or only `tier`, with `tier_loans`, and `reviewed`, `confirmed` and `dismissed` counted from each loan's current decision. Items are `/watchlist` rows with `queue_rank` |
+| `/review-queue` | Every tier, or only `tier`, and `servicer` to keep one servicer's loans (its queues are that servicer's next 50 per tier; the counts cover only its loans), with `tier_loans`, and `reviewed`, `confirmed` and `dismissed` counted from each loan's current decision. Items are `/watchlist` rows with `queue_rank` |
 | `/reviews` | Each loan and release's current decision, newest first, 100 a page or every row with `format=csv`; `decision` (`confirm` by default, `dismiss` or `all`), `reviewed_release` and `reviewer` filter on the current decision. A malformed `reviewed_release` or `reviewer`: 422 |
 
 | Issue | As built | Why |
@@ -183,13 +185,13 @@ On the S2 fixture (2026-12-14, laptop, 20 calls each), after 20 reviews `/review
 
 Both read one release, with the same `release` rule, 404 and 422 as the list. `outcome_status` is the release's, as `/releases` gives it: `unknown` for the live release (the serving file stores `so_far` there), else `so_far` or `complete`.
 
-**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro) for each group of `group_by` (`acq_year`, `state` or `msa`), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
+**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro × servicer) for each group of `group_by` (`acq_year`, `state`, `msa` or `servicer`, the servicer Fannie Mae reports, with `Not reported` for a blank one), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
 
 | Field | From |
 |---|---|
 | `active_loans`, `total_upb`, `trouble_loans`, `loans_by_tier`, `defaults_next_12m` | Sums over the group's rows; `defaults_next_12m` is null for the live release |
 | `default_rate` | `defaults_next_12m` / `active_loans` |
-| `pd_p50`, `pd_p90`, `pd_p99` | Percentiles can't be added up, so they are computed again from the group's loans on the list (`watchlist.pd_calibrated`, with `quantile_cont` as the stored ones are); null when the group has no list loans or no model scored the release. On the S2 fixture this gives the stored values exactly for all 1,813 acquisition year × state × metro rows with list loans (checked 2026-12-14) |
+| `pd_p50`, `pd_p90`, `pd_p99` | Percentiles can't be added up, so they are computed again from the group's loans on the list (`watchlist.pd_calibrated`, with `quantile_cont` as the stored ones are); null when the group has no list loans or no model scored the release. On the S2 fixture this gives the stored values exactly for all 1,813 acquisition year × state × metro rows with list loans (checked 2026-12-14, before `servicer` joined the key; not rechecked since) |
 
 **`/fairness`** returns the release's `fairness_report` rows for one `group_type` (`hmda_minority` by default): the `list` rows, then the `queue` rows, states in code order and HMDA bands `low`, `middle`, `high`. `hmda_year` is the HMDA year of the release's band rows; it's left out if the release has none.
 
@@ -231,7 +233,7 @@ On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the AP
 
 | Setting | Default | Why |
 |---|---|---|
-| `LOANSIGHT_SERVING_POINTER` | `../tests/fixtures/serving/current.json` | The fixture, relative to `api/`, where `make api` starts. Production uses `s3://…/serving/current.json` |
+| `LOANSIGHT_SERVING_POINTER` | `../tests/fixtures/serving/current.json` | The fixture, relative to `api/`, where `make api` starts. Production uses `s3://…/serving/production.json`; staging uses `s3://…/serving/staging.json` |
 | `LOANSIGHT_SERVING_REFRESH_SECONDS` | `900` | 15 minutes, as in the design; a new release is live within one refresh |
 | `LOANSIGHT_SERVING_CACHE_DIR` | `data/serving` | Downloaded serving files, named by SHA-256 so a download is never repeated |
 | `LOANSIGHT_DUCKDB_MEMORY_LIMIT` | `512MB` | DuckDB's memory cap on the serving file's connection. Unset, DuckDB sizes its cache from the machine, not the container ([API instance memory](../docs/operations.md#api-instance-memory)) |

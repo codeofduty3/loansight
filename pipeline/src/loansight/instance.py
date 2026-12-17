@@ -56,10 +56,9 @@ PIPELINE_DAGS = (
     "daily_run",
     "fannie_backfill",
     "fannie_release",
-    "gold_marts",
     "hmda_bronze",
+    "promote_serving",
     "risk_backfill",
-    "train_stack",
 )
 
 # The long runs that stop the instance themselves when they end. daily_run's

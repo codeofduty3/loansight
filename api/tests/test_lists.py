@@ -22,6 +22,7 @@ def _details(con) -> None:
                                   THEN 'CA' ELSE 'TX' END,
             acquisition_quarter = '2019Q1',
             channel = CASE WHEN tier = 1 THEN 'R' ELSE 'C' END,
+            servicer = CASE WHEN tier = 1 THEN 'Big Bank, N.A.' ELSE 'Other Servicer' END,
             ever_late_3y = true, months_since_last_late = 2, dti = 49,
             top_drivers = [{'feature': 'dti', 'contribution': 0.5},
                            {'feature': 'channel', 'contribution': 0.1}],
@@ -37,10 +38,11 @@ def _details(con) -> None:
         "INSERT INTO code_labels VALUES ('channel', 'R', 'Retail'), ('channel', 'C', 'Correspondent')"
     )
     con.execute("""
-        INSERT INTO list_movement VALUES
-            (DATE '2025-12-01', 'tier_2', 'off_list', 1, 50.0),
-            (DATE '2025-12-01', 'tier_1', 'tier_1', 2, 200.0),
-            (DATE '2025-12-01', 'not_listed', 'tier_1', 1, 100.0)
+        INSERT INTO list_movement (release_month, from_status, to_status, servicer, loans, upb) VALUES
+            (DATE '2025-12-01', 'tier_2', 'off_list', 'Big Bank, N.A.', 1, 50.0),
+            (DATE '2025-12-01', 'tier_1', 'tier_1', 'Big Bank, N.A.', 1, 100.0),
+            (DATE '2025-12-01', 'tier_1', 'tier_1', 'Other Servicer', 1, 100.0),
+            (DATE '2025-12-01', 'not_listed', 'tier_1', 'Big Bank, N.A.', 1, 100.0)
     """)
 
 
@@ -107,6 +109,7 @@ def test_watchlist_past_release_has_outcomes(lists):
         ("change=new", ["L10"]),
         ("loan_id=L31", ["L31"]),
         ("acq_year=2020", []),
+        ("servicer=Big%20Bank%2C%20N.A.", ["L10", "L11", "L12"]),
         ("tier=1&from_status=tier_1", ["L11", "L12"]),
     ],
 )
@@ -150,6 +153,11 @@ def test_summary_by_channel_has_labels_and_no_share(lists):
     assert r["default_rate"] == pytest.approx(2 / 3)
 
 
+def test_summary_does_not_group_by_servicer(lists):
+    # Servicer groups come from /portfolio/summary; the watchlist summary's enum leaves it out.
+    assert lists.get("/watchlist/summary?group_by=servicer").status_code == 422
+
+
 def test_movement_in_status_order(lists):
     body = lists.get("/watchlist/movement").json()
     assert (body["release"], body["previous_release"]) == ("2025-12", "2025-09")
@@ -158,3 +166,28 @@ def test_movement_in_status_order(lists):
         ("tier_1", "tier_1", 2),
         ("tier_2", "off_list", 1),
     ]
+
+
+def test_movement_narrows_to_one_servicer(lists):
+    other = lists.get("/watchlist/movement?servicer=Other%20Servicer").json()
+    assert [(c["from_status"], c["to_status"], c["loans"], c["upb"]) for c in other["cells"]] == [
+        ("tier_1", "tier_1", 1, 100.0),
+    ]
+    big = lists.get("/watchlist/movement?servicer=Big%20Bank%2C%20N.A.").json()
+    assert [(c["from_status"], c["to_status"], c["loans"]) for c in big["cells"]] == [
+        ("not_listed", "tier_1", 1),
+        ("tier_1", "tier_1", 1),
+        ("tier_2", "off_list", 1),
+    ]
+    assert lists.get("/watchlist/movement?servicer=Nobody").json()["cells"] == []
+
+
+def test_summary_narrows_to_one_servicer(lists):
+    # _details: tier-1 loans are Big Bank, N.A.; tiers 2-4 are Other Servicer
+    everyone = lists.get("/watchlist/summary?group_by=state").json()["groups"]
+    big = lists.get("/watchlist/summary?group_by=state&servicer=Big%20Bank%2C%20N.A.").json()["groups"]
+    other = lists.get("/watchlist/summary?group_by=state&servicer=Other%20Servicer").json()["groups"]
+    total = lambda groups: sum(g["on_list"] for g in groups)  # noqa: E731
+    tier_1 = sum(g["by_tier"]["1"] for g in everyone)
+    assert total(big) == tier_1 > 0
+    assert total(big) + total(other) == total(everyone)

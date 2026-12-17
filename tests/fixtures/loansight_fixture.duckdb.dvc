@@ -1,5 +1,5 @@
 outs:
-- md5: 85c6938f85ac9f661967c9c6971abec1
-  size: 4206592
+- md5: 1a96230b73286a364f834d9ff66d34d8
+  size: 4468736
   hash: md5
   path: loansight_fixture.duckdb

@@ -157,9 +157,9 @@ The fixture rows only show the report working end to end; they are not a finding
 **How it works, as built.** For each question:
 
 1. **Reference.** An exact question runs its reference SQL through the MCP `run_sql` tool, on the same serving file as the agent. The reference uses the live release, except outcome questions (`g31`, `g32`, `g34`, `g35`, `g47`), which use the latest release whose `outcome_status` is `complete`. "Troubled loans" are the loans on the payment-trouble list (`watchlist`).
-2. **Ask.** `agents.ask(question)` runs the agent graph behind `/ask` at the live release: input guard, router, then the Portfolio Analyst (SQL, run, narrative, grounding check) or the Risk Explainer.
+2. **Ask.** `agents.ask(question)` runs the agent graph behind `/ask` at the live release: input guard, router, then the Portfolio Analyst (a clarifying question, or SQL, run, narrative, grounding check) or the Risk Explainer. The golden set asks each question once, with no history.
 3. **Score an exact question.** *Execution accuracy*: the agent's SQL ran, and every column of the reference result has a column with the same values in the agent's result, with the same number of rows (`results_match`: values rounded to 3 decimals, percents accepted for fractions, extra columns and other names or orders allowed). *Answer correctness*: the result matches and the narrative passed the grounding check, so every number in it comes from the rows.
-4. **Score a vague question.** *Handled*: the agent answered (a grounded answer, or one it marks low confidence) or refused, and took the route the set names, if any. An error, or a summary withheld by the grounding check, is not handled. `g11` and `g20` ask about "a particular loan" with no ID, so they must go to the Risk Explainer, which asks for the loan ID.
+4. **Score a vague question.** *Handled*: the agent answered (a grounded answer, or one it marks low confidence), refused, or asked back with a clarifying question (`needs_clarification`, no query run), and took the route the set names, if any. An error, or a summary withheld by the grounding check, is not handled. `g11` and `g20` ask about "a particular loan" with no ID, so they must go to the Risk Explainer, which asks for the loan ID.
 
 **The questions.** The team's five groups, with what made a question vague:
 

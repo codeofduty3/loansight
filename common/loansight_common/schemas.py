@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 9
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 REVIEW_QUEUE_SIZE = 50
@@ -307,7 +307,11 @@ LOAN_FLAGS = Table(
     description="The payment-trouble rules (R1–R4, R9) and tier for every snapshot row",
 )
 
-_TOP_DRIVERS_DOC = "The three largest coefficient × standardized value terms; positive raises the probability"
+_TOP_DRIVERS_DOC = (
+    "The three largest coefficient × standardized value terms among those that vary within the loan's tier "
+    "(a term the same for every loan in the tier is left out; fewer than three when the tier has fewer); "
+    "positive raises the probability"
+)
 
 LOAN_SCORES = Table(
     "loan_scores",
@@ -392,6 +396,10 @@ WATCHLIST = Table(
     ),
 )
 
+# The servicer of a loan with a blank field 6 (loan_snapshots.servicer is null): the portfolio_summary
+# value and the API's group name for it, so every loan falls in a group.
+SERVICER_NOT_REPORTED = "Not reported"
+
 LIST_MOVEMENT = Table(
     "list_movement",
     "gold",
@@ -400,10 +408,16 @@ LIST_MOVEMENT = Table(
         _col("release_month", DATE, "Release"),
         _col("from_status", STR, "Status at the previous release", values=FROM_STATUSES),
         _col("to_status", STR, "Status at this release", values=TO_STATUSES),
+        _col(
+            "servicer",
+            STR,
+            "Servicer at this release, or at the previous one for a loan that left the book; "
+            f"'{SERVICER_NOT_REPORTED}' when blank",
+        ),
         _col("loans", INT, "Number of loans"),
         _col("upb", DEC, "Their unpaid balance at the previous release, $"),
     ),
-    key=("release_month", "from_status", "to_status"),
+    key=("release_month", "from_status", "to_status", "servicer"),
     partitioned_by="release_month",
     description="How payment-trouble loans moved since the previous release",
 )
@@ -693,12 +707,17 @@ LOAN_HISTORY = Table(
 PORTFOLIO_SUMMARY = Table(
     "portfolio_summary",
     "serving",
-    "release × acquisition year × state × metro",
+    "release × acquisition year × state × metro × servicer",
     (
         _col("release_month", DATE, "Release"),
         _col("acquisition_year", INT, "Year Fannie Mae acquired the loans"),
         _col("property_state", STR, "Two-letter state code"),
         _col("msa", STR, "Metro area code (00000 if none)"),
+        _col(
+            "servicer",
+            STR,
+            f"Servicer name in the release month (field 6); '{SERVICER_NOT_REPORTED}' when blank",
+        ),
         _col("active_loans", INT, "Active loans in the group at the release"),
         _col("total_upb", DEC, "Their total unpaid balance, $"),
         _col("trouble_loans", INT, "Loans on the payment-trouble list"),
@@ -722,7 +741,7 @@ PORTFOLIO_SUMMARY = Table(
         _col("pd_p90", DEC, "90th percentile of the same", null=True),
         _col("pd_p99", DEC, "99th percentile of the same", null=True),
     ),
-    key=("release_month", "acquisition_year", "property_state", "msa"),
+    key=("release_month", "acquisition_year", "property_state", "msa", "servicer"),
     description="Pre-computed counts for the portfolio dashboard; the app sums rows for coarser views",
 )
 
@@ -788,6 +807,25 @@ QUEUE_RESULTS = Table(
     ),
 )
 
+TYPICAL_VALUES = Table(
+    "typical_values",
+    "serving",
+    "release × numeric feature of listed_loans",
+    (
+        RELEASE_MONTH,
+        _col("feature", STR, "Column of listed_loans the values describe"),
+        _col("n", INT, "Loans on the list at the release with a value for the feature (at least 2)"),
+        _col("p25", DEC, "25th percentile of the feature over those loans"),
+        _col("median", DEC, "Median of the feature over those loans"),
+        _col("p75", DEC, "75th percentile of the feature over those loans"),
+    ),
+    key=("release_month", "feature"),
+    description=(
+        "The Risk Explainer's typical values: each driver's feature over the loans on the list at the "
+        "release, built at export by typical_values_sql so the API reads a few rows, not the list"
+    ),
+)
+
 SERVING_TABLES: dict[str, Table] = {
     t.name: t
     for t in (
@@ -803,6 +841,7 @@ SERVING_TABLES: dict[str, Table] = {
         _serving_copy(DESIGN_CHECK),
         QUEUE_RESULTS,
         LISTED_LOANS,
+        TYPICAL_VALUES,
         LOAN_HISTORY,
         PORTFOLIO_SUMMARY,
         CODE_LABELS,
@@ -816,7 +855,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class ServingPointer(BaseModel):
-    """``serving/current.json``: which serving file is live.
+    """A serving pointer (``serving/staging.json``, ``serving/production.json``): which serving file it names.
 
     ``export_serving`` writes it last, after the file is uploaded, so a failed run leaves the API on
     the previous release. ``path`` is relative to the folder that holds ``serving/`` (the bucket root

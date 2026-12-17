@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Any
 
@@ -105,3 +106,44 @@ def check_bucket(cfg: Settings) -> None:
             f"Cannot reach S3 bucket {cfg.s3_bucket!r}: {err}. "
             "Check S3_BUCKET, AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY and AWS_DEFAULT_REGION in .env."
         ) from err
+
+
+def _listing(cfg: Settings, prefix: str) -> dict[str, str]:
+    """Relative key -> ETag for every object under ``prefix/``."""
+    out: dict[str, str] = {}
+    base = prefix.rstrip("/") + "/"
+    for page in client(cfg).get_paginator("list_objects_v2").paginate(Bucket=cfg.s3_bucket, Prefix=base):
+        for obj in page.get("Contents", []):
+            out[obj["Key"][len(base) :]] = obj["ETag"]
+    return out
+
+
+def copy_object(cfg: Settings, src_key: str, dst_key: str) -> str:
+    """Copy one object inside the bucket on S3's side (nothing is downloaded)."""
+    client(cfg).copy_object(
+        Bucket=cfg.s3_bucket, Key=dst_key, CopySource={"Bucket": cfg.s3_bucket, "Key": src_key}
+    )
+    return f"s3://{cfg.s3_bucket}/{dst_key}"
+
+
+def sync_prefix(cfg: Settings, src_prefix: str, dst_prefix: str, workers: int = 16) -> dict[str, int]:
+    """Make ``dst_prefix`` match ``src_prefix``: copy what is new or changed, on S3's side.
+
+    An object is copied when the destination lacks it or its ETag differs. Parts named ``_*`` (the
+    pipeline's scratch and state folders) are skipped. Nothing is deleted: a destination object the
+    source no longer has stays. Returns the counts of copied and unchanged objects.
+    """
+    src = {
+        k: e for k, e in _listing(cfg, src_prefix).items() if not any(p.startswith("_") for p in k.split("/"))
+    }
+    dst = _listing(cfg, dst_prefix)
+    todo = [k for k, etag in src.items() if dst.get(k) != etag]
+    base_src = src_prefix.rstrip("/") + "/"
+    base_dst = dst_prefix.rstrip("/") + "/"
+
+    def copy(rel: str) -> None:
+        copy_object(cfg, base_src + rel, base_dst + rel)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(copy, todo))
+    return {"copied": len(todo), "unchanged": len(src) - len(todo)}

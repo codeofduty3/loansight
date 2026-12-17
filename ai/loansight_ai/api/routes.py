@@ -68,7 +68,8 @@ async def _run_agent(svc: AIService, coro):
 @router.post("/ask", response_model=AskResponse, operation_id="ask")
 async def ask(body: AskRequest, request: Request, response: Response) -> AskResponse:
     """The router sends the question to the Portfolio Analyst (question -> SQL -> grounded answer) or the
-    Risk Explainer. Always one AskResponse; ``status`` says what happened."""
+    Risk Explainer. ``history`` gives the earlier turns, so a follow-up can refer to them. Always one
+    AskResponse; ``status`` says what happened."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
     release = body.release or svc.snapshot_pointer().live_release
@@ -80,7 +81,14 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
     )
     try:
         s = await _run_agent(
-            svc, svc.agents.ask(body.question, tid, release=body.release, confirmed=confirmed)
+            svc,
+            svc.agents.ask(
+                body.question,
+                tid,
+                release=body.release,
+                confirmed=confirmed,
+                history=[t.model_dump() for t in body.history],
+            ),
         )
     except TimeoutError:
         ms = _log("/ask", tid, t0, status="error", error="timeout")
@@ -94,6 +102,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
             fallback_used=False,
             warnings=warnings,
             usage=Usage(**usage) if usage else None,
+            tool_calls=svc.tool_calls(tid),
             latency_ms=ms,
         )
 
@@ -119,6 +128,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
         needs_review=_needs_review(s),
         warnings=[*warnings, *s.get("warnings", [])],
         usage=Usage(**usage) if usage else None,
+        tool_calls=svc.tool_calls(tid),
         latency_ms=ms,
         route=s.get("route"),
         sql=r.get("sql_executed"),
@@ -140,9 +150,20 @@ NOT_EXPLAINABLE = ("not_found", "not_listed", "release_not_served")
 
 @router.post("/explain", response_model=ExplainResponse, operation_id="explainLoan")
 async def explain(body: ExplainRequest, request: Request, response: Response) -> ExplainResponse:
-    """Risk Explainer: why a loan is on the payment-trouble list, explained with guide citations."""
+    """Risk Explainer: why a loan is on the payment-trouble list, explained with guide citations.
+    An answered explanation is kept for the loan, release and serving file: asking again returns it
+    without a model call."""
     svc, tid, t0 = _svc(request), _trace(), time.perf_counter()
     response.headers["X-Trace-Id"] = tid
+    key = svc.explain_key(body.loan_id, body.release)
+    if (hit := svc.explain_cached(key)) is not None:
+        ms = _log("/explain", tid, t0, status=hit["status"], cache="hit")
+        # No model call: the usage says the answer came from a cache, at no cost
+        served = {"llm_calls": 0, "cache_hits": 1, "cost_usd": 0.0}
+        no_tools: list[dict] = []  # the cached answer's calls were made for the first request, not this one
+        return ExplainResponse.model_validate(
+            hit | {"trace_id": tid, "latency_ms": ms, "usage": served, "tool_calls": no_tools}
+        )
     try:
         s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id, release=body.release))
     except TimeoutError:
@@ -160,7 +181,7 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
     cited = citations(s)
     ms = _log("/explain", tid, t0, status=s["status"], grounded=s.get("grounded"), citations=len(cited))
     usage = svc.usage(tid)
-    return ExplainResponse(
+    out = ExplainResponse(
         trace_id=tid,
         status=s["status"],
         release=s["release"],
@@ -172,10 +193,16 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         needs_review=_needs_review(s),
         warnings=s.get("warnings", []),
         usage=Usage(**usage) if usage else None,
+        tool_calls=svc.tool_calls(tid),
         latency_ms=ms,
         explanation=flag_explanation(s),
         citations=cited,
     )
+    if out.status == "answered":  # a fallback (the model was down, or its answer failed checks) is not kept
+        svc.explain_store(
+            key, out.model_dump(mode="json", exclude={"trace_id", "latency_ms", "usage", "tool_calls"})
+        )
+    return out
 
 
 # ------------------------------------------------------------------------------ ops

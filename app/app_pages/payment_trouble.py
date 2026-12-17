@@ -1,4 +1,4 @@
-"""Payment-trouble list: tier counts and order, movement since the previous release, groups, loans."""
+"""Payment-trouble list: tier counts and order, movement since the previous release, loans."""
 
 import streamlit as st
 
@@ -14,19 +14,20 @@ st.title("Payment-trouble list")
 st.caption(
     "Loans behind on payments, or late or in forbearance recently, at "
     f"{fmt.release_label(rel)}. Each tier is ordered by the payment rule or by the model, "
-    "whichever did better on the held-out release. Pick a group or a filter to see the loans."
+    "whichever did better on the held-out release. Pick a filter to see the loans."
 )
 
 GROUPS = {
     "state": "State",
     "acq_year": "Acquisition year",
+    "servicer": "Servicer",
     "channel": "Channel",
     "purpose": "Purpose",
     "msa": "Metro area",
 }
-group_by = st.session_state.setdefault("pt_group_by", "state")
-summary = ui.fetch(c.watchlist_summary, rel, group_by)
-counts = fmt.tier_counts(summary)
+# The sidebar's servicer filter narrows the tier counts, the movement and the loans below.
+servicer = ui.servicer()
+counts = fmt.tier_counts(ui.fetch(c.watchlist_summary, rel, "state", servicer=servicer))
 
 for col, tier in zip(st.columns(4), fmt.TIERS, strict=True):
     with col.container(border=True):
@@ -35,7 +36,7 @@ for col, tier in zip(st.columns(4), fmt.TIERS, strict=True):
         st.caption(fmt.order_text(tier, source))
 
 with st.container(border=True):
-    movement = ui.fetch(c.watchlist_movement, rel)
+    movement = ui.fetch(c.watchlist_movement, rel, servicer=servicer)
     previous = fmt.release_label(movement.get("previous_release"))
     since = previous if movement.get("previous_release") else None  # for the column tooltips
     st.subheader(f"What changed since {previous}" if movement.get("cells") else "What changed")
@@ -57,48 +58,33 @@ with st.container(border=True):
         st.info("No previous release to compare with.")
 
 with st.container(border=True):
-    head, pick = st.columns([3, 1])
-    head.subheader("Where the trouble is")
-    pick.selectbox("Group by", list(GROUPS), format_func=GROUPS.get, key="pt_group_by")
-    groups = summary.get("groups", [])
-    frame = fmt.group_frame(groups, past)
-    if not frame.empty:
-        config = ui.with_help(
-            frame,
-            fmt.group_columns_help(GROUPS[group_by], since, past),
-            {
-                "Share on the list": st.column_config.NumberColumn(format="percent"),
-                "Change in share (points)": st.column_config.TextColumn(alignment="right"),
-                "Default rate": st.column_config.TextColumn(alignment="right"),
-            },
-        )
-        st.dataframe(
-            frame,
-            hide_index=True,
-            width="stretch",
-            height=min(36 * (len(frame) + 1) + 2, 400),
-            key=f"pt_groups_{group_by}",
-            column_config=config,
-        )
-        st.caption("Sorted by share on the list.")
-    else:
-        st.info("No loans on the list at this release.")
-
-with st.container(border=True):
     st.subheader("Loans")
     f1, f2, f3, f4, f5, f6 = st.columns(6)
     tier = f1.selectbox(
         "Tier", [None, *fmt.TIERS], format_func=lambda t: "Every tier" if t is None else f"Tier {t}"
     )
     # Its own group picker, apart from the table above: changing one leaves the other alone.
-    loans_by = f2.selectbox("Filter by", list(GROUPS), format_func=GROUPS.get, key="pt_loans_group_by")
-    loans_groups = groups if loans_by == group_by else ui.fetch(c.watchlist_summary, rel, loans_by)["groups"]
-    group_options = [None, *sorted(str(g["group"]) for g in loans_groups)]
+    loans_by = f2.selectbox(
+        "Filter by",
+        ui.group_choices(GROUPS, "pt_loans_group_by"),  # no servicer group with one servicer
+        format_func=GROUPS.get,
+        key="pt_loans_group_by",
+    )
+    # Servicer groups come from the portfolio summary: the watchlist summary does not group by servicer.
+    if loans_by == "servicer":
+        loans_groups = ui.fetch(c.portfolio_summary, rel, "servicer")["groups"]
+    else:
+        loans_groups = ui.fetch(c.watchlist_summary, rel, loans_by)["groups"]
+    texts = {str(g["group"]): fmt.group_text(loans_by, g) for g in loans_groups}
+    group_options = [None, *sorted(texts)]
     group_key = f"pt_group_{loans_by}"
     if st.session_state.get(group_key) not in group_options:
         st.session_state[group_key] = None
     group = f3.selectbox(
-        GROUPS[loans_by], group_options, format_func=lambda g: "All" if g is None else g, key=group_key
+        GROUPS[loans_by],
+        group_options,
+        format_func=lambda g: "All" if g is None else texts[g],
+        key=group_key,
     )
     change = f4.selectbox(
         "Change since previous release",
@@ -119,6 +105,8 @@ with st.container(border=True):
         "from_status": from_status,
         "loan_id": loan_filter.strip() or None,
     }
+    if servicer:  # the top filter is the servicer for the whole page, so it replaces a servicer group
+        filters["servicer"] = servicer
     page_no = st.session_state.get("pt_page", 1)
     data = ui.fetch(c.watchlist, rel, page=page_no, **filters)
     total, size = data["total"], data["page_size"]

@@ -38,7 +38,7 @@ import duckdb
 
 from loansight_common import serving_sql
 from loansight_common.releases import format_release, parse_release, previous_release
-from loansight_common.schemas import SERVING_TABLES, ServingPointer, check_duckdb
+from loansight_common.schemas import SERVICER_NOT_REPORTED, SERVING_TABLES, ServingPointer, check_duckdb
 
 HERE = Path(__file__).resolve().parent
 # The rules, the list, list movement and the fairness report come from risk/loansight_risk/, the one
@@ -66,7 +66,7 @@ N_CLEAN = 2500  # loans with no late month or forbearance in that time
 N_EXITED = 300  # loans that left the book before the first served release (Find a loan)
 # Which order each tier uses in the fixture: fixed, so both values appear (production: the order check).
 ORDER_SOURCE = {1: "rule", 2: "model", 3: "model", 4: "model"}
-MAX_BYTES = 4_000_000  # tests/test_repo.py keeps tests/fixtures/ under 5 MB
+MAX_BYTES = 5_000_000  # tests/test_repo.py keeps tests/fixtures/ under 5 MB
 
 DEFAULT_CODES = ("02", "03", "09", "15")
 PREPAID_CODE = "01"
@@ -523,6 +523,7 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
         SELECT s.release_month,
                CAST(left(s.acquisition_quarter, 4) AS BIGINT) AS acquisition_year,
                s.property_state, s.msa,
+               coalesce(s.servicer, '{SERVICER_NOT_REPORTED}') AS servicer,
                count(*) AS active_loans,
                sum(coalesce(s.current_upb, 0)) AS total_upb,
                count(w.loan_id) AS trouble_loans,
@@ -542,7 +543,7 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
         LEFT JOIN loan_scores sc USING (loan_id, release_month)
         LEFT JOIN watchlist w USING (loan_id, release_month)
         WHERE s.release_month IN (SELECT release_month FROM served)
-        GROUP BY 1, 2, 3, 4
+        GROUP BY 1, 2, 3, 4, 5
     """)
 
     # fairness_report (fairness.py): HMDA bands of the year before each release; scope queue is the
@@ -643,6 +644,7 @@ def write_file(con: duckdb.DuckDBPyConnection) -> None:
             "s_listed_loans",
         ),
         "listed_loans": "SELECT * FROM s_listed_loans",
+        "typical_values": serving_sql.typical_values_sql("s_listed_loans"),
         "loan_history": "SELECT * FROM s_loan_history",
         "portfolio_summary": "SELECT * FROM s_portfolio_summary",
         "code_labels": "SELECT * FROM code_labels_src",

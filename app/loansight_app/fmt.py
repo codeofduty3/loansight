@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import calendar
+import math
 from datetime import date
 from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
 import pandas as pd
+
+from loansight_app.msa_names import MSA_NAMES
 
 TIERS = (1, 2, 3, 4)
 
@@ -128,6 +131,35 @@ def order_text(tier: int, source: str | None) -> str:
 
 def order_short(source: str | None) -> str:
     return "Model order" if source == "model" else "Rule order"
+
+
+def odds_change_pct(contribution: float) -> int:
+    """The change in the odds of default a driver causes, in whole percent, against a loan at the model's
+    average for the feature: (exp(contribution) − 1) × 100. Computed from the unrounded contribution."""
+    return round((math.exp(contribution) - 1) * 100)
+
+
+# A bar stops at this many percent, so one very large change doesn't flatten the others.
+# Its label keeps the true value.
+BAR_CAP_PCT = 300
+
+
+def driver_chart_rows(drivers: list[dict] | None) -> pd.DataFrame:
+    """One row per driver for the drivers chart: its name, the change in the odds of default in percent (the
+    label), the bar length (that change, capped at ±BAR_CAP_PCT), and whether it raises or lowers risk.
+    Readers see percentages, never the log-odds contribution."""
+    rows = []
+    for d in drivers or []:
+        change = odds_change_pct(d["contribution"])
+        rows.append(
+            {
+                "Driver": driver_name(d),
+                "Change in odds": change,
+                "Bar": max(-BAR_CAP_PCT, min(BAR_CAP_PCT, change)),
+                "Direction": "raises risk" if d["contribution"] > 0 else "lowers risk",
+            }
+        )
+    return pd.DataFrame(rows, columns=["Driver", "Change in odds", "Bar", "Direction"])
 
 
 def driver_text(drivers: list[dict] | None) -> str:
@@ -319,6 +351,27 @@ def movement_html(movement: dict) -> str:
 
 
 DASH = "—"
+NOT_IN_METRO = "00000"  # the MSA code Fannie Mae uses for a loan outside any metro area
+
+
+def msa_label(code: str | None) -> str:
+    """A metro code with its city or cities: ``31080`` → ``Los Angeles-Long Beach-Anaheim, CA (31080)``.
+
+    Codes with no name in ``msa_names`` are shown as the code alone.
+    """
+    if not code:
+        return DASH
+    if code == NOT_IN_METRO:
+        return "Not in a metro area"
+    name = MSA_NAMES.get(code)
+    return f"{name} ({code})" if name else code
+
+
+def code_text(code: str | None, label: str | None) -> str:
+    """A Fannie Mae code with its meaning: ``R`` and ``Retail`` → ``R (Retail)``. Never the letter alone."""
+    if code in (None, ""):
+        return DASH
+    return f"{code} ({label})" if label else str(code)
 
 
 def signed_points(value: float | None) -> str:
@@ -326,50 +379,15 @@ def signed_points(value: float | None) -> str:
     return DASH if value is None else f"{value:+.1f}"
 
 
-def group_columns_help(group_label: str, previous: str | None, past: bool) -> dict[str, str]:
-    """Header tooltips for the "Where the trouble is" table."""
-    since = f"since {previous}" if previous else "since the previous release"
-    help_text = {
-        "Group": f"The {group_label.lower()} the loans are in.",
-        "Active loans": "Loans in the group still being paid at this release (on the list or not).",
-        "On the list": "The group's loans on the payment-trouble list now, in any tier.",
-        "Share on the list": "On the list ÷ active loans: the share of the group's loans in payment trouble.",
-        **{f"Tier {t}": f"Loans in tier {t}: {TIER_LABELS[t].lower()}." for t in TIERS},
-        "New this release": f"Loans on the list now that were not on it {since}.",
-        "Change in share (points)": (
-            f"How much the share on the list moved {since}, in percentage points: "
-            "+2.5 means it went from, say, 33.0% to 35.5%. "
-            "— when there is no earlier release to compare with."
-        ),
-    }
-    if past:
-        help_text["Default rate"] = (
-            "Share of the group's active loans that defaulted within 12 months of this release "
-            "(so far, while the window is open). — when not known."
-        )
-    return help_text
-
-
-def group_frame(groups: list[dict], past: bool) -> pd.DataFrame:
-    """``/watchlist/summary`` groups as the "Where the trouble is" table.
-
-    The two columns the API may leave empty are text, so a blank shows as ``—`` rather than "None".
-    """
-    rows = []
-    for g in groups:
-        row = {
-            "Group": str(g["group"]),
-            "Active loans": g.get("active_loans"),
-            "On the list": g.get("on_list"),
-            "Share on the list": g.get("share_on_list"),
-            **{f"Tier {t}": (g.get("by_tier") or {}).get(str(t)) for t in TIERS},
-            "New this release": g.get("new_this_release"),
-            "Change in share (points)": signed_points(g.get("share_change_points")),
-        }
-        if past:
-            row["Default rate"] = pct(g.get("default_rate"))
-        rows.append(row)
-    return pd.DataFrame(rows)
+def group_text(group_by: str, group: dict) -> str:
+    """A ``/watchlist/summary`` group as the text a filter shows: a metro with its city or cities, a Fannie
+    Mae code with its meaning, anything else as it is."""
+    value = str(group["group"])
+    if group_by == "msa":
+        return msa_label(value)
+    if group_by in ("channel", "purpose"):
+        return code_text(value, group.get("label"))
+    return value
 
 
 def tier_counts(summary: dict) -> dict[int, int]:
