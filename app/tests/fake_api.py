@@ -384,6 +384,16 @@ class FakeClient:
             "answer": "Template explanation.",
             "explanation": {"narrative": f"Loan {loan_id} is 60 days late now.", "template": True},
             "citations": [],
+            "tool_calls": [
+                {"tool": "get_loan", "args": {"loan_id": loan_id}, "ok": True, "latency_ms": 9.4},
+                {
+                    "tool": "search_guidance",
+                    "args": {"query": "60 days late", "k": 3},
+                    "ok": False,
+                    "error_code": "rag_unavailable",
+                    "latency_ms": 0.3,
+                },
+            ],
         }
 
     def portfolio_summary(

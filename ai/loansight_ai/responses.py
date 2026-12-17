@@ -65,6 +65,18 @@ class Usage(SpecModel):
     models: list[str] = Field(default_factory=list)
 
 
+class ToolCall(SpecModel):
+    """One data-tool call an agent made for this request, in the order it was made."""
+
+    omit_when_none = frozenset({"error_code"})
+
+    tool: str = Field(examples=["get_loan", "run_sql", "search_guidance"])
+    args: dict[str, Any] = Field(description="The arguments the agent sent, without the trace ID")
+    ok: bool
+    error_code: str | None = None
+    latency_ms: float
+
+
 class AgentEnvelope(SpecModel):
     """Fields every agent response carries."""
 
@@ -89,6 +101,10 @@ class AgentEnvelope(SpecModel):
     )
     warnings: list[str]
     usage: Usage | None = None
+    tool_calls: list[ToolCall] = Field(
+        description="The data-tool calls this request made, in order; empty when it made none, and for an "
+        "explanation served from the cache (no agent ran)",
+    )
     latency_ms: float
 
 

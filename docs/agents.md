@@ -227,7 +227,7 @@ them, and `watchlist` carries a note saying the review queue is not in the data.
    `LIMIT` of at most 200.
 2. The connection: opened read-only, with extension autoloading off. External access is off except the gold
    root, configuration is locked, memory is capped at 256 MB with 2 threads, and each query has a
-   10-second timeout. Every call is written to `var/logs/tool_calls.jsonl` with its trace ID.
+   10-second timeout. Every call is written to `var/logs/tool_calls.jsonl` with its trace ID. The calls one request made are also returned in its `tool_calls` (in order: tool, arguments, `ok`, `error_code`, latency), so `/ask` and `/explain` show them; an explanation served from the cache has none, because no agent ran.
 
 | Tool | Inputs | Returns | Reads |
 |---|---|---|---|

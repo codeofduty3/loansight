@@ -277,6 +277,7 @@ with right:
                         st.markdown(f"- {d['explanation']}")
                 for cite in answer.get("citations") or []:
                     st.caption(f"[{cite['doc']} · {cite['section_id']}]({cite['url']}) {cite['title']}")
+                ui.tool_calls(answer.get("tool_calls"))
 
     if release.get("outcome_status") != "unknown" or status != "active":
         with st.container(border=True):

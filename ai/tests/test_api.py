@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from loansight_ai.agents.data_client import LocalDataClient, MCPDataClient
 from loansight_ai.api import service as ai_service
 from loansight_ai.api.routes import create_app
-from loansight_ai.api.service import CONFIRM_TTL_S, AIService, mcp_env
+from loansight_ai.api.service import CONFIRM_TTL_S, AIService, ToolTrace, mcp_env
 from loansight_ai.llm.gateway import LLMGateway, LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.responses import AskResponse, ExplainResponse
@@ -269,6 +269,35 @@ def test_repeated_explain_is_served_from_the_cache(settings, tmp_path):
     assert second["usage"]["cache_hits"] == 1
     assert second["usage"]["prompt_tokens"] == 0
     assert second["explanation"]["narrative"] == first["explanation"]["narrative"]
+
+
+def test_explain_lists_the_tool_calls_it_made(client):
+    body = client.post("/explain", json={"loan_id": MODEL_1}).json()
+    first = body["tool_calls"][0]
+    assert (first["tool"], first["args"], first["ok"]) == ("get_loan", {"loan_id": MODEL_1}, True)
+    assert "latency_ms" in first
+    assert "error_code" not in first
+    assert all("trace_id" not in c["args"] for c in body["tool_calls"])
+
+
+def test_tool_trace_keeps_each_call_under_its_trace():
+    class Inner:
+        async def call(self, tool, **args):
+            return {"ok": False, "error_code": "not_found"} if tool == "get_loan" else {"ok": True}
+
+    trace = ToolTrace(Inner())
+
+    async def run():
+        await trace.call("get_loan", loan_id="L1", release=None, trace_id="t-a")
+        await trace.call("run_sql", sql="SELECT 1", trace_id="t-b")
+        await trace.call("list_tables")  # no trace ID: not kept
+
+    asyncio.run(run())
+    (first,) = trace.calls("t-a")
+    assert first["args"] == {"loan_id": "L1"}  # None dropped, trace ID left out
+    assert (first["ok"], first["error_code"]) == (False, "not_found")
+    assert [c["tool"] for c in trace.calls("t-b")] == ["run_sql"]
+    assert trace.calls("missing") == []
 
 
 def test_explain_an_earlier_release(client):
