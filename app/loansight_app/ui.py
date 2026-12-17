@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote, unquote
 
 import httpx
+import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -159,6 +161,31 @@ def _switch_reviewer() -> None:
 def api_down() -> None:
     st.error(API_DOWN, icon=":material/cloud_off:")
     st.stop()
+
+
+TOOL_ARGS_CHARS = 200  # a long SQL query is cut short in the table; the expander shows the rest of the row
+
+
+def tool_calls(calls: list[dict] | None) -> None:
+    """The data tools an agent called for one answer, in order: the tool, the arguments it sent, whether
+    it worked and how long it took. The list comes from the API's ``tool_calls``."""
+    if not calls:
+        st.caption("No data tools ran for this answer.")
+        return
+    rows = []
+    for i, call in enumerate(calls, 1):
+        args = json.dumps(call["args"], ensure_ascii=False, default=str)
+        rows.append(
+            {
+                "#": i,
+                "Tool": call["tool"],
+                "Arguments": args if len(args) <= TOOL_ARGS_CHARS else args[: TOOL_ARGS_CHARS - 1] + "…",
+                "Result": "ok" if call["ok"] else (call.get("error_code") or "failed"),
+                "Time (ms)": call["latency_ms"],
+            }
+        )
+    with st.expander(f"Tool calls ({len(calls)})"):
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
 def fetch(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:

@@ -102,6 +102,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
             fallback_used=False,
             warnings=warnings,
             usage=Usage(**usage) if usage else None,
+            tool_calls=svc.tool_calls(tid),
             latency_ms=ms,
         )
 
@@ -127,6 +128,7 @@ async def ask(body: AskRequest, request: Request, response: Response) -> AskResp
         needs_review=_needs_review(s),
         warnings=[*warnings, *s.get("warnings", [])],
         usage=Usage(**usage) if usage else None,
+        tool_calls=svc.tool_calls(tid),
         latency_ms=ms,
         route=s.get("route"),
         sql=r.get("sql_executed"),
@@ -158,7 +160,10 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         ms = _log("/explain", tid, t0, status=hit["status"], cache="hit")
         # No model call: the usage says the answer came from a cache, at no cost
         served = {"llm_calls": 0, "cache_hits": 1, "cost_usd": 0.0}
-        return ExplainResponse.model_validate(hit | {"trace_id": tid, "latency_ms": ms, "usage": served})
+        no_tools: list[dict] = []  # the cached answer's calls were made for the first request, not this one
+        return ExplainResponse.model_validate(
+            hit | {"trace_id": tid, "latency_ms": ms, "usage": served, "tool_calls": no_tools}
+        )
     try:
         s = await _run_agent(svc, svc.agents.explain(tid, loan_id=body.loan_id, release=body.release))
     except TimeoutError:
@@ -188,12 +193,15 @@ async def explain(body: ExplainRequest, request: Request, response: Response) ->
         needs_review=_needs_review(s),
         warnings=s.get("warnings", []),
         usage=Usage(**usage) if usage else None,
+        tool_calls=svc.tool_calls(tid),
         latency_ms=ms,
         explanation=flag_explanation(s),
         citations=cited,
     )
     if out.status == "answered":  # a fallback (the model was down, or its answer failed checks) is not kept
-        svc.explain_store(key, out.model_dump(mode="json", exclude={"trace_id", "latency_ms", "usage"}))
+        svc.explain_store(
+            key, out.model_dump(mode="json", exclude={"trace_id", "latency_ms", "usage", "tool_calls"})
+        )
     return out
 
 

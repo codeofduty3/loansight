@@ -91,6 +91,7 @@ def show_reply(n: int, entry: dict) -> None:
         label = "SQL used" if status != "error" else "Last SQL tried"
         with st.expander(label, expanded=status == "error"):
             st.code(reply["sql"], language="sql")
+    ui.tool_calls(reply.get("tool_calls"))
     if not frame.empty:
         st.download_button(
             "Download rows (CSV)",

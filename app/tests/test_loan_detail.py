@@ -23,6 +23,18 @@ def test_listed_loan_shows_why_it_is_flagged(fake):
     assert at.subheader[0].value == "Why it is flagged"
 
 
+def test_risk_explainer_shows_its_tool_calls(fake):
+    lid = loan_id(1, 1)
+    at = open_app(fake, page=PAGE, loan_id=lid)
+    at.button(key="ld_explain").click().run()
+    assert not at.exception
+    labels = [e.label for e in at.expander]
+    assert "Tool calls (2)" in labels
+    frame = at.dataframe[-1].value
+    assert list(frame["Tool"]) == ["get_loan", "search_guidance"]
+    assert list(frame["Result"]) == ["ok", "rag_unavailable"]
+
+
 def test_review_from_loan_detail(fake):
     lid = loan_id(1, 1)
     at = open_app(fake, page=PAGE, loan_id=lid)

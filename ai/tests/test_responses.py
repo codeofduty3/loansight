@@ -146,6 +146,7 @@ def _explain_response(**over) -> r.ExplainResponse:
         "grounded": None,
         "fallback_used": True,
         "warnings": [],
+        "tool_calls": [],
         "latency_ms": 12.5,
         "explanation": FLAG,
         "citations": [],
@@ -210,6 +211,7 @@ def test_ask_response_without_sql_leaves_out_the_row_counts():
         grounded=None,
         fallback_used=False,
         warnings=[],
+        tool_calls=[],
         latency_ms=3.0,
         route="guardrail",
     ).model_dump(mode="json")

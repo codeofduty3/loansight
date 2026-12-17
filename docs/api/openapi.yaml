@@ -856,10 +856,21 @@ components:
           type: array
           items: {type: string}
 
+    ToolCall:
+      type: object
+      description: One data-tool call an agent made for this request, in the order it was made
+      required: [tool, args, ok, latency_ms]
+      properties:
+        tool: {type: string, examples: [get_loan, run_sql, search_guidance]}
+        args: {type: object, description: The arguments the agent sent, without the trace ID, additionalProperties: true}
+        ok: {type: boolean}
+        error_code: {type: string, description: Left out when the call succeeded}
+        latency_ms: {type: number}
+
     AgentEnvelope:
       type: object
       description: Fields every agent response carries
-      required: [trace_id, status, release, answer, grounded, fallback_used, warnings, latency_ms]
+      required: [trace_id, status, release, answer, grounded, fallback_used, warnings, tool_calls, latency_ms]
       properties:
         trace_id: {type: string, description: Links the response to its rows in `llm_calls`}
         status: {$ref: '#/components/schemas/AgentStatus'}
@@ -874,6 +885,10 @@ components:
           type: array
           items: {type: string}
         usage: {$ref: '#/components/schemas/Usage'}
+        tool_calls:
+          type: array
+          description: The data-tool calls this request made, in order; empty when it made none, and for an explanation served from the cache (no agent ran)
+          items: {$ref: '#/components/schemas/ToolCall'}
         latency_ms: {type: number}
 
     ExplainRequest:
