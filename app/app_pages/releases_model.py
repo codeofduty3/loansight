@@ -118,13 +118,13 @@ with st.container(border=True):
             alt.Chart(alt.Data(values=data))
             .mark_bar()
             .encode(
-                x=alt.X("Tier:N", title=None),
+                x=alt.X("Tier:N", title="Tier"),
                 xOffset="Order:N",
-                y=alt.Y("Defaults:Q", title="Defaults in the tier's first 50"),
+                y=alt.Y("Defaults:Q", title="Defaults among the first 50 loans (count)"),
                 color=alt.Color(
                     "Order:N",
                     scale=alt.Scale(domain=["Rule", "Model"], range=["#9ecae1", "#08519c"]),
-                    legend=alt.Legend(orient="bottom", title=None),
+                    legend=alt.Legend(orient="bottom", title="Order used"),
                 ),
                 tooltip=["Tier:N", "Order:N", "Defaults:Q"],
             )

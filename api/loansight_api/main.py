@@ -294,10 +294,13 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         change: Change | None = None,
         from_status: FromStatus | None = None,
         loan_id: str | None = None,
+        servicer: str | None = None,
         page: Annotated[int, Query(ge=1)] = 1,
         format: Literal["json", "csv"] = "json",
     ):
-        filters = ListFilters(tier, state, acq_year, channel, purpose, msa, change, from_status, loan_id)
+        filters = ListFilters(
+            tier, state, acq_year, channel, purpose, msa, change, from_status, loan_id, servicer
+        )
         is_live = release == live.pointer.live_release
         cur = live.cursor()
         in_queue = queued(cur, release, request.app.state.reviews.latest(release))

@@ -80,6 +80,7 @@ class ListFilters:
     change: str | None = None
     from_status: str | None = None
     loan_id: str | None = None
+    servicer: str | None = None
 
     def sql(self) -> tuple[str, list[Any]]:
         """`` AND ...`` clauses for the filters that are set, and their parameters."""
@@ -91,6 +92,7 @@ class ListFilters:
             "msa": "l.msa",
             "change": "w.change_since_previous",
             "loan_id": "w.loan_id",
+            "servicer": f"coalesce(l.servicer, '{SERVICER_NOT_REPORTED}')",
         }
         clauses, params = [], []
         for f in fields(self):

@@ -127,44 +127,18 @@ def test_loan_url():
     assert fmt.loan_url("1000-0000-1001", None) == "loan?loan_id=1000-0000-1001"
 
 
-def test_group_frame_shows_a_dash_for_empty_values():
-    groups = [
-        {
-            "group": "TX",
-            "active_loans": 200,
-            "on_list": 10,
-            "share_on_list": 0.05,
-            "by_tier": {"1": 4},
-            "new_this_release": 2,
-            "share_change_points": 1.25,
-            "default_rate": None,
-        },
-        {
-            "group": "FL",
-            "active_loans": 100,
-            "on_list": 3,
-            "share_on_list": 0.03,
-            "by_tier": {},
-            "new_this_release": 0,
-            "share_change_points": None,
-            "default_rate": 0.012,
-        },
-    ]
-    live = fmt.group_frame(groups, past=False)
-    assert list(live["Change in share (points)"]) == ["+1.2", "—"]
-    assert "Default rate" not in live.columns
-    past = fmt.group_frame(groups, past=True)
-    assert list(past["Default rate"]) == ["—", "1.2%"]
-    assert past.loc[0, "Share on the list"] == 0.05  # stays a number, so it sorts
+def test_msa_label_names_the_cities_next_to_the_code():
+    assert fmt.msa_label("31080") == "Los Angeles-Long Beach-Anaheim, CA (31080)"
+    assert fmt.msa_label("17460") == "Cleveland-Elyria, OH (17460)"  # a 2020 code the 2023 list dropped
+    assert fmt.msa_label("00000") == "Not in a metro area"
+    assert fmt.msa_label("12345") == "12345"  # no name on file: the code alone
+    assert fmt.msa_label(None) == "—"
 
 
-def test_group_columns_help_covers_every_column():
-    groups = [{"group": "TX", "share_change_points": None}]
-    for past in (False, True):
-        help_text = fmt.group_columns_help("State", "March 2026", past)
-        assert set(help_text) == set(fmt.group_frame(groups, past).columns)
-    assert "since March 2026" in help_text["Change in share (points)"]
-    assert help_text["Tier 1"] == "Loans in tier 1: 60+ days late now."
+def test_code_text_always_carries_the_meaning():
+    assert fmt.code_text("R", "Retail") == "R (Retail)"
+    assert fmt.code_text("C", None) == "C"
+    assert fmt.code_text(None, "Retail") == "—"
 
 
 def _loan_item(**extra):

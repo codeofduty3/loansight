@@ -24,13 +24,12 @@ def test_movement_and_groups(fake):
     table = at.html[0].value
     assert 'data-tip="4 loans that were not on the list at March 2026 joined the list in tier 1' in table
     assert 'data-tip="1 of the 1 loans in tier 1 at March 2026 defaulted by June 2026."' in table
-    assert list(at.dataframe[0].value["Group"]) == ["TX", "FL", "CA"]
-    assert set(at.dataframe[0].value["Change in share (points)"]) == {"+0.1"}
+    assert not any(h.value == "Where the trouble is" for h in at.subheader)  # the state table is gone
 
 
 def test_loans_table_and_filters(fake):
     at = open_app(fake, page=PAGE)
-    loans = at.dataframe[1].value
+    loans = at.dataframe[0].value
     assert len(loans) == 24
     assert link_ids(loans)[0] == "1000-0000-1001"
     assert set(link_releases(loans)) == {"2026-06"}
@@ -41,14 +40,14 @@ def test_loans_table_and_filters(fake):
     assert not at.exception
     sent = fake.last("watchlist")
     assert (sent["tier"], sent["state"], sent["release"]) == (2, "TX", "2026-06")
-    assert set(at.dataframe[1].value["Tier"]) == {2}
+    assert set(at.dataframe[0].value["Tier"]) == {2}
 
 
 def test_past_release_shows_what_happened(fake):
     at = open_app(fake, page=PAGE)
-    at.sidebar.selectbox(key="release").select("2026-03").run()
+    at.selectbox(key="release").select("2026-03").run()
     assert not at.exception
-    loans = at.dataframe[1].value
+    loans = at.dataframe[0].value
     assert loans.iloc[0]["What happened"] == "Defaulted (May 2026)"
     assert set(link_releases(loans)) == {"2026-03"}  # links follow the release picked
     assert fake.last("watchlist")["release"] == "2026-03"
@@ -59,15 +58,23 @@ def test_csv_download_is_offered(fake):
     assert at.download_button[0].label == "Download all (CSV)"
 
 
-def test_the_two_group_pickers_are_independent(fake):
+def test_filter_by_servicer_sends_the_servicer(fake):
     at = open_app(fake, page=PAGE)
-    at.selectbox(key="pt_group_state").select("TX").run()
-    at.selectbox(key="pt_group_by").select("channel").run()  # the groups table only
+    at.selectbox(key="pt_loans_group_by").select("servicer").run()
     assert not at.exception
-    assert at.selectbox(key="pt_loans_group_by").value == "state"
-    assert fake.last("watchlist")["state"] == "TX"
-
-    at.selectbox(key="pt_loans_group_by").select("channel").run()  # the loans only
+    at.selectbox(key="pt_group_servicer").select("Big Bank, N.A.").run()
     assert not at.exception
-    assert at.selectbox(key="pt_group_by").value == "channel"
+    assert fake.last("watchlist")["servicer"] == "Big Bank, N.A."
     assert "state" not in fake.last("watchlist")
+
+
+def test_channel_and_metro_filters_show_their_meaning(fake):
+    at = open_app(fake, page=PAGE)
+    at.selectbox(key="pt_loans_group_by").select("channel").run()
+    options = at.selectbox(key="pt_group_channel").options
+    assert "R (Retail)" in options
+    assert "C (Correspondent)" in options
+    at.selectbox(key="pt_loans_group_by").select("msa").run()
+    assert any(
+        o == "Los Angeles-Long Beach-Anaheim, CA (31080)" for o in at.selectbox(key="pt_group_msa").options
+    )

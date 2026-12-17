@@ -24,6 +24,7 @@ st.caption(
     'flagged?" goes to the Risk Explainer. Anything else is politely refused. Answers use only '
     "numbers the query returned."
 )
+ui.ai_note()
 history: list[dict] = st.session_state.setdefault(HISTORY, [])
 
 
@@ -50,7 +51,7 @@ def ask(question: str, confirm_token: str | None = None, replace: int | None = N
     """Send a question (or a confirmed one) and keep the reply in the conversation. The earlier turns go
     with it, so a follow-up can refer to them; a confirmed question's own turn is not sent."""
     earlier = conversation(history if replace is None else history[:replace])
-    with st.spinner("Working… (usually under 10 seconds)"):
+    with st.spinner("Working…"):
         try:
             reply = ui.fetch(c.ask, question, rel, confirm_token, earlier)
         except APIError as exc:

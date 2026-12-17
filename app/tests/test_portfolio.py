@@ -20,12 +20,12 @@ def test_cards_use_the_latest_complete_release_for_the_default_rate(fake):
     assert any("newest release whose 12 months are over" in c.value for c in at.caption)
     asked = {(p["release"], p["group_by"]) for name, p in fake.calls if name == "portfolio_summary"}
     assert ("2025-06", "acq_year") in asked
-    assert ("2025-06", "state") in asked
+    assert ("2026-06", "state") in asked  # the state and metro tables at the selected release
 
 
 def test_filters_reach_the_api(fake):
     at = open_app(fake, page=PAGE)
-    at.main.selectbox[0].select("2022").run()  # acquisition year
+    at.main.selectbox[1].select("2022").run()  # acquisition year
     assert not at.exception
     sent = [p for name, p in fake.calls if name == "portfolio_summary" and p["release"] == "2026-06"]
     assert any(p["acq_year"] == 2022 for p in sent)
@@ -56,6 +56,7 @@ def test_default_rate_charts_say_which_loans_they_count(fake):
     at = open_app(fake, page=PAGE)
     titles = [h.value for h in at.subheader]
     assert "Share of loans active in June 2025 that defaulted by June 2026, by acquisition year" in titles
-    assert "Share of loans active in June 2025 that defaulted by June 2026, 15 biggest states" in titles
+    assert not any("15 biggest states" in t for t in titles)  # the states chart is gone
+    assert not [sb for sb in at.selectbox if sb.key == "pf_start"]  # no period picker of its own
     captions = [c.value for c in at.caption]
     assert any("Loans acquired after June 2025 aren't counted" in c for c in captions)

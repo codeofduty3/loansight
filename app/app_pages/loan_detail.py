@@ -11,13 +11,41 @@ release = ui.require_release()
 rel = release["release"]
 c = ui.client()
 
-loan_id = st.session_state.get("loan_id") or st.query_params.get("loan_id")
 st.title("Loan detail")
+# Any loan, on the list or not: the search comes first, so it is on the page whatever loan is open.
+with st.form("find_loan", border=False):
+    typed = st.text_input("Find any loan by its ID, on the list or not", placeholder="Loan ID", key="ld_find")
+    searched = st.form_submit_button("Open loan", icon=":material/search:")
+if searched and typed.strip():
+    st.session_state["loan_id"] = typed.strip()
+
+requested = st.session_state.get("loan_id") or st.query_params.get("loan_id")
+if requested:
+    loan_id, default = requested, False
+else:
+    # Nothing picked yet: open the riskiest loan on the list, the first in list order (tier 1 first).
+    top = ui.fetch(c.watchlist, rel)["items"]
+    loan_id, default = (top[0]["loan_id"] if top else None), True
 if not loan_id:
-    st.info("Find a loan from the sidebar, or pick one from a list.")
+    st.info(
+        f"No loan is on the payment-trouble list at {fmt.release_label(rel)}. "
+        "Type a loan ID above to open one."
+    )
     st.stop()
-st.session_state["loan_id"] = loan_id
-st.query_params["loan_id"] = loan_id  # the address can be shared
+if default:
+    st.info(
+        "Showing the riskiest loan on the payment-trouble list at "
+        f"{fmt.release_label(rel)}: loan `{loan_id}`. "
+        "To look at another loan, type its ID above, or open one from the Payment-trouble list "
+        "or Review queues."
+    )
+else:
+    st.session_state["loan_id"] = loan_id
+    st.query_params["loan_id"] = loan_id  # the address can be shared
+    st.caption(
+        f"Showing loan `{loan_id}`. To switch, type another loan ID above, or open one from the "
+        "Payment-trouble list or Review queues."
+    )
 
 try:
     loan = ui.fetch(c.loan, loan_id, rel)
@@ -110,7 +138,7 @@ with left:
             )
             drivers = fmt.driver_chart_rows(score["top_drivers"])
             bars = alt.Chart(drivers).encode(
-                y=alt.Y("Driver:N", sort=None, title=None),
+                y=alt.Y("Driver:N", sort=None, title="Driver"),
                 x=alt.X("Bar:Q", title="Change in the odds of default (%, bars capped at ±300)"),
                 color=alt.Color(
                     "Direction:N",
@@ -141,10 +169,16 @@ with left:
                 ),
                 ("Original balance", money(snap.get("orig_upb"))),
                 ("Term", f"{snap['orig_loan_term']} months" if snap.get("orig_loan_term") else None),
-                ("Purpose", snap.get("loan_purpose")),
-                ("Occupancy", snap.get("occupancy_status")),
-                ("Property state · MSA", f"{snap.get('property_state', '—')} · {snap.get('msa', '—')}"),
-                ("Channel", snap.get("channel")),
+                ("Purpose", fmt.code_text(snap.get("loan_purpose"), snap.get("loan_purpose_label"))),
+                (
+                    "Occupancy",
+                    fmt.code_text(snap.get("occupancy_status"), snap.get("occupancy_status_label")),
+                ),
+                (
+                    "Property state · Metro area (MSA)",
+                    f"{snap.get('property_state') or '—'} · {fmt.msa_label(snap.get('msa'))}",
+                ),
+                ("Channel", fmt.code_text(snap.get("channel"), snap.get("channel_label"))),
                 ("Loan age", f"{snap['loan_age']} months" if snap.get("loan_age") is not None else None),
                 ("Rate change since origination", snap.get("rate_change")),
                 ("Acquired", loan.get("acquisition_quarter")),
@@ -190,12 +224,12 @@ with right:
             x = alt.X(
                 "Month:O",
                 axis=alt.Axis(
-                    title=None,
+                    title="Month",
                     labelAngle=0,
                     labelExpr="indexof(['01', '07'], slice(datum.value, 5)) >= 0 ? datum.value : ''",
                 ),
             )
-            y = alt.Y("Row:N", sort=["Payment", "Forbearance"], axis=alt.Axis(title=None))
+            y = alt.Y("Row:N", sort=["Payment", "Forbearance"], axis=alt.Axis(title="Monthly record"))
             tooltip = ["Month", "Status", "Months late", alt.Tooltip("Balance:Q", format="$,.0f")]
             payments = (
                 alt.Chart(history.assign(Row="Payment"))
@@ -204,17 +238,31 @@ with right:
                     x=x,
                     y=y,
                     color=alt.Color(
-                        "Status:N", scale=colors, legend=alt.Legend(orient="bottom", title=None, columns=2)
+                        "Status:N",
+                        scale=colors,
+                        legend=alt.Legend(orient="bottom", title="Payment status", columns=2),
                     ),
                     tooltip=tooltip,
                 )
             )
             forbearance = (
-                alt.Chart(history[history["Forbearance"] == "F"].assign(Row="Forbearance"))
-                .mark_rect(stroke="#ffffff", strokeWidth=1, color="#e8590c")
-                .encode(x=x, y=y, tooltip=tooltip)
+                alt.Chart(
+                    history[history["Forbearance"] == "F"].assign(Row="Forbearance", Legend="In forbearance")
+                )
+                .mark_rect(stroke="#ffffff", strokeWidth=1)
+                .encode(
+                    x=x,
+                    y=y,
+                    color=alt.Color(
+                        "Legend:N",
+                        scale=alt.Scale(domain=["In forbearance"], range=["#e8590c"]),
+                        legend=alt.Legend(orient="bottom", title=None),
+                    ),
+                    tooltip=tooltip,
+                )
             )
-            st.altair_chart((payments + forbearance).properties(height=alt.Step(18)), width="stretch")
+            chart = (payments + forbearance).resolve_scale(color="independent")
+            st.altair_chart(chart.properties(height=alt.Step(18)), width="stretch")
             st.caption("Each square is a month. Orange in the second row: in forbearance that month.")
 
     with st.container(border=True):
@@ -234,8 +282,12 @@ with right:
                 alt.Chart(alt.Data(values=frame))
                 .mark_line(point=True)
                 .encode(
-                    x=alt.X("Release:O", title=None),
-                    y=alt.Y("Tier:Q", scale=alt.Scale(domain=[4, 1]), axis=alt.Axis(tickMinStep=1)),
+                    x=alt.X("Release:O", title="Release"),
+                    y=alt.Y(
+                        "Tier:Q",
+                        scale=alt.Scale(domain=[4, 1]),
+                        axis=alt.Axis(tickMinStep=1, title="Tier (1 = worst)"),
+                    ),
                     tooltip=[
                         "Release:O",
                         "On the list:N",
@@ -254,9 +306,10 @@ with right:
     if loan["on_list"]:
         with st.container(border=True):
             st.subheader("Risk Explainer")
+            ui.ai_note()
             key = f"_explain_{as_of}_{loan_id}"
             if st.button("Explain this flag", icon=":material/auto_awesome:", key="ld_explain"):
-                with st.spinner("Asking the Risk Explainer (about 5–10 seconds)…"):
+                with st.spinner("Asking the Risk Explainer…"):
                     try:
                         st.session_state[key] = c.explain(loan_id, as_of)
                     except httpx.HTTPError:

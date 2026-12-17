@@ -59,7 +59,7 @@ def test_continuing_records_the_lower_cased_email_and_opens_the_app(no_cookie):
     assert not at.exception
     assert at.session_state["reviewer"] == "dany@example.edu"
     assert "Reviewing as dany@example.edu" in captions(at)
-    assert at.sidebar.selectbox(key="release")
+    assert at.selectbox(key="release")
 
 
 def test_continue_without_a_name_asks_again(no_cookie):

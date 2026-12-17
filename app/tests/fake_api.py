@@ -163,6 +163,8 @@ class FakeClient:
             rows = [r for r in rows if r["change_since_previous"] == filters["change"]]
         if filters.get("loan_id"):
             rows = [r for r in rows if r["loan_id"] == filters["loan_id"]]
+        if filters.get("servicer"):
+            rows = [r for r in rows if r.get("servicer", "Big Bank, N.A.") == filters["servicer"]]
         queued = {r["loan_id"] for t in (1, 2, 3, 4) for r in self._queue(release, t)}
         items = [{**r, "in_review_queue": r["loan_id"] in queued} for r in rows]
         return {
@@ -182,16 +184,25 @@ class FakeClient:
     def watchlist_summary(self, release: str | None, group_by: str) -> dict:
         self._log("watchlist_summary", release=release, group_by=group_by)
         release = self._release(release)
+        values = {
+            "state": [(s, s, None) for s in STATES],
+            "servicer": [("Big Bank, N.A.", "servicer", None), ("Other Servicer", "servicer", None)],
+            "channel": [("R", "channel", "Retail"), ("C", "channel", "Correspondent")],
+            "msa": [("31080", "msa", None), ("12060", "msa", None)],
+        }[group_by]
         groups = []
-        for state in STATES:
-            rows = [r for r in self.rows[release] if r["state"] == state]
+        default = {"servicer": "Big Bank, N.A.", "channel": "R", "msa": "31080"}
+        for group, _field, label in values:
+            key = "state" if group_by == "state" else group_by
+            rows = [r for r in self.rows[release] if r.get(key, default.get(key)) == group]
             groups.append(
                 {
-                    "group": state,
-                    "active_loans": 1000,
+                    "group": group,
+                    "label": label,
+                    "active_loans": 1000 if group_by in ("state", "acq_year") else None,
                     "on_list": len(rows),
-                    "share_on_list": len(rows) / 1000,
-                    "share_change_points": 0.1,
+                    "share_on_list": len(rows) / 1000 if group_by == "state" else None,
+                    "share_change_points": 0.1 if group_by == "state" else None,
                     "by_tier": {str(t): sum(r["tier"] == t for r in rows) for t in (1, 2, 3, 4)},
                     "new_this_release": sum(r["change_since_previous"] == "new" for r in rows),
                     "default_rate": None,
@@ -440,7 +451,7 @@ class FakeClient:
         self._log("fairness", release=release, group_type=group_type)
         release = self._release(release)
         complete = OUTCOMES[release] == "complete"
-        values = list(STATES) if group_type == "state" else list(BANDS)
+        values = list(STATES)
         rows = []
         for scope, flagged in (("list", 50), ("queue", 10)):
             for k, value in enumerate(values):

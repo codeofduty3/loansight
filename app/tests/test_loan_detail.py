@@ -5,10 +5,23 @@ from streamlit.testing.v1 import AppTest
 PAGE = "app_pages/loan_detail.py"
 
 
-def test_asks_for_a_loan_when_none_is_picked(fake):
+def test_opens_the_riskiest_listed_loan_when_none_is_picked(fake):
     at = open_app(fake, page=PAGE)
     assert not at.exception
-    assert "Find a loan" in at.info[0].value
+    assert "riskiest loan on the payment-trouble list" in at.info[0].value
+    assert fake.last("loan") == {"loan_id": "1000-0000-1001", "release": "2026-06"}  # the first in list order
+    assert "1000-0000-1001" in at.info[0].value
+    assert "type its ID above" in at.info[0].value
+
+
+def test_search_on_the_page_switches_the_loan(fake):
+    at = open_app(fake, page=PAGE, loan_id=loan_id(1, 1))
+    at.text_input(key="ld_find").set_value(" 1000-0000-1002 ")
+    at.main.form_submit_button[0].click().run()
+    assert not at.exception
+    assert fake.last("loan") == {"loan_id": "1000-0000-1002", "release": "2026-06"}
+    assert at.session_state["loan_id"] == "1000-0000-1002"
+    assert at.query_params["loan_id"] == "1000-0000-1002"
 
 
 def test_listed_loan_shows_why_it_is_flagged(fake):
@@ -91,7 +104,7 @@ def test_a_loan_link_opens_in_a_new_session_at_its_release(fake):
     at.run()
     at.switch_page(PAGE).run()
     assert not at.exception
-    assert at.sidebar.selectbox(key="release").value == "2026-03"
+    assert at.selectbox(key="release").value == "2026-03"
     assert fake.last("loan") == {"loan_id": loan_id(2, 1), "release": "2026-03"}
 
 
