@@ -46,6 +46,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pendulum
+from airflow.exceptions import AirflowSkipException
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import Asset, PokeReturnValue, dag, get_current_context, task
@@ -150,7 +151,11 @@ def hmda_bronze():
         ]
 
     @task(outlets=[HMDA_BRONZE], trigger_rule="none_failed")
-    def write_manifests(years: list[dict], downloads: list[dict]) -> list[str]:
+    def write_manifests(years: list[dict] | None, downloads: list[dict] | None) -> list[str]:
+        # none_failed runs this task even when the whole chain upstream was
+        # skipped (the sensor found nothing and soft-failed); years is then None.
+        if not years:
+            raise AirflowSkipException("no bronze was loaded this run")
         ctx = get_current_context()
         written = []
         for y in years:
@@ -216,7 +221,10 @@ def hmda_bronze():
         ]
 
     @task(outlets=[HMDA_CONTEXT], trigger_rule="none_failed")
-    def write_context_manifests(years: list[dict]) -> list[str]:
+    def write_context_manifests(years: list[dict] | None) -> list[str]:
+        # Same guard as write_manifests: skip when the sensor skipped.
+        if not years:
+            raise AirflowSkipException("no years were loaded this run")
         ctx = get_current_context()
         written = []
         for y in years:
