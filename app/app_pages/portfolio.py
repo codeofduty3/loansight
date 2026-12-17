@@ -108,7 +108,7 @@ with st.container(border=True):
 
 left, right = st.columns(2)
 with left.container(border=True):
-    st.subheader("The list by tier and acquisition year")
+    st.subheader("Loans on the payment-trouble list, by acquisition year and tier")
     by_year_now = ui.fetch(c.portfolio_summary, rel, "acq_year", state=state)["groups"]
     data = [
         {
@@ -124,7 +124,7 @@ with left.container(border=True):
         .mark_bar()
         .encode(
             x=alt.X("Acquisition year:N", title="Acquisition year", sort=None),
-            y=alt.Y("Loans:Q", title="Loans on the list (count)"),
+            y=alt.Y("Loans:Q", title="Loans (count)"),
             color=alt.Color(
                 "Tier:N",
                 scale=alt.Scale(range=["#08306b", "#2171b5", "#6baed6", "#c6dbef"]),
@@ -134,7 +134,7 @@ with left.container(border=True):
             tooltip=["Acquisition year:N", "Tier:N", alt.Tooltip("Loans:Q", format=",")],
         )
     )
-    st.altair_chart(chart.properties(height=260), width="stretch")
+    st.altair_chart(chart.properties(height=260, padding={"left": 16, "right": 8}), width="stretch")
     st.caption(
         f"At {fmt.release_label(rel)}" + (f", {state} only" if state else "") + ". Tier 1 is the worst."
     )
@@ -144,14 +144,14 @@ with right.container(border=True):
     data = [
         {
             "Release": fmt.release_label(r["release"]),
-            "Share on the list": reports.share(r.get("trouble_loans"), r.get("active_loans")),
-            "On the list": r.get("trouble_loans"),
+            "Share in payment trouble": reports.share(r.get("trouble_loans"), r.get("active_loans")),
+            "Loans in payment trouble": r.get("trouble_loans"),
         }
         for r in sorted(all_releases, key=lambda r: r["release"])
         if r.get("active_loans")
     ]
     if data:
-        top = reports.axis_top(d["Share on the list"] for d in data)
+        top = reports.axis_top(d["Share in payment trouble"] for d in data)
         order = [d["Release"] for d in data]
         chart = (
             alt.Chart(alt.Data(values=data))
@@ -159,19 +159,19 @@ with right.container(border=True):
             .encode(
                 x=alt.X("Release:O", sort=order, title="Release (quarter-end)"),
                 y=alt.Y(
-                    "Share on the list:Q",
+                    "Share in payment trouble:Q",
                     axis=alt.Axis(format="%"),
                     scale=alt.Scale(domain=[0, top], nice=False),
-                    title="Share of active loans on the list (%)",
+                    title=["Share in payment", "trouble (%)"],
                 ),
                 tooltip=[
                     "Release:O",
-                    alt.Tooltip("Share on the list:Q", format=".1%"),
-                    alt.Tooltip("On the list:Q", format=","),
+                    alt.Tooltip("Share in payment trouble:Q", format=".1%"),
+                    alt.Tooltip("Loans in payment trouble:Q", format=","),
                 ],
             )
         )
-        st.altair_chart(chart.properties(height=260), width="stretch")
+        st.altair_chart(chart.properties(height=260, padding={"left": 16, "right": 8}), width="stretch")
         st.caption(
             "Loans on the payment-trouble list (behind on payments now, in forbearance, or late in the last "
             "12 months), as a share of active loans at each served release. The filters above don't apply."
