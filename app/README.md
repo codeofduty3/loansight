@@ -6,7 +6,7 @@ The app reads data only through the API (`loansight_app/api_client.py`), never f
 
 | Issue | Pages |
 |---|---|
-| U1 | Release selector on every page, loan search on the loan detail page, payment-trouble list with each tier's review queue, confirmed loans, loan detail |
+| U1 | Release selector (top of Home, sidebar on every other page), loan search on the loan detail page, payment-trouble list with each tier's review queue, confirmed loans, loan detail |
 | U2 | Portfolio dashboard, fairness view, Ask LoanSight, releases and model |
 
 ```bash
@@ -23,7 +23,7 @@ docker build -f app/Dockerfile -t loansight-app .   # from the repo root
 
 ## How it is built
 
-`Home.py` is the router. It registers the pages with `st.navigation` in three sidebar sections after Home: Work the list (payment-trouble list, review queues, confirmed loans, loan detail), The book (portfolio, fairness, Ask LoanSight) and The model (releases and model). It draws the reviewer in the sidebar and the release bar at the top of the main area (from `GET /releases`, the live release by default), then runs the page picked. The release picked in that bar is the `release` every page sends. Finding a loan is on the loan detail page, not in the sidebar.
+`Home.py` is the router. It registers the pages with `st.navigation` in three sidebar sections after Home: Work the list (payment-trouble list, review queues, confirmed loans, loan detail), The book (portfolio, fairness, Ask LoanSight) and The model (releases and model). It draws the reviewer in the sidebar. The release selector (from `GET /releases`, the live release by default) is at the top of the main area on Home and in the sidebar on every other page, then the page picked runs. The release picked in that bar is the `release` every page sends. Finding a loan is on the loan detail page, not in the sidebar.
 
 **Reads are cached.** Every GET goes through `ui._read`, a Streamlit cache shared by all sessions, for `DATA_TTL` (300 seconds). A rerun, a filter change or a page switch that asks the same question within that time gets the saved answer, with no call to the API. A saved review clears the whole cache, so the review queue, the list and the reviews show the decision at once. Other reviewers' changes show within five minutes. POSTs (reviews, `/ask`, `/explain`) and the CSV downloads are never cached, and errors are not saved. `CachedClient` in `ui.py` is the app's client; it changes only `get`, so the pages call it as before. Tests seed a fake client, so they never reach the cache.
 

@@ -23,6 +23,15 @@ def test_sidebar_has_the_release_selector_and_the_reviewer(fake):
     assert "Reviewing as analyst@example.com" in at.sidebar.caption[-1].value
 
 
+def test_release_is_at_the_top_of_home_and_in_the_sidebar_on_other_pages(fake):
+    home = open_app(fake)
+    assert [s.key for s in home.sidebar.selectbox] == []  # no release in the sidebar on Home
+    assert next(s.key for s in home.main.selectbox) == "release"  # the first thing in the main area
+    other = open_app(fake, page="app_pages/payment_trouble.py")
+    assert [s.key for s in other.sidebar.selectbox] == ["release"]
+    assert "release" not in [s.key for s in other.main.selectbox]
+
+
 def test_every_page_shows_the_banner_when_the_api_is_down():
     for page in (
         "app_pages/payment_trouble.py",

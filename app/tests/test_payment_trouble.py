@@ -35,7 +35,7 @@ def test_loans_table_and_filters(fake):
     assert set(link_releases(loans)) == {"2026-06"}
     assert "What happened" not in loans.columns  # live release: outcomes unknown
 
-    at.selectbox[1].select(2).run()  # tier
+    at.main.selectbox[0].select(2).run()  # tier
     at.selectbox(key="pt_group_state").select("TX").run()
     assert not at.exception
     sent = fake.last("watchlist")

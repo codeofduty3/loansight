@@ -34,7 +34,7 @@ def test_a_decision_moves_on_and_keeps_the_loan_in_the_table(fake):
         "reason": None,
     }
     # The next loan comes up; the reviewed one stays in the table, greyed, with its status.
-    assert at.main.selectbox[1].value == loan_id(1, 2)
+    assert at.main.selectbox[0].value == loan_id(1, 2)
     assert at.toast[0].value == f"Confirmed loan {first}."
     assert statuses(at) == {
         first: "✓ Confirmed",
@@ -48,7 +48,7 @@ def test_a_decision_moves_on_and_keeps_the_loan_in_the_table(fake):
     assert "1 by you this session" in progress
 
     # Picking a reviewed row shows its decision.
-    at.main.selectbox[1].set_value(first).run()
+    at.main.selectbox[0].set_value(first).run()
     assert at.success[0].value.startswith("Confirmed by you at 15:00 UTC")
 
 
@@ -56,7 +56,7 @@ def test_clear_reviewed_takes_them_all_out_in_one_click(fake):
     at = open_app(fake, page=PAGE)
     at.button(key=f"rq_2026-06_{loan_id(1, 1)}_confirm").click().run()
     at.button(key=f"rq_2026-06_{loan_id(1, 2)}_confirm").click().run()
-    assert at.main.selectbox[1].value == loan_id(1, 3)
+    assert at.main.selectbox[0].value == loan_id(1, 3)
     assert len(queue_ids(at)) == 5  # 3 waiting + 2 reviewed
     at.button(key="rq_clear_2026-06_1").click().run()
     assert not at.exception
@@ -102,7 +102,7 @@ def test_a_note_is_optional_on_either_decision(fake):
     at.text_area(key=f"rq_2026-06_{second}_note").set_value("Paid in full last week")
     dismiss(at, f"rq_2026-06_{second}")
     assert fake.last("review")["reason"] == "Paid in full last week"
-    at.main.selectbox[1].set_value(second).run()
+    at.main.selectbox[0].set_value(second).run()
     assert "Note: Paid in full last week" in at.warning[0].value
 
 
@@ -110,13 +110,13 @@ def test_change_decision(fake):
     at = open_app(fake, page=PAGE)
     first = loan_id(1, 1)
     at.button(key=f"rq_2026-06_{first}_confirm").click().run()
-    at.main.selectbox[1].set_value(first).run()  # back to the reviewed loan
+    at.main.selectbox[0].set_value(first).run()  # back to the reviewed loan
     at.button(key=f"rq_change_2026-06_{first}").click().run()
     assert not at.exception
     dismiss(at, f"rq_2026-06_{first}")
     assert fake.last("review")["decision"] == "dismiss"
     assert statuses(at)[first] == "✗ Dismissed"
-    assert at.main.selectbox[1].value == first  # a changed decision stays to show the new result
+    assert at.main.selectbox[0].value == first  # a changed decision stays to show the new result
 
 
 def test_each_tier_has_its_own_queue(fake):
@@ -144,9 +144,9 @@ def test_the_tables_highlight_follows_the_loan_on_the_left(fake):
     # to the picked loan's row, whether it came from the list or came up after a decision.
     at = open_app(fake, page=PAGE)
     assert table_row(at) == 0
-    at.main.selectbox[1].set_value(loan_id(1, 3)).run()
+    at.main.selectbox[0].set_value(loan_id(1, 3)).run()
     assert not at.exception
     assert table_row(at) == 2
     at.button(key=f"rq_2026-06_{loan_id(1, 3)}_confirm").click().run()
-    assert at.main.selectbox[1].value == loan_id(1, 4)
+    assert at.main.selectbox[0].value == loan_id(1, 4)
     assert table_row(at) == 3
