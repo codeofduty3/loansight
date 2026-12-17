@@ -40,8 +40,10 @@ def test_servicer_filter_reaches_the_api_and_narrows_the_groups(fake):
     filtered = [p for p in sent if p["servicer"] == "Big Bank, N.A."]
     assert filtered  # the cards and the year charts
     assert any("Big Bank, N.A. only" in c.value for c in at.caption)
+    # Grouping by servicer is offered only with All servicers, so clear the filter first.
+    at.sidebar.selectbox(key="servicer").select(None).run()
     at.selectbox(key="pf_group_by").select("servicer").run()
-    assert list(at.dataframe[0].value["Servicer"]) == ["Big Bank, N.A."]
+    assert "Big Bank, N.A." in list(at.dataframe[0].value["Servicer"])
 
 
 def test_group_table_has_header_help(fake):

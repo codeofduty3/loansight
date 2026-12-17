@@ -46,7 +46,6 @@ def test_a_servicer_from_another_release_goes_back_to_all(fake):
     assert at.session_state["servicer"] is None
 
 
-
 def test_group_by_servicer_is_offered_only_with_all_servicers(fake):
     at = open_app(fake, page="app_pages/portfolio.py")
     assert "Servicer" in at.selectbox(key="pf_group_by").options
