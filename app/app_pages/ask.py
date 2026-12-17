@@ -24,6 +24,7 @@ st.caption(
     'flagged?" goes to the Risk Explainer. Anything else is politely refused. Answers use only '
     "numbers the query returned."
 )
+ui.not_by_servicer()
 ui.ai_note()
 history: list[dict] = st.session_state.setdefault(HISTORY, [])
 

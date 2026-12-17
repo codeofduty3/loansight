@@ -25,12 +25,8 @@ GROUPS = {
     "purpose": "Purpose",
     "msa": "Metro area",
 }
-# The servicer filter narrows the tier counts, the movement and the loans below.
-servicers = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "servicer")["groups"])
-pick, _ = st.columns([1, 3])
-servicer = pick.selectbox(
-    "Servicer", [None, *servicers], format_func=lambda s: "All servicers" if s is None else s
-)
+# The sidebar's servicer filter narrows the tier counts, the movement and the loans below.
+servicer = ui.servicer()
 counts = fmt.tier_counts(ui.fetch(c.watchlist_summary, rel, "state", servicer=servicer))
 
 for col, tier in zip(st.columns(4), fmt.TIERS, strict=True):

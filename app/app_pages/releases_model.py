@@ -33,6 +33,7 @@ st.caption(
     "and how each tier was ordered, every retrain with its champion check and order check, and the "
     "defaults each order put in the tiers' first 50."
 )
+ui.not_by_servicer()
 
 k1, k2, k3 = st.columns(3)
 with k1.container(border=True):

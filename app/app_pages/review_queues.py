@@ -19,6 +19,8 @@ st.caption(
     f"{fmt.release_label(rel)}, in the tier's order. A reviewed loan leaves the queue and the next "
     "one in the tier takes its place."
 )
+if ui.servicer():
+    st.caption(f"Showing {ui.servicer()}'s loans only: the next 50 per tier of that servicer.")
 ui.flash()
 if toast := st.session_state.pop("rq_toast", None):
     st.toast(toast[0], icon=toast[1])
@@ -30,7 +32,7 @@ tier = st.radio(
     horizontal=True,
     key="rq_tier",
 )
-queue = ui.fetch(c.review_queue, rel, tier=tier)
+queue = ui.fetch(c.review_queue, rel, tier=tier, servicer=ui.servicer())
 tq = next((q for q in queue.get("tiers", []) if q["tier"] == tier), None)
 if tq is None:
     st.info(f"No queue for tier {tier} at this release.")

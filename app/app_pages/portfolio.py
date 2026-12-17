@@ -23,13 +23,10 @@ st.caption(
 # The filter choices come from the unfiltered groups.
 years = [g["group"] for g in ui.fetch(c.portfolio_summary, rel, "acq_year")["groups"]]
 states = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "state")["groups"])
-servicers = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "servicer")["groups"])
-f1, f2, f3, _ = st.columns([1, 1, 1, 2])
+f1, f2, _ = st.columns([1, 1, 3])
 year = f1.selectbox("Acquisition year", [None, *years], format_func=lambda y: "All" if y is None else y)
 state = f2.selectbox("State", [None, *states], format_func=lambda s: "All states" if s is None else s)
-servicer = f3.selectbox(
-    "Servicer", [None, *servicers], format_func=lambda s: "All servicers" if s is None else s
-)
+servicer = ui.servicer()  # the sidebar's filter
 filters = {"acq_year": int(year) if year else None, "state": state, "servicer": servicer}
 # The filters that narrow the charts below, which take the state and servicer but not the year.
 narrowed = " and ".join(v for v in (state, servicer) if v)

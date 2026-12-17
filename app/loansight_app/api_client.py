@@ -94,8 +94,10 @@ class LoanSightClient:
 
     # Reviews
 
-    def review_queue(self, release: str | None = None, tier: int | None = None) -> dict:
-        return self.get("/review-queue", release=release, tier=tier)
+    def review_queue(
+        self, release: str | None = None, tier: int | None = None, servicer: str | None = None
+    ) -> dict:
+        return self.get("/review-queue", release=release, tier=tier, servicer=servicer)
 
     def review(
         self, loan_id: str, release: str, decision: str, analyst: str, reason: str | None = None

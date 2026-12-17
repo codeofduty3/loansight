@@ -64,6 +64,16 @@ flag, score = loan.get("flag") or {}, loan.get("score") or {}
 snap, outcome = loan.get("snapshot") or {}, loan.get("outcome") or {}
 tier = flag.get("tier")
 
+# The sidebar's servicer filter does not narrow this page (any loan can be opened), so say when the loan
+# belongs to another servicer. A blank servicer is "Not reported", as in the other pages.
+selected = ui.servicer()
+if selected and (snap.get("servicer") or "Not reported") != selected:
+    st.info(
+        f"This loan's servicer is {snap.get('servicer') or 'Not reported'}, not {selected}, the "
+        "servicer the sidebar filter names. This page is not filtered: it opens any loan.",
+        icon=":material/info:",
+    )
+
 badges = [f":blue-badge[Data as of {fmt.release_label(loan.get('data_as_of') or as_of)}]"]
 if loan["on_list"]:
     badges.insert(0, ":red-badge[Payment-trouble list]")

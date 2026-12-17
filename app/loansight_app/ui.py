@@ -290,6 +290,44 @@ def release_bar(*, at_top: bool) -> None:
         info.caption(caption)
 
 
+SERVICER_KEY = "servicer"  # the sidebar's Servicer filter, kept in session state for every page
+SERVICER_HELP = "Narrows the loan pages to one servicer. Pages marked as covering all servicers ignore it."
+
+
+def servicer() -> str | None:
+    """The servicer the sidebar filter names, or None for all servicers."""
+    return st.session_state.get(SERVICER_KEY)
+
+
+def servicer_bar() -> None:
+    """The Servicer filter, in the sidebar on every page. Its choices are the servicers at the selected
+    release; a servicer that is not in them (another release) goes back to All servicers."""
+    rel = st.session_state.get("release")
+    if not rel:
+        return
+    groups = fetch(client().portfolio_summary, rel, "servicer")["groups"]
+    options = sorted(g["group"] for g in groups)
+    if servicer() not in [None, *options]:
+        st.session_state[SERVICER_KEY] = None
+    with st.sidebar:
+        st.selectbox(
+            "Servicer",
+            [None, *options],
+            format_func=lambda s: "All servicers" if s is None else s,
+            key=SERVICER_KEY,
+            help=SERVICER_HELP,
+        )
+
+
+def not_by_servicer() -> None:
+    """Say, on a page the servicer filter does not reach, that it covers every servicer."""
+    if servicer():
+        st.info(
+            f"This page covers all servicers, so the Servicer filter ({servicer()}) does not apply here.",
+            icon=":material/info:",
+        )
+
+
 def sidebar() -> None:
     """The reviewer, rendered once by Home.py for every page."""
     with st.sidebar:

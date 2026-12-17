@@ -70,7 +70,7 @@ def test_filter_by_servicer_sends_the_servicer(fake):
 
 def test_top_servicer_filter_narrows_the_summary_and_loans(fake):
     at = open_app(fake, page=PAGE)
-    next(s for s in at.selectbox if s.label == "Servicer").select("Big Bank, N.A.").run()
+    at.sidebar.selectbox(key="servicer").select("Big Bank, N.A.").run()
     assert not at.exception
     summaries = [p for name, p in fake.calls if name == "watchlist_summary" and p.get("servicer")]
     assert summaries

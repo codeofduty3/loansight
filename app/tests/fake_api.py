@@ -224,8 +224,10 @@ class FakeClient:
             ],
         }
 
-    def review_queue(self, release: str | None = None, tier: int | None = None) -> dict:
-        self._log("review_queue", release=release, tier=tier)
+    def review_queue(
+        self, release: str | None = None, tier: int | None = None, servicer: str | None = None
+    ) -> dict:
+        self._log("review_queue", release=release, tier=tier, servicer=servicer)
         release = self._release(release)
         tiers = []
         for t in [tier] if tier else (1, 2, 3, 4):

@@ -34,7 +34,7 @@ def test_filters_reach_the_api(fake):
 
 def test_servicer_filter_reaches_the_api_and_narrows_the_groups(fake):
     at = open_app(fake, page=PAGE)
-    at.main.selectbox[2].select("Big Bank, N.A.").run()  # servicer
+    at.sidebar.selectbox(key="servicer").select("Big Bank, N.A.").run()
     assert not at.exception
     sent = [p for name, p in fake.calls if name == "portfolio_summary" and p["release"] == "2026-06"]
     filtered = [p for p in sent if p["servicer"] == "Big Bank, N.A."]

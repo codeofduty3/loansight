@@ -124,7 +124,7 @@ def test_each_tier_has_its_own_queue(fake):
     at.radio(key="rq_tier").set_value(2).run()
     assert not at.exception
     assert queue_ids(at)[0] == loan_id(2, 1)
-    assert fake.last("review_queue") == {"release": "2026-06", "tier": 2}
+    assert fake.last("review_queue") == {"release": "2026-06", "tier": 2, "servicer": None}
     assert "Ordered by the model: highest probability of default first" in [c.value for c in at.caption]
 
 

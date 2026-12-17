@@ -217,3 +217,10 @@ def test_reviews_csv_has_every_matching_row(app):
     assert len(rows) == 2
     assert rows[1].startswith("L10,2025-12,confirm,,ana@example.com,")
     assert "DTI 49%" in rows[1]
+
+
+def test_queue_for_a_servicer_with_no_loans_keeps_every_tier(app):
+    body = app.get("/review-queue?servicer=No%20such%20servicer").json()
+    assert [t["tier"] for t in body["tiers"]] == [1, 2, 3, 4]
+    assert [(t["tier_loans"], t["items"]) for t in body["tiers"]] == [(0, [])] * 4
+    assert body["tiers"][0]["order_source"] == RULE_THEN_MODEL[1]  # the tier's order is the release's

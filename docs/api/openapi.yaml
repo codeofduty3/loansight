@@ -198,6 +198,13 @@ paths:
           in: query
           description: One tier's queue; all four when left out
           schema: {type: integer, minimum: 1, maximum: 4}
+        - name: servicer
+          in: query
+          description: >-
+            Servicer name as Fannie Mae reports it (`Not reported` for a blank one). Keeps only that
+            servicer's loans: each queue is that servicer's next 50 unreviewed loans, and the tier counts and
+            review counts cover only its loans
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: One queue per tier, each in `queue_rank` order

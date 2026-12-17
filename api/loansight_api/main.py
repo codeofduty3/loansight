@@ -359,9 +359,12 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
         tier: Annotated[int | None, Query(ge=1, le=4)] = None,
+        servicer: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     ) -> ReviewQueue:
         latest = request.app.state.reviews.latest(release)
-        return read_queue(live.cursor(), release, release == live.pointer.live_release, latest, tier)
+        return read_queue(
+            live.cursor(), release, release == live.pointer.live_release, latest, tier, servicer
+        )
 
     @protected.post(
         "/watchlist/{loan_id}/review",
