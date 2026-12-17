@@ -379,7 +379,7 @@ Every loan acquired from 2019 Q1 on, about 15 million rows and 0.2 GB. Find a lo
 
 ### `serving/current.json`
 
-Says which serving file is live. `export_serving` writes it last, after the file is uploaded, so a failed run leaves the API on the previous release. The API reads it every 15 minutes. Defined as `ServingPointer` in `schemas.py`, which rejects a file that breaks any rule below.
+Says which serving file is live. `export_serving` writes it last, after the file is uploaded, so a failed run leaves the API on the previous release. The API reads it every 15 minutes, and right after `export_serving` writes it, when the pipeline has `API_RELOAD_URL` set (`POST /serving/reload`). Defined as `ServingPointer` in `schemas.py`, which rejects a file that breaks any rule below.
 
 | Field | Type | Meaning |
 |---|---|---|
