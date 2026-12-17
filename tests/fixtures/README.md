@@ -68,7 +68,7 @@ make fixture-inputs-push
 
 ### What's in it
 
-Built on 2026-12-14 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 5 (one list, with `watchlist.rule_rank_in_tier`, and R4's `design_check` rows). The list, list movement and fairness report come from `risk/loansight_risk/watchlist.py` and `fairness.py`, the code the pipeline runs; the counts below are unchanged from the build of 2026-12-12. The file is 3.94 MB. Only `design_check` (R4's 112 rows) is new since the `rule_rank_in_tier` build of the same day: the other tables have the same rows, with probabilities equal to within 6e-16 (floating-point summation order).
+Built on 2026-12-14 from the 20% sample (data through June 2026), with `SCHEMA_VERSION` 5 (one list, with `watchlist.rule_rank_in_tier`, and R4's `design_check` rows). The list, list movement and fairness report come from `risk/loansight_risk/watchlist.py` and `fairness.py`, the code the pipeline runs; the counts below are unchanged from the build of 2026-12-12. The file is 3.94 MB. Rebuilt on 2026-12-17 with `servicer` in `portfolio_summary`'s key (field 6 from `loan_snapshots`, `Not reported` when blank): 8,929 rows across the three releases, and the file is 4.47 MB (SHA-256 `8f80a6d9…`). Only `design_check` (R4's 112 rows) is new since the `rule_rank_in_tier` build of the same day: the other tables have the same rows, with probabilities equal to within 6e-16 (floating-point summation order).
 
 | Release | Outcomes | Active loans | Payment-trouble list | Tier 1 | Tier 2 | Tier 3 | Tier 4 | New to the list |
 |---|---|---|---|---|---|---|---|---|
