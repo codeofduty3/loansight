@@ -15,6 +15,7 @@ st.title("Fairness")
 st.caption(
     "Whether the list flags some groups more than others, and whether its flags are as accurate for them."
 )
+ui.not_by_servicer()
 
 with st.container(border=True):
     st.markdown(

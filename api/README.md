@@ -154,13 +154,13 @@ An analyst confirms or dismisses a loan's flag with `POST /watchlist/{loan_id}/r
 | `reviewer` | text | `X-Analyst` |
 | `decided_at` | text | UTC time, ISO 8601 |
 
-A loan's current decision for a release is its latest row; a changed decision adds a row, so every earlier one is kept. The queues are not stored. On each request, each tier's queue is its 50 loans (`QUEUE_SIZE`, `review_queue_size`) with the lowest `rank_in_tier` in the release's `watchlist` and no review for that release, so a reviewed loan leaves and the next one fills in.
+A loan's current decision for a release is its latest row; a changed decision adds a row, so every earlier one is kept. The queues are not stored. On each request, each tier's queue is its 50 loans (`QUEUE_SIZE`, `review_queue_size`) with the lowest `rank_in_tier` in the release's `watchlist` and no review for that release, so a reviewed loan leaves and the next one fills in. With `servicer`, the same rule runs over that servicer's loans only, so the queue is its own; `/watchlist`'s `in_review_queue` still refers to the unfiltered queues.
 
 | Rule | As built |
 |---|---|
 | Who can be reviewed | A loan in its tier's queue for the release, or one that already has a review for it (a changed decision); otherwise 409. No such loan in `loan_index`, or a release not served: 404 |
 | Request | `release` (`YYYY-MM`), `decision`, and an optional `reason` on either decision, up to 1,000 characters; spaces around it are dropped. A bad body or a missing or malformed `X-Analyst`: 422 |
-| `/review-queue` | Every tier, or only `tier`, with `tier_loans`, and `reviewed`, `confirmed` and `dismissed` counted from each loan's current decision. Items are `/watchlist` rows with `queue_rank` |
+| `/review-queue` | Every tier, or only `tier`, and `servicer` to keep one servicer's loans (its queues are that servicer's next 50 per tier; the counts cover only its loans), with `tier_loans`, and `reviewed`, `confirmed` and `dismissed` counted from each loan's current decision. Items are `/watchlist` rows with `queue_rank` |
 | `/reviews` | Each loan and release's current decision, newest first, 100 a page or every row with `format=csv`; `decision` (`confirm` by default, `dismiss` or `all`), `reviewed_release` and `reviewer` filter on the current decision. A malformed `reviewed_release` or `reviewer`: 422 |
 
 | Issue | As built | Why |

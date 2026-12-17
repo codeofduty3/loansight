@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from loansight_api.lists import (
+    GROUPS,
     LIST_FROM,
     PAGE_SIZE,
     ROW_SELECT,
@@ -140,11 +141,19 @@ class ReviewStore:
         return review
 
 
-def _queue_where(tier: int | None) -> str:
+# The servicer narrowing for queries that join listed_loans as ``l`` (LIST_FROM); a blank servicer is
+# SERVICER_NOT_REPORTED, as in /portfolio/summary.
+SERVICER_WHERE = f"{GROUPS['servicer'][0]} = ?"
+
+
+def _queue_where(tier: int | None, servicer: bool = False) -> str:
     """Loans of the release with no review, the first ``QUEUE_SIZE`` of each tier by ``rank_in_tier``.
-    Parameters: the release month and the reviewed loan IDs (and the tier when given)."""
+    Parameters: the release month, the reviewed loan IDs, then the tier and the servicer when given.
+    ``servicer`` narrows to one servicer's loans, so the queue is that servicer's next 50 per tier;
+    it needs the ``l`` alias (LIST_FROM)."""
     by_tier = " AND w.tier = ?" if tier is not None else ""
-    return f"""w.release_month = ? AND NOT list_contains(?::VARCHAR[], w.loan_id){by_tier}
+    by_servicer = f" AND {SERVICER_WHERE}" if servicer else ""
+    return f"""w.release_month = ? AND NOT list_contains(?::VARCHAR[], w.loan_id){by_tier}{by_servicer}
                QUALIFY row_number() OVER (PARTITION BY w.tier ORDER BY w.rank_in_tier) <= {QUEUE_SIZE}"""
 
 
@@ -175,15 +184,23 @@ def reviewable(cur: Any, loan_id: str, release: str, latest: dict[str, Review]) 
 
 
 def read_queue(
-    cur: Any, release: str, is_live: bool, latest: dict[str, Review], tier: int | None
+    cur: Any,
+    release: str,
+    is_live: bool,
+    latest: dict[str, Review],
+    tier: int | None,
+    servicer: str | None = None,
 ) -> ReviewQueue:
     """One queue per tier (or only ``tier``), tier 1 first, each in ``queue_rank`` order, with the tier's
-    loan and review counts for the release."""
+    loan and review counts for the release. ``servicer`` keeps only that servicer's loans in every count
+    and queue; a reviewed loan of another servicer counts nowhere."""
     month = parse_release(release)
-    params: list[Any] = [month, sorted(latest)] + ([tier] if tier is not None else [])
+    by_servicer = [] if servicer is None else [servicer]
+    params: list[Any] = [month, sorted(latest)] + ([tier] if tier is not None else []) + by_servicer
     found = records(
         cur,
-        f"SELECT {ROW_SELECT} FROM {LIST_FROM} WHERE {_queue_where(tier)} ORDER BY w.tier, w.rank_in_tier",  # noqa: S608
+        f"SELECT {ROW_SELECT} FROM {LIST_FROM} WHERE {_queue_where(tier, servicer is not None)} "  # noqa: S608
+        "ORDER BY w.tier, w.rank_in_tier",
         params,
     )
     labels = code_labels(cur)
@@ -193,19 +210,33 @@ def read_queue(
         queue = items.setdefault(row.tier, [])
         queue.append(QueueItem(**row.model_dump(exclude_unset=True), queue_rank=len(queue) + 1))
 
+    # The tier of each reviewed loan on the list (of this servicer, when one is given).
     tiers_of = dict(
         cur.execute(
-            f"""SELECT loan_id, tier FROM {WATCHLIST}
-                WHERE release_month = ? AND list_contains(?::VARCHAR[], loan_id)""",  # noqa: S608
-            [month, sorted(latest)],
+            f"""SELECT w.loan_id, w.tier FROM {LIST_FROM}
+                WHERE w.release_month = ? AND list_contains(?::VARCHAR[], w.loan_id)
+                {f"AND {SERVICER_WHERE}" if servicer is not None else ""}""",  # noqa: S608
+            [month, sorted(latest), *by_servicer],
+        ).fetchall()
+    )
+    # Every tier of the release has a queue, even one with no loans of this servicer (count 0).
+    sources = dict(
+        cur.execute(
+            f"SELECT tier, any_value(order_source) FROM {WATCHLIST} WHERE release_month = ? GROUP BY tier",  # noqa: S608
+            [month],
+        ).fetchall()
+    )
+    counts = dict(
+        cur.execute(
+            f"""SELECT w.tier, count(*) FROM {LIST_FROM}
+                WHERE w.release_month = ? {f"AND {SERVICER_WHERE}" if servicer is not None else ""}
+                GROUP BY w.tier""",  # noqa: S608
+            [month, *by_servicer],
         ).fetchall()
     )
     out = []
-    for t, source, n in cur.execute(
-        f"""SELECT tier, any_value(order_source), count(*) FROM {WATCHLIST}
-            WHERE release_month = ? GROUP BY tier ORDER BY tier""",  # noqa: S608
-        [month],
-    ).fetchall():
+    for t in sorted(sources):
+        source, n = sources[t], counts.get(t, 0)
         if tier is not None and t != tier:
             continue
         decisions = [r.decision for loan, r in latest.items() if tiers_of.get(loan) == t]

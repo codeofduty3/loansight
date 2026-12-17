@@ -285,9 +285,64 @@ def release_bar(*, at_top: bool) -> None:
             st.caption(caption)
         return
     with st.container(border=True):
-        pick, info = st.columns([1, 3], vertical_alignment="center")
+        pick, servicer_pick, info = st.columns([1, 1, 2], vertical_alignment="center")
         pick.selectbox("Release", options, format_func=label, key="release", help=RELEASE_HELP)
+        servicer_select(servicer_pick)  # on Home the Servicer filter sits beside the release
         info.caption(caption)
+
+
+SERVICER_KEY = "servicer"  # the sidebar's Servicer filter, kept in session state for every page
+SERVICER_HELP = "Narrows the loan pages to one servicer. Pages marked as covering all servicers ignore it."
+
+
+def servicer() -> str | None:
+    """The servicer the sidebar filter names, or None for all servicers."""
+    return st.session_state.get(SERVICER_KEY)
+
+
+def servicer_select(where: Any) -> None:
+    """The Servicer selectbox, drawn in ``where`` (a sidebar or a column). Its choices are the servicers at
+    the selected release; a servicer that is not in them (another release) goes back to All servicers."""
+    rel = st.session_state.get("release")
+    if not rel:
+        return
+    groups = fetch(client().portfolio_summary, rel, "servicer")["groups"]
+    options = sorted(g["group"] for g in groups)
+    if servicer() not in [None, *options]:
+        st.session_state[SERVICER_KEY] = None
+    where.selectbox(
+        "Servicer",
+        [None, *options],
+        format_func=lambda s: "All servicers" if s is None else s,
+        key=SERVICER_KEY,
+        help=SERVICER_HELP,
+    )
+
+
+def servicer_bar() -> None:
+    """The Servicer filter in the sidebar, on every page but Home (where release_bar draws it beside the
+    release)."""
+    with st.sidebar:
+        servicer_select(st)
+
+
+def group_choices(groups: dict[str, str], key: str) -> list[str]:
+    """The keys of a group-by picker. Grouping by servicer is offered only with All servicers selected:
+    a single servicer has one group. A pick that is no longer offered is dropped, so the picker falls back
+    to its first choice."""
+    choices = [g for g in groups if not (g == "servicer" and servicer())]
+    if st.session_state.get(key) not in choices:
+        st.session_state.pop(key, None)
+    return choices
+
+
+def not_by_servicer() -> None:
+    """Say, on a page the servicer filter does not reach, that it covers every servicer."""
+    if servicer():
+        st.info(
+            f"This page covers all servicers, so the Servicer filter ({servicer()}) does not apply here.",
+            icon=":material/info:",
+        )
 
 
 def sidebar() -> None:

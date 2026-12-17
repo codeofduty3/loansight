@@ -25,10 +25,11 @@ def test_sidebar_has_the_release_selector_and_the_reviewer(fake):
 
 def test_release_is_at_the_top_of_home_and_in_the_sidebar_on_other_pages(fake):
     home = open_app(fake)
-    assert [s.key for s in home.sidebar.selectbox] == []  # no release in the sidebar on Home
-    assert next(s.key for s in home.main.selectbox) == "release"  # the first thing in the main area
+    assert [s.key for s in home.sidebar.selectbox] == []  # no release or servicer in the sidebar on Home
+    # the release and the servicer side by side, first in the main area
+    assert [s.key for s in home.main.selectbox][:2] == ["release", "servicer"]
     other = open_app(fake, page="app_pages/payment_trouble.py")
-    assert [s.key for s in other.sidebar.selectbox] == ["release"]
+    assert [s.key for s in other.sidebar.selectbox] == ["release", "servicer"]
     assert "release" not in [s.key for s in other.main.selectbox]
 
 
