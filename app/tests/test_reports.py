@@ -169,3 +169,9 @@ def test_rule0_text_says_when_the_design_is_not_confirmed():
     text = reports.rule0_text(v, {"verdicts": [v]})
     assert "(95% interval -3 to +15)" in text
     assert text.endswith("so every tier uses the rule order.")
+
+
+def test_answer_footer_names_the_release_and_serving_file():
+    reply = {"release": "2026-06", "data_version": "a1b2c3d4e5f6789012ab"}
+    assert reports.answer_footer(reply) == "Data: June 2026 release · serving file a1b2c3d4e5f6"
+    assert reports.answer_footer({"release": "2026-05"}) == "Data: May 2026 release"

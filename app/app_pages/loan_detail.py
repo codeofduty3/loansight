@@ -4,7 +4,7 @@ import altair as alt
 import httpx
 import streamlit as st
 
-from loansight_app import fmt, ui
+from loansight_app import fmt, reports, ui
 from loansight_app.api_client import APIError
 
 release = ui.require_release()
@@ -345,6 +345,7 @@ with right:
                 for cite in answer.get("citations") or []:
                     st.caption(f"[{cite['doc']} · {cite['section_id']}]({cite['url']}) {cite['title']}")
                 ui.tool_calls(answer.get("tool_calls"))
+                st.caption(reports.answer_footer(answer))
 
     if release.get("outcome_status") != "unknown" or status != "active":
         with st.container(border=True):

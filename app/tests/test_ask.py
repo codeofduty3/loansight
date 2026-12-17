@@ -91,3 +91,8 @@ def test_refused_turns_are_not_sent_as_history(fake):
     at = ask(open_app(fake, page=PAGE), "What is the race of the borrower on loan 1?")
     ask(at, "Which states have the most tier 1 loans?")
     assert fake.last("ask")["history"] == []
+
+
+def test_the_answer_footer_names_the_release_and_serving_file(fake):
+    at = ask(open_app(fake, page=PAGE), "Which states have the most tier 1 loans?")
+    assert any(c.value.startswith("Data: June 2026 release") for c in at.caption)

@@ -462,6 +462,16 @@ STATUS_LABELS = {
 }
 
 
+def answer_footer(reply: dict) -> str:
+    """Which data the answer was read from: the release it is about and the serving file that answered
+    (its SHA-256, shortened; left out when the API did not send one). Built from the reply's own fields,
+    so the text is never written by the model."""
+    parts = [f"Data: {release_label(reply.get('release'))} release"]
+    if reply.get("data_version"):
+        parts.append(f"serving file {reply['data_version'][:12]}")
+    return " · ".join(parts)
+
+
 def answer_badges(reply: dict) -> list[str]:
     """Short labels shown above an answer: who answered, the grounding check, the row count."""
     badges = []

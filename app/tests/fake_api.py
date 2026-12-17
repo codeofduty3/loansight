@@ -389,6 +389,8 @@ class FakeClient:
         self._log("explain", loan_id=loan_id, release=release)
         return {
             "status": "fallback",
+            "release": "2026-06",
+            "data_version": "a1b2c3d4e5f6789012ab",
             "confidence": "low",
             "grounded": None,
             "fallback_used": True,

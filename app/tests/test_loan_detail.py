@@ -90,6 +90,7 @@ def test_explain_this_flag(fake):
     assert not at.exception
     assert fake.last("explain") == {"loan_id": lid, "release": "2026-06"}
     assert "Template explanation" in " ".join(m.value for m in at.markdown)
+    assert "Data: June 2026 release · serving file a1b2c3d4e5f6" in [c.value for c in at.caption]
 
 
 def test_a_loan_link_opens_in_a_new_session_at_its_release(fake):
