@@ -256,7 +256,7 @@ Changes to the gold tables the serving file copies, and to the tables built for 
 | `loan_history` `months_delinquent` and `current_interest_rate` always set | Null in the month the loan leaves the book | Fannie Mae reports no delinquency status (`XX`) or rate in the exit month |
 | Not in the proposal: the API counts the queue results on each request, from `watchlist` and `listed_loans` (`SCHEMA_VERSION` 5) | `queue_results`, one row per release and tier, built at export by `queue_results_sql` (`SCHEMA_VERSION` 6). The API reads it, so the page doesn't count every loan on each view | The count over every loan on the list took about 16 seconds on staging, past the app's 15-second timeout, so the page showed the "not responding" banner ([#37](https://github.com/codeofduty3/loansight/issues/37)) |
 | The 14-release design check is a result in the docs; the serving file has no table for it | `design_check`, copied from gold (`SCHEMA_VERSION` 5), with the verdict recomputed from the rows by the API (`/model/design-check`) | The Releases and model page shows rule 0's verdict from the served rows, so the number on the page is the one the rows give ([#37](https://github.com/codeofduty3/loansight/issues/37)) |
-| `serving/current.json` points at the live serving file and lists the served releases; its fields aren't given | The fields in [`serving/current.json`](#servingcurrentjson) below; `served_releases` may have gaps | The API needs the file's hash and releases before it opens it; gaps let the fixture serve a release with complete outcomes |
+| `serving/current.json` points at the live serving file and lists the served releases; its fields aren't given | The fields in the serving pointers ([above](#serving-pointers)) below; `served_releases` may have gaps | The API needs the file's hash and releases before it opens it; gaps let the fixture serve a release with complete outcomes |
 
 ### `design_check`
 
@@ -296,7 +296,7 @@ The Risk Explainer's typical value of each numeric column of `listed_loans` at e
 | `median` | decimal | Median over those loans |
 | `p75` | decimal | 75th percentile over those loans |
 
-Added with a `SCHEMA_VERSION` bump to 8. The API refuses a serving file whose `current.json` says any other version, so the live file must be rebuilt by `export_serving` with this code before the API serves again.
+Added with a `SCHEMA_VERSION` bump to 8. The API refuses a serving file whose pointer says any other version, so the live file must be rebuilt by `export_serving` with this code before the API serves again.
 
 ### `listed_loans`
 
@@ -377,9 +377,17 @@ Every loan acquired from 2019 Q1 on, about 15 million rows and 0.2 GB. Find a lo
 | `final_outcome` | string | `active`, `defaulted`, `prepaid` or `other_exit`, as of the latest data |
 | `outcome_month` | date | Month of the default or exit; null while `active` |
 
-### `serving/current.json`
+### Serving pointers
 
-Says which serving file is live. `export_serving` writes it last, after the file is uploaded, so a failed run leaves the API on the previous release. The API reads it every 15 minutes, and right after `export_serving` writes it, when the pipeline has `API_RELOAD_URL` set (`POST /serving/reload`). Defined as `ServingPointer` in `schemas.py`, which rejects a file that breaks any rule below.
+Each pointer says which serving file is live and is written last, after the file is uploaded, so a failed run leaves its API on the previous release. There are three kinds, all `ServingPointer` in `schemas.py`, and each names a file by a `path` relative to the bucket root:
+
+| Key | Written by | Read by |
+|---|---|---|
+| `serving/{release}/pointer.json` | `export_serving`, for every build | `promote_serving` (the release's pointer, to copy) |
+| `serving/staging.json` | `export_serving`, for every build | Staging's API: it follows the newest build |
+| `serving/production.json` | `promote_serving` only | Production's API: it serves only a promoted release |
+
+`serving/current.json` is the pointer before this split. The pipeline no longer writes it; delete it once both environments are on their own pointers. The API reads its pointer every 15 minutes, and right after a write when the matching reload URL is set (`API_RELOAD_URL` for staging, `API_RELOAD_PRODUCTION_URL` for production; `POST /serving/reload`). A pointer that breaks any rule below is rejected.
 
 | Field | Type | Meaning |
 |---|---|---|

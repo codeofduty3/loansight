@@ -32,7 +32,7 @@ reading gold and silver parquet straight from S3).
 | 5 | `build_gold_auto` (after the manifest; `build_gold` on a param run) | Silver performance once, cached for every pass (snapshot, outcome refreshes, `dq_gold`); `silver/fannie_origination` | `gold/loan_snapshots/release={t}/`; refreshed `gold/loan_outcomes/release={t'}/` for the four releases before `t` |
 | 6 | `rules_and_tiers` → `retrain_model` → `score_trouble_loans` | The release's snapshots; the training and held-out releases' snapshots and outcomes; the registry and the model in use | `gold/loan_flags/release={t}/`, a `gold/model_registry` row and `models/{version}/model.json`, `gold/loan_scores/release={t}/` |
 | 7 | `build_watchlist` → `fairness_report` | The flags, scores and previous release's list; `gold/hmda_context` bands (old metro codes mapped) | `gold/watchlist/`, `gold/list_movement/`, `gold/fairness_report/` for the release; `fairness_report` again for the four releases before it, whose outcomes gold just refreshed |
-| 8 | `export_serving` | Every served release's gold tables; silver performance for the listed loans' history and the loan index | `serving/{release}/loansight.duckdb` (checked against `SERVING_TABLES` first), then `serving/current.json` last; the record under `bronze/_manifests/serving/`; then `POST /serving/reload` on the API when `API_RELOAD_URL` is set (a failure only leaves the switch to the API's 15-minute timer) |
+| 8 | `export_serving` | Every served release's gold tables; silver performance for the listed loans' history and the loan index | `serving/{release}/loansight.duckdb` (checked against `SERVING_TABLES` first), then `serving/{release}/pointer.json` and `serving/staging.json` last; `serving/production.json` only on promotion (`promote_serving`); the record under `bronze/_manifests/serving/`; then `POST /serving/reload` on the API when `API_RELOAD_URL` is set (a failure only leaves the switch to the API's 15-minute timer) |
 | 9 | `rag_refresh` (in `daily_run`, beside the release run) | The Fannie Mae guide pages; `rag/raw/glossary.pdf` and `rag/current.json` in S3 | `rag/{corpus_version}/`, then `rag/current.json` |
 
 HMDA flows in its own DAG: `bronze/hmda/` → `silver/hmda_clean/` →
@@ -128,7 +128,7 @@ Staging and production run the same code from different branches: a merge to `st
 | API secrets | Parameter Store `/loansight/api/staging/` | Parameter Store `/loansight/api/production/` |
 | Settings that aren't secret | `/opt/loansight/staging.env` (`LOANSIGHT_ENV=staging`) | `/opt/loansight/production.env` (`LOANSIGHT_ENV=production`) |
 | Reviews and LLM call log (SQLite) | `/opt/loansight/data/staging/loansight.sqlite` | `/opt/loansight/data/production/loansight.sqlite` |
-| Serving file and guidance index | `serving/current.json`, `rag/current.json` (shared) | The same files |
+| Serving file and guidance index | `serving/staging.json` and `serving/production.json`, `rag/current.json` (shared) | The same files |
 | Streamlit app URL | `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), no password | `https://app.98-91-144-139.sslip.io`, no password |
 | Streamlit app container | `app-staging` on `loansight-api`, capped at 512 MB; image `loansight-app:staging-<commit>` | `app-production` on `loansight-api`, capped at 512 MB; image `loansight-app:production-<commit>` |
 | App secrets | `api_url` `http://api-staging:8000`, `api_key` from `/loansight/api/staging/LOANSIGHT_API_KEY`; reviewer list `/loansight/app/staging/access/reviewers` | The same under `production` |

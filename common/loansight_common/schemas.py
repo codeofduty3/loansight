@@ -849,7 +849,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class ServingPointer(BaseModel):
-    """``serving/current.json``: which serving file is live.
+    """A serving pointer (``serving/staging.json``, ``serving/production.json``, ``serving/{release}/pointer.json``): which serving file it names.
 
     ``export_serving`` writes it last, after the file is uploaded, so a failed run leaves the API on
     the previous release. ``path`` is relative to the folder that holds ``serving/`` (the bucket root

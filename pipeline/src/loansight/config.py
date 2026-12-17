@@ -87,6 +87,10 @@ class Settings:
     # Empty: no call. The key is the API's LOANSIGHT_API_KEY.
     api_reload_url: str = field(default_factory=lambda: _env("API_RELOAD_URL"))
     api_reload_key: str = field(default_factory=lambda: _env("API_RELOAD_KEY"))
+    # Production's API, called only when a release is promoted (serving_promote.py).
+    # Its key is production's LOANSIGHT_API_KEY.
+    api_reload_production_url: str = field(default_factory=lambda: _env("API_RELOAD_PRODUCTION_URL"))
+    api_reload_production_key: str = field(default_factory=lambda: _env("API_RELOAD_PRODUCTION_KEY"))
     fannie_token_url: str = field(default_factory=lambda: _env("FANNIE_TOKEN_URL"))
     fannie_client_id: str = field(default_factory=lambda: _env("FANNIE_CLIENT_ID"))
     fannie_client_secret: str = field(default_factory=lambda: _env("FANNIE_CLIENT_SECRET"))

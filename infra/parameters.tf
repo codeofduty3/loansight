@@ -118,6 +118,11 @@ locals {
     SPARK_CORES_MAX       = { type = "String", required = true, purpose = "Spark size for the processing instance" }
     SPARK_DRIVER_MEMORY   = { type = "String", required = false, purpose = "Spark size for the processing instance" }
     SPARK_GOLD_CORES_MAX  = { type = "String", required = false, purpose = "Core cap for a gold build, which runs alone (unset = SPARK_CORES_MAX)" }
+    # Staging's API, called after every export; production's, called only by promote_serving.
+    API_RELOAD_URL            = { type = "String", required = false, purpose = "Staging API's /serving/reload, after each export (unset = timer only)" }
+    API_RELOAD_KEY            = { type = "SecureString", required = false, purpose = "Staging API's LOANSIGHT_API_KEY, for API_RELOAD_URL" }
+    API_RELOAD_PRODUCTION_URL = { type = "String", required = false, purpose = "Production API's /serving/reload, after a promotion (unset = timer only)" }
+    API_RELOAD_PRODUCTION_KEY = { type = "SecureString", required = false, purpose = "Production API's LOANSIGHT_API_KEY, for API_RELOAD_PRODUCTION_URL" }
   }
 
   # Set for each environment, under /loansight/api/staging/ and /loansight/api/production/.

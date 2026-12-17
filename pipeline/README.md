@@ -136,7 +136,9 @@ s3://<bucket>/
                                                          copied into the serving file (U2, schema 5)
   models/<version>/model.json                            each retrain's fitted model
   serving/<release>/loansight.duckdb                     the serving file (docs/data.md, Serving file)
-  serving/current.json                                   pointer to the live serving file, written last
+  serving/{release}/pointer.json                         that build's pointer (promote_serving copies it)
+  serving/staging.json                                   pointer staging's API reads: the newest build
+  serving/production.json                                pointer production's API reads: the promoted release
   manifests/<release>.json                               per quarter: file, size, SHA-256,
   manifests/latest.json                                  row count, silver check results
 ```
@@ -180,7 +182,7 @@ Python (`src/loansight/risk_tasks.py`), not Spark: DuckDB reads the gold and
 silver parquet straight from S3 and calls the functions in
 `../risk/loansight_risk` (mounted at `/opt/airflow/risk`). `export_serving`
 writes `serving/<release>/loansight.duckdb`, checks it against
-`SERVING_TABLES`, then writes `serving/current.json` last. Then it calls the API's `POST /serving/reload` (`src/loansight/api_reload.py`) when `API_RELOAD_URL` is set, so the new file is live at once; with the URL unset the call is skipped. `dags/risk_backfill.py`
+`SERVING_TABLES`, then writes `serving/{release}/pointer.json` and `serving/staging.json` last. Then it calls staging's API `POST /serving/reload` (`src/loansight/api_reload.py`) when `API_RELOAD_URL` is set, so the new file is live on staging at once; with the URL unset the call is skipped. Production changes only when `promote_serving` (`dags/promote_serving.py`, `src/loansight/serving_promote.py`) copies a release's pointer to `serving/production.json` and calls `API_RELOAD_PRODUCTION_URL`. `dags/risk_backfill.py`
 replays the same steps over past releases, oldest first
 ([operations.md](../docs/operations.md#steps-3-and-4-the-risk-tables-and-the-serving-file)).
 
