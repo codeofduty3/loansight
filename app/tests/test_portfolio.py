@@ -32,6 +32,18 @@ def test_filters_reach_the_api(fake):
     assert metric(at, "Active loans").value == "1,000"
 
 
+def test_servicer_filter_reaches_the_api_and_narrows_the_groups(fake):
+    at = open_app(fake, page=PAGE)
+    at.main.selectbox[2].select("Big Bank, N.A.").run()  # servicer
+    assert not at.exception
+    sent = [p for name, p in fake.calls if name == "portfolio_summary" and p["release"] == "2026-06"]
+    filtered = [p for p in sent if p["servicer"] == "Big Bank, N.A."]
+    assert filtered  # the cards and the year charts
+    assert any("Big Bank, N.A. only" in c.value for c in at.caption)
+    at.selectbox(key="pf_group_by").select("servicer").run()
+    assert list(at.dataframe[0].value["Servicer"]) == ["Big Bank, N.A."]
+
+
 def test_group_table_has_header_help(fake):
     at = open_app(fake, page=PAGE)
     at.selectbox(key="pf_group_by").select("state").run()

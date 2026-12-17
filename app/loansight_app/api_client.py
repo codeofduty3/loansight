@@ -86,11 +86,11 @@ class LoanSightClient:
     def watchlist_csv(self, release: str | None = None, **filters: Any) -> str:
         return self.get_csv("/watchlist", release=release, **filters)
 
-    def watchlist_summary(self, release: str | None, group_by: str) -> dict:
-        return self.get("/watchlist/summary", release=release, group_by=group_by)
+    def watchlist_summary(self, release: str | None, group_by: str, servicer: str | None = None) -> dict:
+        return self.get("/watchlist/summary", release=release, group_by=group_by, servicer=servicer)
 
-    def watchlist_movement(self, release: str | None = None) -> dict:
-        return self.get("/watchlist/movement", release=release)
+    def watchlist_movement(self, release: str | None = None, servicer: str | None = None) -> dict:
+        return self.get("/watchlist/movement", release=release, servicer=servicer)
 
     # Reviews
 
@@ -120,9 +120,15 @@ class LoanSightClient:
         group_by: str = "acq_year",
         acq_year: int | None = None,
         state: str | None = None,
+        servicer: str | None = None,
     ) -> dict:
         return self.get(
-            "/portfolio/summary", release=release, group_by=group_by, acq_year=acq_year, state=state
+            "/portfolio/summary",
+            release=release,
+            group_by=group_by,
+            acq_year=acq_year,
+            state=state,
+            servicer=servicer,
         )
 
     def fairness(self, release: str | None = None, group_type: str = "hmda_minority") -> dict:

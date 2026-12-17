@@ -327,9 +327,10 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
         group_by: Literal["state", "acq_year", "channel", "purpose", "msa"],
+        servicer: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     ) -> WatchlistSummary:
         p = live.pointer
-        return read_summary(live.cursor(), release, p.live_release, p.served_releases, group_by)
+        return read_summary(live.cursor(), release, p.live_release, p.served_releases, group_by, servicer)
 
     @protected.get(
         "/watchlist/movement",
@@ -341,8 +342,9 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     def watchlist_movement(
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
+        servicer: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     ) -> Movement:
-        return read_movement(live.cursor(), release)
+        return read_movement(live.cursor(), release, servicer)
 
     @protected.get(
         "/review-queue",
@@ -448,9 +450,10 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         group_by: Literal["acq_year", "state", "msa", "servicer"] = "acq_year",
         acq_year: Annotated[int | None, Query(ge=2019)] = None,
         state: Annotated[str | None, Query(pattern="^[A-Z]{2}$")] = None,
+        servicer: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     ) -> PortfolioSummary:
         p = live.pointer
-        return read_portfolio(live.cursor(), release, p.live_release, group_by, acq_year, state)
+        return read_portfolio(live.cursor(), release, p.live_release, group_by, acq_year, state, servicer)
 
     @protected.get(
         "/fairness",

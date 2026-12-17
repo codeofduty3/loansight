@@ -181,8 +181,8 @@ class FakeClient:
         items = self.watchlist(release, **filters)["items"]
         return "loan_id,tier\n" + "".join(f"{r['loan_id']},{r['tier']}\n" for r in items)
 
-    def watchlist_summary(self, release: str | None, group_by: str) -> dict:
-        self._log("watchlist_summary", release=release, group_by=group_by)
+    def watchlist_summary(self, release: str | None, group_by: str, servicer: str | None = None) -> dict:
+        self._log("watchlist_summary", release=release, group_by=group_by, servicer=servicer)
         release = self._release(release)
         values = {
             "state": [(s, s, None) for s in STATES],
@@ -195,6 +195,8 @@ class FakeClient:
         for group, _field, label in values:
             key = "state" if group_by == "state" else group_by
             rows = [r for r in self.rows[release] if r.get(key, default.get(key)) == group]
+            if servicer:
+                rows = [r for r in rows if r.get("servicer", "Big Bank, N.A.") == servicer]
             groups.append(
                 {
                     "group": group,
@@ -210,8 +212,8 @@ class FakeClient:
             )
         return {"release": release, "group_by": group_by, "groups": groups}
 
-    def watchlist_movement(self, release: str | None = None) -> dict:
-        self._log("watchlist_movement", release=release)
+    def watchlist_movement(self, release: str | None = None, servicer: str | None = None) -> dict:
+        self._log("watchlist_movement", release=release, servicer=servicer)
         return {
             "release": self._release(release),
             "previous_release": "2026-03",
@@ -415,8 +417,16 @@ class FakeClient:
         group_by: str = "acq_year",
         acq_year: int | None = None,
         state: str | None = None,
+        servicer: str | None = None,
     ) -> dict:
-        self._log("portfolio_summary", release=release, group_by=group_by, acq_year=acq_year, state=state)
+        self._log(
+            "portfolio_summary",
+            release=release,
+            group_by=group_by,
+            acq_year=acq_year,
+            state=state,
+            servicer=servicer,
+        )
         release = self._release(release)
         known = OUTCOMES[release] != "unknown"
         names = {
@@ -429,6 +439,8 @@ class FakeClient:
             names["acq_year"] = [str(acq_year)]
         if group_by == "state" and state:
             names["state"] = [state]
+        if servicer:
+            names["servicer"] = [s for s in names["servicer"] if s == servicer]
 
         def row(group: str, k: int, n: int) -> dict:
             defaults = 10 + k if known else None

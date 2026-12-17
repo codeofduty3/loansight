@@ -129,6 +129,18 @@ def test_portfolio_groups_by_servicer(reports):
     assert [g["group"] for g in only_tx["groups"]] == ["Beta Servicer"]
 
 
+def test_portfolio_servicer_filter_narrows_totals_and_groups(reports):
+    body = reports.get(
+        "/portfolio/summary?release=2025-06&group_by=acq_year&servicer=Alpha%20Servicer"
+    ).json()
+    assert body["totals"]["active_loans"] == 500
+    assert body["totals"]["trouble_loans"] == 6
+    assert [g["group"] for g in body["groups"]] == ["2019"]  # Alpha's loans are all in CA, acquired 2019
+    unknown = reports.get("/portfolio/summary?release=2025-06&servicer=Nobody").json()
+    assert unknown["totals"]["active_loans"] == 0
+    assert unknown["groups"] == []
+
+
 def test_portfolio_percentiles_come_from_the_group_list_loans(reports):
     body = reports.get("/portfolio/summary?group_by=acq_year").json()
     by_year = {g["group"]: g for g in body["groups"]}
