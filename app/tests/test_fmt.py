@@ -232,3 +232,34 @@ def test_queue_frame_marks_the_loans_reviewed_on_the_page():
     styles = fmt.style_reviewed(frame)._compute().ctx
     assert styles[(0, 0)] == [("color", "#9aa0a6")]
     assert (1, 0) not in styles
+
+
+def test_odds_change_pct_is_exp_minus_one():
+    # The three drivers on the loan-detail page: +335%, +38%, +26% in odds, from log-odds weights
+    assert fmt.odds_change_pct(1.4693748544669143) == 335
+    assert fmt.odds_change_pct(0.3234223390526044) == 38
+    assert fmt.odds_change_pct(0.22811396057422484) == 26
+    assert fmt.odds_change_pct(0.0) == 0
+    assert fmt.odds_change_pct(-0.5) == -39
+
+
+def test_driver_chart_rows_show_percent_and_direction():
+    drivers = [
+        {"feature": "late_months_12m", "label": "6+ payments behind", "contribution": 1.4693748544669143},
+        {"feature": "ltv", "contribution": -0.5},
+    ]
+    rows = fmt.driver_chart_rows(drivers)
+    assert list(rows.columns) == ["Driver", "Change in odds", "Bar", "Direction"]
+    assert rows.to_dict("records") == [
+        {"Driver": "6+ payments behind", "Change in odds": 335, "Bar": 300, "Direction": "raises risk"},
+        {"Driver": "Ltv", "Change in odds": -39, "Bar": -39, "Direction": "lowers risk"},
+    ]
+    assert fmt.driver_chart_rows(None).empty
+
+
+def test_driver_chart_bar_is_capped_but_label_keeps_the_true_change():
+    # contribution 3.34 is about +2,700% in odds: the bar stops at +300, the label keeps the full change
+    row = fmt.driver_chart_rows([{"feature": "cures_36m", "contribution": 3.344299}]).iloc[0]
+    assert row["Change in odds"] > 2700
+    assert row["Bar"] == 300
+    assert row["Direction"] == "raises risk"

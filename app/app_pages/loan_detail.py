@@ -2,7 +2,6 @@
 
 import altair as alt
 import httpx
-import pandas as pd
 import streamlit as st
 
 from loansight_app import fmt, ui
@@ -103,14 +102,29 @@ with left:
             ]
         facts(pairs)
         if score.get("top_drivers"):
-            st.markdown("**Top drivers** (↑ raises the probability)")
-            drivers = pd.DataFrame(
-                {
-                    "Driver": [fmt.driver_name(d) for d in score["top_drivers"]],
-                    "Contribution": [d["contribution"] for d in score["top_drivers"]],
-                }
+            st.markdown("**Top drivers**")
+            st.caption(
+                "How much each factor changes this loan's odds of default, compared with a typical loan "
+                "on the list. Red raises risk; blue lowers it. "
+                "Bars stop at ±300%; the label gives the full change."
             )
-            st.bar_chart(drivers, x="Driver", y="Contribution", horizontal=True, height=140)
+            drivers = fmt.driver_chart_rows(score["top_drivers"])
+            bars = alt.Chart(drivers).encode(
+                y=alt.Y("Driver:N", sort=None, title=None),
+                x=alt.X("Bar:Q", title="Change in the odds of default (%, bars capped at ±300)"),
+                color=alt.Color(
+                    "Direction:N",
+                    scale=alt.Scale(domain=["raises risk", "lowers risk"], range=["#c0392b", "#2e86c1"]),
+                    legend=None,
+                ),
+                tooltip=["Driver", "Change in odds", "Direction"],
+            )
+            text = alt.Text("Change in odds:Q", format="+,.0f")
+            # Labels sit past the end of each bar: right of a bar that raises risk, left of one that lowers it
+            rises = alt.datum["Change in odds"] >= 0
+            up = bars.mark_text(align="left", dx=4).encode(text=text).transform_filter(rises)
+            down = bars.mark_text(align="right", dx=-4).encode(text=text).transform_filter(~rises)
+            st.altair_chart((bars.mark_bar() + up + down).properties(height=140), width="stretch")
         elif loan["on_list"]:
             st.caption("No model scored this release, so there is no probability.")
 

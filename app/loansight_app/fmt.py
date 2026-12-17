@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import math
 from datetime import date
 from html import escape
 from typing import Any
@@ -128,6 +129,35 @@ def order_text(tier: int, source: str | None) -> str:
 
 def order_short(source: str | None) -> str:
     return "Model order" if source == "model" else "Rule order"
+
+
+def odds_change_pct(contribution: float) -> int:
+    """The change in the odds of default a driver causes, in whole percent, against a loan at the model's
+    average for the feature: (exp(contribution) − 1) × 100. Computed from the unrounded contribution."""
+    return round((math.exp(contribution) - 1) * 100)
+
+
+# A bar stops at this many percent, so one very large change doesn't flatten the others.
+# Its label keeps the true value.
+BAR_CAP_PCT = 300
+
+
+def driver_chart_rows(drivers: list[dict] | None) -> pd.DataFrame:
+    """One row per driver for the drivers chart: its name, the change in the odds of default in percent (the
+    label), the bar length (that change, capped at ±BAR_CAP_PCT), and whether it raises or lowers risk.
+    Readers see percentages, never the log-odds contribution."""
+    rows = []
+    for d in drivers or []:
+        change = odds_change_pct(d["contribution"])
+        rows.append(
+            {
+                "Driver": driver_name(d),
+                "Change in odds": change,
+                "Bar": max(-BAR_CAP_PCT, min(BAR_CAP_PCT, change)),
+                "Direction": "raises risk" if d["contribution"] > 0 else "lowers risk",
+            }
+        )
+    return pd.DataFrame(rows, columns=["Driver", "Change in odds", "Bar", "Direction"])
 
 
 def driver_text(drivers: list[dict] | None) -> str:
