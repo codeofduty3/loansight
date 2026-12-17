@@ -246,11 +246,23 @@ with right:
                 )
             )
             forbearance = (
-                alt.Chart(history[history["Forbearance"] == "F"].assign(Row="Forbearance"))
-                .mark_rect(stroke="#ffffff", strokeWidth=1, color="#e8590c")
-                .encode(x=x, y=y, tooltip=tooltip)
+                alt.Chart(
+                    history[history["Forbearance"] == "F"].assign(Row="Forbearance", Legend="In forbearance")
+                )
+                .mark_rect(stroke="#ffffff", strokeWidth=1)
+                .encode(
+                    x=x,
+                    y=y,
+                    color=alt.Color(
+                        "Legend:N",
+                        scale=alt.Scale(domain=["In forbearance"], range=["#e8590c"]),
+                        legend=alt.Legend(orient="bottom", title=None),
+                    ),
+                    tooltip=tooltip,
+                )
             )
-            st.altair_chart((payments + forbearance).properties(height=alt.Step(18)), width="stretch")
+            chart = (payments + forbearance).resolve_scale(color="independent")
+            st.altair_chart(chart.properties(height=alt.Step(18)), width="stretch")
             st.caption("Each square is a month. Orange in the second row: in forbearance that month.")
 
     with st.container(border=True):

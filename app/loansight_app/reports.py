@@ -104,6 +104,9 @@ def portfolio_help(group_label: str) -> dict[str, str]:
 # Fairness
 
 SCOPES = {"list": "Payment-trouble list", "queue": "Review queues (first 50 of each tier)"}
+# The metro-band groups report only the all-loans total: a third names no area or group, so no row can say
+# which metros or applicant groups it holds.
+FAIRNESS_GROUPS = {"state": "State", "hmda_minority": "Minority share", "hmda_age62": "Applicants 62+"}
 ALL_LOANS = "All loans"
 NOT_YET = "not yet known"
 
@@ -132,23 +135,27 @@ def _rate_text(value: float | None) -> str:
     return NOT_YET if value is None else f"{value:.1%}"
 
 
-def fairness_frame(rows: list[dict], scope: str) -> pd.DataFrame:
-    """One scope's state rows as the fairness table, largest state first, with an all-loans row last.
+def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFrame:
+    """One scope's rows for one group type as the fairness table, with an all-loans row last.
+
+    States get a row each, largest first. A metro band (minority share or applicants 62+) gets only the
+    all-loans row, rebuilt from all its band rows.
 
     Precision and recall are text so "not yet known" can stand in for a release whose outcomes
     are not complete; the gap is the group's flag rate minus the all-loans rate, in points.
     """
-    picked = [r for r in rows if r.get("scope") == scope and r.get("group_type") == "state"]
+    label = FAIRNESS_GROUPS[group_type]
+    picked = [r for r in rows if r.get("scope") == scope and r.get("group_type") == group_type]
     picked.sort(key=lambda r: -(r.get("active_loans") or 0))
     total = fairness_totals(picked)
     out = []
-    for r in picked:
+    for r in picked if group_type == "state" else []:
         gap = None
         if r.get("flag_rate") is not None and total["flag_rate"] is not None:
             gap = 100 * (r["flag_rate"] - total["flag_rate"])
         out.append(
             {
-                "State": r["group_value"],
+                label: r["group_value"],
                 "Active loans": r.get("active_loans"),
                 "Flagged": r.get("flagged_loans"),
                 "Flag rate": r.get("flag_rate"),
@@ -160,7 +167,7 @@ def fairness_frame(rows: list[dict], scope: str) -> pd.DataFrame:
     if picked:
         out.append(
             {
-                "State": ALL_LOANS,
+                label: ALL_LOANS,
                 "Active loans": total["active_loans"],
                 "Flagged": total["flagged_loans"],
                 "Flag rate": total["flag_rate"],
@@ -172,12 +179,16 @@ def fairness_frame(rows: list[dict], scope: str) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def fairness_help(scope: str) -> dict[str, str]:
+def fairness_help(scope: str, group_type: str = "state") -> dict[str, str]:
     flagged = (
         "on the payment-trouble list" if scope == "list" else "in a review queue (first 50 of each tier)"
     )
     return {
-        "State": "The state the loans are in, or all loans.",
+        FAIRNESS_GROUPS[group_type]: (
+            "The state the loans are in, or all loans."
+            if group_type == "state"
+            else "All loans: the total over every metro in the band data. Thirds are not shown."
+        ),
         "Active loans": "Loans in the group still being paid at this release.",
         "Flagged": f"The group's active loans {flagged}.",
         "Flag rate": "Flagged ÷ active loans.",

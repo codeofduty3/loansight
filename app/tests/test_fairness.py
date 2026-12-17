@@ -11,7 +11,7 @@ def test_states_with_an_all_loans_row_last_and_unknown_precision(fake):
     assert set(table["State"]) - {"All loans"} == {"TX", "FL", "CA"}
     assert set(table["Precision"]) == {"not yet known"}  # live release
     assert fake.last("fairness") == {"release": "2026-06", "group_type": "state"}
-    assert "metro areas" in at.markdown[0].value  # says what the page does not show
+    assert "thirds" in at.markdown[0].value  # says what the page does not show
 
 
 def test_queue_scope_and_complete_outcomes(fake):
@@ -25,6 +25,12 @@ def test_queue_scope_and_complete_outcomes(fake):
     assert table.iloc[-1]["Recall"] == "50.0%"
 
 
-def test_only_states_are_offered(fake):
+def test_minority_and_age_groups_report_only_the_overall_figure(fake):
     at = open_app(fake, page=PAGE)
-    assert not [sb for sb in at.selectbox if sb.key == "fr_group"]  # no metro-band groups any more
+    assert at.selectbox(key="fr_group").options == ["State", "Minority share", "Applicants 62+"]
+    at.selectbox(key="fr_group").select("hmda_minority").run()
+    assert not at.exception
+    assert fake.last("fairness") == {"release": "2026-06", "group_type": "hmda_minority"}
+    table = at.dataframe[0].value
+    assert list(table["Minority share"]) == ["All loans"]  # no thirds, only the total
+    assert at.metric[0].label == "Flag rate, all loans"
