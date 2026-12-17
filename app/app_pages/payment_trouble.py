@@ -64,7 +64,12 @@ with st.container(border=True):
         "Tier", [None, *fmt.TIERS], format_func=lambda t: "Every tier" if t is None else f"Tier {t}"
     )
     # Its own group picker, apart from the table above: changing one leaves the other alone.
-    loans_by = f2.selectbox("Filter by", list(GROUPS), format_func=GROUPS.get, key="pt_loans_group_by")
+    loans_by = f2.selectbox(
+        "Filter by",
+        ui.group_choices(GROUPS, "pt_loans_group_by"),  # no servicer group with one servicer
+        format_func=GROUPS.get,
+        key="pt_loans_group_by",
+    )
     # Servicer groups come from the portfolio summary: the watchlist summary does not group by servicer.
     if loans_by == "servicer":
         loans_groups = ui.fetch(c.portfolio_summary, rel, "servicer")["groups"]

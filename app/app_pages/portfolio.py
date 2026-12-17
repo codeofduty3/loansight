@@ -187,7 +187,7 @@ with st.container(border=True):
     head.subheader("By group")
     group_by = pick.selectbox(
         "Group by",
-        list(reports.PORTFOLIO_GROUPS),
+        ui.group_choices(reports.PORTFOLIO_GROUPS, "pf_group_by"),  # no servicer group with one servicer
         format_func=reports.PORTFOLIO_GROUPS.get,
         key="pf_group_by",
     )

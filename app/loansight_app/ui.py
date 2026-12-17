@@ -326,6 +326,16 @@ def servicer_bar() -> None:
         servicer_select(st)
 
 
+def group_choices(groups: dict[str, str], key: str) -> list[str]:
+    """The keys of a group-by picker. Grouping by servicer is offered only with All servicers selected:
+    a single servicer has one group. A pick that is no longer offered is dropped, so the picker falls back
+    to its first choice."""
+    choices = [g for g in groups if not (g == "servicer" and servicer())]
+    if st.session_state.get(key) not in choices:
+        st.session_state.pop(key, None)
+    return choices
+
+
 def not_by_servicer() -> None:
     """Say, on a page the servicer filter does not reach, that it covers every servicer."""
     if servicer():

@@ -44,3 +44,31 @@ def test_a_servicer_from_another_release_goes_back_to_all(fake):
     at = open_app(fake, page=PT, servicer="Gone Servicer LLC")
     assert not at.exception
     assert at.session_state["servicer"] is None
+
+
+
+def test_group_by_servicer_is_offered_only_with_all_servicers(fake):
+    at = open_app(fake, page="app_pages/portfolio.py")
+    assert "Servicer" in at.selectbox(key="pf_group_by").options
+    at.sidebar.selectbox(key="servicer").select(BIG).run()
+    assert not at.exception
+    assert "Servicer" not in at.selectbox(key="pf_group_by").options
+    at.sidebar.selectbox(key="servicer").select(None).run()
+    assert "Servicer" in at.selectbox(key="pf_group_by").options
+
+
+def test_a_servicer_group_picked_before_a_servicer_is_chosen_falls_back(fake):
+    at = open_app(fake, page="app_pages/portfolio.py")
+    at.selectbox(key="pf_group_by").select("servicer").run()
+    assert not at.exception
+    at.sidebar.selectbox(key="servicer").select(BIG).run()
+    assert not at.exception
+    assert at.selectbox(key="pf_group_by").value == "acq_year"
+
+
+def test_payment_trouble_offers_no_servicer_filter_group_with_one_servicer(fake):
+    at = open_app(fake, page=PT)
+    assert "Servicer" in at.selectbox(key="pt_loans_group_by").options
+    at.sidebar.selectbox(key="servicer").select(BIG).run()
+    assert not at.exception
+    assert "Servicer" not in at.selectbox(key="pt_loans_group_by").options
