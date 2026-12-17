@@ -1,6 +1,6 @@
 # Data
 
-**Owner:** Julio · **Written in issues:** D1–D7 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2; `design_check` added in U2, Dec 14, `SCHEMA_VERSION` 5; `top_drivers` ranks only terms that vary within the tier, `SCHEMA_VERSION` 7, #172; `typical_values`, `SCHEMA_VERSION` 8) and `export_serving` built (D7, Dec 14 2026) — the first real serving file comes from the risk backfill
+**Owner:** Julio · **Written in issues:** D1–D7 · **Status:** sources, bronze, silver, gold and the HMDA context (D6, #18) written; serving file schema written (S2; `design_check` added in U2, Dec 14, `SCHEMA_VERSION` 5; `top_drivers` ranks only terms that vary within the tier, `SCHEMA_VERSION` 7, #172; `typical_values`, `SCHEMA_VERSION` 8; `list_movement.servicer`, `SCHEMA_VERSION` 9) and `export_serving` built (D7, Dec 14 2026) — the first real serving file comes from the risk backfill
 
 Where the data comes from, how it moves through bronze, silver and gold, and the checks that stop a bad run.
 
@@ -298,6 +298,8 @@ The Risk Explainer's typical value of each numeric column of `listed_loans` at e
 | `p75` | decimal | 75th percentile over those loans |
 
 Added with a `SCHEMA_VERSION` bump to 8. The API refuses a serving file whose pointer says any other version, so the live file must be rebuilt by `export_serving` with this code before the API serves again.
+
+`list_movement` gained `servicer` (#201, the servicer filter on the payment-trouble page) with a `SCHEMA_VERSION` bump to 9. That change was first merged without the bump, so a pipeline image built before it still wrote version 8 files that passed the check; the bump makes that version mismatch a refusal instead of a 500 on `/watchlist/movement`. The live file must be rebuilt by `export_serving` with this code. CI guards this: `common/tests/serving_schema_fingerprint.json` records a hash of every serving table's columns, types and nullability for the current `SCHEMA_VERSION`, and `test_serving_schema_change_bumps_schema_version` fails when the tables change without a bump, or when the bump is made without re-recording the hash.
 
 ### `listed_loans`
 

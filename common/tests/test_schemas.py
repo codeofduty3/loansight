@@ -1,3 +1,5 @@
+import hashlib
+import json
 import re
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -9,6 +11,7 @@ from pydantic import ValidationError
 from loansight_common import schemas
 from loansight_common.schemas import (
     GOLD_TABLES,
+    SCHEMA_VERSION,
     SERVING_TABLES,
     ColType,
     Column,
@@ -18,6 +21,34 @@ from loansight_common.schemas import (
 )
 
 DATA_MD = Path(__file__).resolve().parents[2] / "docs" / "data.md"
+FINGERPRINT = Path(__file__).resolve().parent / "serving_schema_fingerprint.json"
+
+
+def _serving_fingerprint() -> str:
+    """A hash of every serving table's columns, their types and nullability, in order."""
+    spec = {
+        name: [(c.name, c.type.duckdb, c.nullable) for c in table.columns]
+        for name, table in SERVING_TABLES.items()
+    }
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+
+
+def test_serving_schema_change_bumps_schema_version():
+    """A change to the serving tables must come with a SCHEMA_VERSION bump. The recorded fingerprint
+    is for that version: change the tables without bumping and the hash no longer matches; bump the
+    version and this file must be re-recorded with the new hash (the value printed by the failure)."""
+    recorded = json.loads(FINGERPRINT.read_text())
+    assert recorded["schema_version"] == SCHEMA_VERSION, (
+        f"SCHEMA_VERSION is {SCHEMA_VERSION} but {FINGERPRINT.name} records {recorded['schema_version']}: "
+        "record the new fingerprint for the new version"
+    )
+    got = _serving_fingerprint()
+    assert got == recorded["sha256"], (
+        f"the serving tables changed without a SCHEMA_VERSION bump: bump SCHEMA_VERSION, then set "
+        f"sha256 in {FINGERPRINT.name} to {got}"
+    )
+
+
 ALL_TABLES = [*GOLD_TABLES.values(), *SERVING_TABLES.values()]
 
 
