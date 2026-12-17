@@ -132,7 +132,7 @@ def test_portfolio_summary_counts_and_live_nulls(con):
 def test_portfolio_summary_splits_by_servicer_and_names_blanks(con):
     """A blank field 6 (null servicer) is its own group, 'Not reported', so the groups add up."""
     con.execute(
-        "UPDATE snapshots SET servicer = CASE loan_id WHEN 'L1' THEN 'Alpha Bank' "
+        "UPDATE snapshots SET servicer = CASE loan_id WHEN 'L1' THEN 'Alpha Servicer' "
         "WHEN 'L2' THEN 'Beta Servicer' ELSE NULL END"  # L4 is blank
     )
     sql = sv.portfolio_summary_sql("snapshots", "flags", "outcomes", "scores", "watchlist", "served", LIVE)
@@ -140,7 +140,7 @@ def test_portfolio_summary_splits_by_servicer_and_names_blanks(con):
         f"SELECT servicer, active_loans, trouble_loans FROM ({sql}) "
         "WHERE release_month = DATE '2025-06-01' AND property_state = 'RI' ORDER BY servicer"
     ).fetchall()
-    assert rows == [("Alpha Bank", 1, 1), ("Beta Servicer", 1, 0), ("Not reported", 1, 0)]
+    assert rows == [("Alpha Servicer", 1, 1), ("Beta Servicer", 1, 0), ("Not reported", 1, 0)]
     assert sum(r[1] for r in rows) == 3  # the RI total is unchanged
 
 

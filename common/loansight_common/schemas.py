@@ -710,8 +710,7 @@ PORTFOLIO_SUMMARY = Table(
         _col(
             "servicer",
             STR,
-            "Servicer name in the release month (field 6), the bank Fannie Mae reports; "
-            f"'{SERVICER_NOT_REPORTED}' when blank",
+            f"Servicer name in the release month (field 6); '{SERVICER_NOT_REPORTED}' when blank",
         ),
         _col("active_loans", INT, "Active loans in the group at the release"),
         _col("total_upb", DEC, "Their total unpaid balance, $"),

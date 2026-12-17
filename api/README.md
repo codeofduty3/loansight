@@ -183,7 +183,7 @@ On the S2 fixture (2026-12-14, laptop, 20 calls each), after 20 reviews `/review
 
 Both read one release, with the same `release` rule, 404 and 422 as the list. `outcome_status` is the release's, as `/releases` gives it: `unknown` for the live release (the serving file stores `so_far` there), else `so_far` or `complete`.
 
-**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro × servicer) for each group of `group_by` (`acq_year`, `state`, `msa` or `servicer`, the bank Fannie Mae reports, with `Not reported` for a blank one), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
+**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro × servicer) for each group of `group_by` (`acq_year`, `state`, `msa` or `servicer`, the servicer Fannie Mae reports, with `Not reported` for a blank one), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
 
 | Field | From |
 |---|---|

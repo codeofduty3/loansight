@@ -56,7 +56,7 @@ PORTFOLIO_GROUPS = {
     "acq_year": "Acquisition year",
     "state": "State",
     "msa": "Metro area",
-    "servicer": "Bank or servicer",
+    "servicer": "Servicer",
 }
 
 

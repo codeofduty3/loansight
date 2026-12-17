@@ -56,7 +56,7 @@ GROUPS: dict[str, tuple[str, str | None, str | None]] = {
     "channel": ("l.channel", None, "channel"),
     "purpose": ("l.loan_purpose", None, "loan_purpose"),
     "msa": ("l.msa", "msa", None),
-    # The bank Fannie Mae reports (field 6); a blank one groups as SERVICER_NOT_REPORTED, as
+    # The servicer Fannie Mae reports (field 6); a blank one groups as SERVICER_NOT_REPORTED, as
     # portfolio_summary does. Only /portfolio/summary takes it: /watchlist/summary's enum omits it.
     "servicer": (f"coalesce(l.servicer, '{SERVICER_NOT_REPORTED}')", "servicer", None),
 }

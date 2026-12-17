@@ -40,12 +40,12 @@ def test_group_table_has_header_help(fake):
     assert list(table["State"]) == ["TX", "FL", "CA"]
 
 
-def test_group_by_servicer_shows_active_loans_per_bank(fake):
+def test_group_by_servicer_shows_active_loans_per_servicer(fake):
     at = open_app(fake, page=PAGE)
     at.selectbox(key="pf_group_by").select("servicer").run()
     assert not at.exception
     table = at.dataframe[0].value
-    assert set(table["Bank or servicer"]) == {"Big Bank, N.A.", "Mortgage Servicing LLC"}
+    assert set(table["Servicer"]) == {"Big Bank, N.A.", "Mortgage Servicing LLC"}
     assert (table["Active loans"] > 0).all()
     sent = [p for name, p in fake.calls if name == "portfolio_summary" and p["group_by"] == "servicer"]
     assert sent
