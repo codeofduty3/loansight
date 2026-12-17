@@ -8,11 +8,14 @@ How the parts of LoanSight fit together and where each one runs.
 
 ## System diagram
 
-_TODO (Z2, #44): The architecture diagram as built, then one row per component. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
-
 | Component | Runs on | Does | Talks to |
 |---|---|---|---|
-| _[API]_ | _[API EC2 instance (Docker)]_ | _[Serves the app from the serving file]_ | _[S3, SQLite, LLM providers]_ |
+| Pipeline (Airflow and Spark, `pipeline/`) | Processing EC2 instance `loansight-processing` (r6i.2xlarge), started by `daily_run` and stopped when its run ends | Downloads each Fannie Mae release, builds silver and gold tables, runs the risk steps and exports the serving file | S3 `loansight/`, the Fannie Mae and CFPB sources |
+| Risk (`risk/`) | Library called by the pipeline's risk tasks | Rules and tiers, model training and scoring, the watchlist and the fairness report | DuckDB reading gold and silver parquet from S3 |
+| Serving file (`serving/{release}/loansight.duckdb`) | S3 under `loansight/serving/` | The read-only database the API serves for one release, with the pointers that say which release is staging and which is production | Written by `export_serving`; read by the API |
+| API (FastAPI, `api/`) | API EC2 instance `loansight-api`, one container each for production and staging, behind Caddy | Serves each release from its serving file; reviews, lists, fairness, `/serving/reload`, and `/ask` and `/explain` through the AI service | The serving file on S3, the API key from Parameter Store, the LLM providers |
+| AI service (`ai/`) | Inside the API container (`api/loansight_api/agents.py`) | Runs the `/ask` and `/explain` agents with their guardrails, and the RAG over the Fannie Mae guide | The API's data tools, `rag/` on S3, the LLM providers |
+| App (Streamlit, `app/`) | Two containers on the API instance (production and staging), behind Caddy | The reviewer pages; calls the API inside the instance, so the API key never leaves it | The API, over the instance's Docker network |
 
 ## Data flow
 
@@ -144,8 +147,16 @@ Staging and production run the same code from different branches: a merge to `st
 
 ## Repository layout
 
-_TODO (Z2, #44): The top-level folders as built. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
-
 | Folder | What it holds | Owner |
 |---|---|---|
-| _[`pipeline/`]_ | _[Airflow DAGs and Spark jobs]_ | _[Julio]_ |
+| [`common/`](../common/README.md) | Shared schemas, the serving-file contract, label and feature logic | Dany, Julio |
+| `pipeline/` | Airflow DAGs, Spark jobs, data-quality checks | Julio |
+| [`risk/`](../risk/README.md) | Rules and tiers, the model, retraining, the 14-release check, lists, fairness | Dany |
+| `ai/` | LLM gateway, MCP server, RAG, agents, guardrails, LLM evaluation | Kahan |
+| [`api/`](../api/README.md) | FastAPI service | Dany, Kahan |
+| [`app/`](../app/README.md) | Streamlit app | Dany |
+| [`infra/`](../infra/README.md) | Terraform for AWS | Dany, Julio |
+| [`tests/`](../tests/README.md) | Cross-component tests and shared fixtures | All |
+| [`docs/`](README.md) | As-built documentation and the API spec | All |
+| [`research/`](../research/README.md) | Proof-of-concept notebooks and scripts behind the design | — |
+| `scripts/` | `check_links.py` (the link check in `make links`), `rehearse_risk.py`, and `ci/` | — (not in the README's owner table; needs an owner) |
