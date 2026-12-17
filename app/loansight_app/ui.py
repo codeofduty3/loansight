@@ -21,6 +21,7 @@ LOAN_DETAIL = "app_pages/loan_detail.py"
 CLIENT_KEY = "_api_client"  # tests seed a fake client here
 RELEASES_TTL = 300  # seconds before the sidebar asks /releases again
 DATA_TTL = 300  # seconds a GET answer is reused; a saved review clears them at once (see _save_review)
+RELEASE_HELP = "The quarter-end release every page shows."
 REVIEWER_COOKIE = "loansight_reviewer"  # the name picked at the gate, kept in this browser
 REMEMBER_DAYS = 365
 COOKIE_ACTION_KEY = "_reviewer_cookie"  # ("set", name) or ("clear", None), applied on the next run
@@ -249,8 +250,9 @@ def releases() -> list[dict]:
     return fetch(_releases)
 
 
-def release_bar() -> None:
-    """The release selector, at the top of every page in the main area (not hidden in the sidebar).
+def release_bar(*, at_top: bool) -> None:
+    """The release selector. On the home page (``at_top``) it sits at the top of the main area; on every
+    other page it is in the sidebar, where the reviewer is.
 
     Rendered once by Home.py before the page, so every page reads the same ``release``.
     """
@@ -258,7 +260,7 @@ def release_bar() -> None:
         releases = _releases()
     except (APIError, httpx.HTTPError):
         releases = []
-        st.warning("Releases unavailable: the API is not responding.")
+        (st.container() if at_top else st.sidebar).warning("Releases unavailable: the API is not responding.")
     st.session_state["_release_rows"] = {r["release"]: r for r in releases}
     if not releases:
         return
@@ -272,20 +274,20 @@ def release_bar() -> None:
     def label(release: str) -> str:
         return fmt.release_label(release) + (" · live" if release == live else "")
 
+    row = current_release()
+    caption = (
+        f"Data as of **{fmt.release_label(row['release'])}** · Outcomes: "
+        f"{fmt.OUTCOME_STATUS_LABELS.get(row.get('outcome_status'), '—')}"
+    )
+    if not at_top:
+        with st.sidebar:
+            st.selectbox("Release", options, format_func=label, key="release", help=RELEASE_HELP)
+            st.caption(caption)
+        return
     with st.container(border=True):
         pick, info = st.columns([1, 3], vertical_alignment="center")
-        pick.selectbox(
-            "Release",
-            options,
-            format_func=label,
-            key="release",
-            help="The quarter-end release every page shows.",
-        )
-        row = current_release()
-        info.caption(
-            f"Data as of **{fmt.release_label(row['release'])}** · Outcomes: "
-            f"{fmt.OUTCOME_STATUS_LABELS.get(row.get('outcome_status'), '—')}"
-        )
+        pick.selectbox("Release", options, format_func=label, key="release", help=RELEASE_HELP)
+        info.caption(caption)
 
 
 def sidebar() -> None:

@@ -2,8 +2,8 @@
 
 The API URL and key come from Streamlit secrets (``app/.streamlit/secrets.toml`` locally;
 on the hosted app ``start.sh`` writes it from Parameter Store). This file is the router: it draws
-the shared sidebar (reviewer) and the release bar at the top of the page, then runs the page picked.
-First, the
+the shared sidebar (reviewer and, on every page but Home, the release) and, on Home, the release
+bar at the top of the page, then runs the page picked. First, the
 reviewer gate asks who is reviewing, and the app remembers the answer in the browser.
 """
 
@@ -16,12 +16,12 @@ st.set_page_config(page_title="LoanSight", page_icon=":material/home_work:", lay
 # Before any page or the sidebar: who is reviewing. Stops the run until a reviewer is known.
 ui.reviewer_gate()
 
+home = st.Page("app_pages/home.py", title="Home", icon=":material/home:", default=True)
+
 # Sections, in the order a servicer works: the list first, then the book, then the model.
-page = st.navigation(
+sections = (
     {
-        "": [
-            st.Page("app_pages/home.py", title="Home", icon=":material/home:", default=True),
-        ],
+        "": [home],
         "Work the list": [
             st.Page(
                 "app_pages/payment_trouble.py",
@@ -101,6 +101,15 @@ page = st.navigation(
         ],
     }
 )
-ui.sidebar()
-ui.release_bar()
+
+# The navigation is drawn below, in our own order, so the release selector can sit above the reviewer.
+# Streamlit's own sidebar navigation always comes first, so it is hidden here and the links are drawn with page_link.
+page = st.navigation(sections, position="hidden")
+for section, pages in sections.items():
+    if section:
+        st.sidebar.caption(section)
+    for pg in pages:
+        st.sidebar.page_link(pg, label=pg.title, icon=pg.icon, help=pg.help or None)
+ui.release_bar(at_top=page is home)  # in the sidebar above the reviewer, except on Home (main area)
+ui.sidebar()  # the reviewer, at the bottom
 page.run()
