@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import time
 from collections.abc import Callable
@@ -14,11 +15,12 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from loansight_app import fmt
-from loansight_app.api_client import APIError, LoanSightClient
+from loansight_app.api_client import APIError, LoanSightClient, _clean
 
 LOAN_DETAIL = "app_pages/loan_detail.py"
 CLIENT_KEY = "_api_client"  # tests seed a fake client here
 RELEASES_TTL = 300  # seconds before the sidebar asks /releases again
+DATA_TTL = 300  # seconds a GET answer is reused; a saved review clears them at once (see _save_review)
 REVIEWER_COOKIE = "loansight_reviewer"  # the name picked at the gate, kept in this browser
 REMEMBER_DAYS = 365
 COOKIE_ACTION_KEY = "_reviewer_cookie"  # ("set", name) or ("clear", None), applied on the next run
@@ -29,9 +31,36 @@ API_DOWN = (
 )
 
 
+@functools.lru_cache(maxsize=4)
+def _connection(base_url: str, api_key: str) -> LoanSightClient:
+    """One HTTP connection pool per API, shared by every session (cache misses reuse it)."""
+    return LoanSightClient(base_url, api_key)
+
+
+@st.cache_data(ttl=DATA_TTL, show_spinner=False)
+def _read(base_url: str, api_key: str, path: str, params: tuple[tuple[str, Any], ...]) -> Any:
+    """One GET from the API. Cached across reruns and sessions: the data is the same for every reviewer
+    (the release, the list, the reviews), so a rerun or a page switch does not wait on the network again.
+    Errors are not cached; they raise as before."""
+    return _connection(base_url, api_key).get(path, **dict(params))
+
+
+class CachedClient(LoanSightClient):
+    """The API client, with its GET reads served from ``_read``. POSTs (reviews, the agents) are never
+    cached, and the CSV downloads still go straight to the API."""
+
+    def __init__(self, base_url: str, api_key: str) -> None:
+        super().__init__(base_url, api_key)
+        self._base_url, self._api_key = base_url, api_key
+
+    def get(self, path: str, **params: Any) -> Any:
+        clean = sorted(_clean(params).items(), key=lambda item: item[0])
+        return _read(self._base_url, self._api_key, path, tuple(clean))
+
+
 def client() -> LoanSightClient:
     if CLIENT_KEY not in st.session_state:
-        st.session_state[CLIENT_KEY] = LoanSightClient(st.secrets["api_url"], st.secrets["api_key"])
+        st.session_state[CLIENT_KEY] = CachedClient(st.secrets["api_url"], st.secrets["api_key"])
     return st.session_state[CLIENT_KEY]
 
 
@@ -335,6 +364,7 @@ def _save_review(loan_id: str, release: str, decision: str, analyst: str, note: 
     """POST the decision; the saved review, or None after showing why it was not saved."""
     try:
         saved = fetch(client().review, loan_id, release, decision, analyst, note.strip() or None)
+        _read.clear()  # the queue, the list and the reviews changed: the next read goes to the API
     except APIError as exc:
         if exc.status == 409:
             st.warning(
