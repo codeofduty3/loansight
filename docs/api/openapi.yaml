@@ -145,10 +145,10 @@ paths:
         - name: group_by
           in: query
           required: true
-          schema: {type: string, enum: [state, acq_year, channel, purpose, msa, servicer]}
+          schema: {type: string, enum: [state, acq_year, channel, purpose, msa]}
       responses:
         '200':
-          description: One row per group, sorted by share on the list (by `on_list` for `channel`, `purpose` and `servicer`)
+          description: One row per group, sorted by share on the list (by `on_list` for `channel` and `purpose`)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/WatchlistSummary'}
@@ -359,7 +359,7 @@ paths:
         - $ref: '#/components/parameters/Release'
         - name: group_by
           in: query
-          schema: {type: string, enum: [acq_year, state, msa], default: acq_year}
+          schema: {type: string, enum: [acq_year, state, msa, servicer], default: acq_year}
         - name: acq_year
           in: query
           schema: {type: integer, minimum: 2019}
@@ -718,7 +718,7 @@ components:
             properties:
               group: {type: string, description: 'The group''s value: a state, an acquisition year, a metro code, a Fannie Mae code for `channel` and `purpose`, or a servicer name, which the `/watchlist` filters take'}
               label: {type: [string, 'null'], description: 'Text for a `channel` or `purpose` code, from `code_labels`; null for the other groupings'}
-              active_loans: {type: [integer, 'null'], description: 'Active loans in the group; null for `channel`, `purpose` and `servicer`, which `portfolio_summary` does not break down'}
+              active_loans: {type: [integer, 'null'], description: 'Active loans in the group; null for `channel` and `purpose`, which `portfolio_summary` does not break down'}
               on_list: {type: integer}
               share_on_list: {type: [number, 'null'], description: '`on_list` / `active_loans`, between 0 and 1; null when `active_loans` is'}
               share_change_points: {type: [number, 'null'], description: 'Change in share since the quarter before, in percentage points; null when that quarter is not served'}

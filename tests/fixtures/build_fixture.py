@@ -38,7 +38,7 @@ import duckdb
 
 from loansight_common import serving_sql
 from loansight_common.releases import format_release, parse_release, previous_release
-from loansight_common.schemas import SERVING_TABLES, ServingPointer, check_duckdb
+from loansight_common.schemas import SERVICER_NOT_REPORTED, SERVING_TABLES, ServingPointer, check_duckdb
 
 HERE = Path(__file__).resolve().parent
 # The rules, the list, list movement and the fairness report come from risk/loansight_risk/, the one
@@ -523,6 +523,7 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
         SELECT s.release_month,
                CAST(left(s.acquisition_quarter, 4) AS BIGINT) AS acquisition_year,
                s.property_state, s.msa,
+               coalesce(s.servicer, '{SERVICER_NOT_REPORTED}') AS servicer,
                count(*) AS active_loans,
                sum(coalesce(s.current_upb, 0)) AS total_upb,
                count(w.loan_id) AS trouble_loans,
@@ -542,7 +543,7 @@ def build_serving(con: duckdb.DuckDBPyConnection) -> None:
         LEFT JOIN loan_scores sc USING (loan_id, release_month)
         LEFT JOIN watchlist w USING (loan_id, release_month)
         WHERE s.release_month IN (SELECT release_month FROM served)
-        GROUP BY 1, 2, 3, 4
+        GROUP BY 1, 2, 3, 4, 5
     """)
 
     # fairness_report (fairness.py): HMDA bands of the year before each release; scope queue is the

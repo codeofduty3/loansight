@@ -63,7 +63,11 @@ with st.container(border=True):
     )
     # Its own group picker, apart from the table above: changing one leaves the other alone.
     loans_by = f2.selectbox("Filter by", list(GROUPS), format_func=GROUPS.get, key="pt_loans_group_by")
-    loans_groups = ui.fetch(c.watchlist_summary, rel, loans_by)["groups"]
+    # Servicer groups come from the portfolio summary: the watchlist summary does not group by servicer.
+    if loans_by == "servicer":
+        loans_groups = ui.fetch(c.portfolio_summary, rel, "servicer")["groups"]
+    else:
+        loans_groups = ui.fetch(c.watchlist_summary, rel, loans_by)["groups"]
     texts = {str(g["group"]): fmt.group_text(loans_by, g) for g in loans_groups}
     group_options = [None, *sorted(texts)]
     group_key = f"pt_group_{loans_by}"

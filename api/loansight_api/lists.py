@@ -25,7 +25,14 @@ from loansight_api.models import (
 )
 from loansight_common.labels import add_months
 from loansight_common.releases import parse_release, previous_release
-from loansight_common.schemas import FROM_STATUSES, SERVING_TABLES, TIERS, TO_STATUSES, ColType
+from loansight_common.schemas import (
+    FROM_STATUSES,
+    SERVICER_NOT_REPORTED,
+    SERVING_TABLES,
+    TIERS,
+    TO_STATUSES,
+    ColType,
+)
 
 WATCHLIST = SERVING_TABLES["watchlist"].name
 LISTED_LOANS = SERVING_TABLES["listed_loans"]
@@ -49,7 +56,9 @@ GROUPS: dict[str, tuple[str, str | None, str | None]] = {
     "channel": ("l.channel", None, "channel"),
     "purpose": ("l.loan_purpose", None, "loan_purpose"),
     "msa": ("l.msa", "msa", None),
-    "servicer": ("l.servicer", None, None),  # no portfolio_summary column: no active-loan counts
+    # The servicer Fannie Mae reports (field 6); a blank one groups as SERVICER_NOT_REPORTED, as
+    # portfolio_summary does. Only /portfolio/summary takes it: /watchlist/summary's enum omits it.
+    "servicer": (f"coalesce(l.servicer, '{SERVICER_NOT_REPORTED}')", "servicer", None),
 }
 CSV_COLUMNS = (
     *(name for name in WatchlistRow.model_fields if name not in ("top_drivers", "outcome")),
@@ -83,7 +92,7 @@ class ListFilters:
             "msa": "l.msa",
             "change": "w.change_since_previous",
             "loan_id": "w.loan_id",
-            "servicer": "l.servicer",
+            "servicer": f"coalesce(l.servicer, '{SERVICER_NOT_REPORTED}')",
         }
         clauses, params = [], []
         for f in fields(self):

@@ -57,7 +57,12 @@ def share(part: float | None, whole: float | None) -> float | None:
 
 # Portfolio
 
-PORTFOLIO_GROUPS = {"acq_year": "Acquisition year", "state": "State", "msa": "Metro area"}
+PORTFOLIO_GROUPS = {
+    "acq_year": "Acquisition year",
+    "state": "State",
+    "msa": "Metro area",
+    "servicer": "Servicer",
+}
 
 
 def portfolio_frame(groups: list[dict], group_label: str) -> pd.DataFrame:

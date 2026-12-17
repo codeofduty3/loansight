@@ -34,6 +34,8 @@ def con() -> duckdb.DuckDBPyConnection:
             ('L3', DATE '2025-09-01', '2024Q2', 'VT', '00000', 300000),
             ('L4', DATE '2025-06-01', '2023Q1', 'RI', '39300', 120000),
             ('L5', DATE '2025-06-01', '2023Q1', 'VT', '00000', 180000);
+        -- servicer (field 6) is null for every loan unless a test sets it
+        ALTER TABLE snapshots ADD COLUMN servicer VARCHAR;
         CREATE TABLE flags AS
         SELECT loan_id, release_month,
                loan_id IN ('L1', 'L3') AS r1_30dpd, false AS r2_60dpd,
@@ -125,6 +127,21 @@ def test_portfolio_summary_counts_and_live_nulls(con):
         "WHERE release_month = DATE '2025-09-01' AND property_state = 'RI'"
     ).fetchone()
     assert live_ri == (2, 1, "so_far")  # L1 and L2 active at the live release; L1 in trouble
+
+
+def test_portfolio_summary_splits_by_servicer_and_names_blanks(con):
+    """A blank field 6 (null servicer) is its own group, 'Not reported', so the groups add up."""
+    con.execute(
+        "UPDATE snapshots SET servicer = CASE loan_id WHEN 'L1' THEN 'Alpha Servicer' "
+        "WHEN 'L2' THEN 'Beta Servicer' ELSE NULL END"  # L4 is blank
+    )
+    sql = sv.portfolio_summary_sql("snapshots", "flags", "outcomes", "scores", "watchlist", "served", LIVE)
+    rows = con.execute(
+        f"SELECT servicer, active_loans, trouble_loans FROM ({sql}) "
+        "WHERE release_month = DATE '2025-06-01' AND property_state = 'RI' ORDER BY servicer"
+    ).fetchall()
+    assert rows == [("Alpha Servicer", 1, 1), ("Beta Servicer", 1, 0), ("Not reported", 1, 0)]
+    assert sum(r[1] for r in rows) == 3  # the RI total is unchanged
 
 
 def test_loan_index_outcomes_and_spell_dating(con):

@@ -152,16 +152,9 @@ def test_summary_by_channel_has_labels_and_no_share(lists):
     assert r["default_rate"] == pytest.approx(2 / 3)
 
 
-def test_summary_by_servicer_has_no_share_and_counts_the_list(lists):
-    body = lists.get("/watchlist/summary?group_by=servicer").json()
-    other, big = body["groups"]  # no active-loan counts by servicer: most loans on the list first
-    assert (big["group"], big["on_list"], big["by_tier"]) == (
-        "Big Bank, N.A.",
-        3,
-        {"1": 3, "2": 0, "3": 0, "4": 0},
-    )
-    assert (other["group"], other["on_list"], other["active_loans"]) == ("Other Servicer", 9, None)
-    assert (big["share_on_list"], big["share_change_points"]) == (None, None)
+def test_summary_does_not_group_by_servicer(lists):
+    # Servicer groups come from /portfolio/summary; the watchlist summary's enum leaves it out.
+    assert lists.get("/watchlist/summary?group_by=servicer").status_code == 422
 
 
 def test_movement_in_status_order(lists):

@@ -34,7 +34,7 @@ In every loan table the Loan ID is a link, `loan?loan_id=…&release=…`. Strea
 | Review queues | `app_pages/review_queues.py` | `GET /review-queue?tier=`, `POST /watchlist/{loan_id}/review` |
 | Confirmed loans | `app_pages/confirmed_loans.py` | `GET /reviews` (one page, or every row as CSV) |
 | Loan detail | `app_pages/loan_detail.py` | `GET /loans/{loan_id}`, `POST /watchlist/{loan_id}/review`, `POST /explain` |
-| Portfolio | `app_pages/portfolio.py` | `GET /portfolio/summary` (by year, state or metro; at the selected release and at the latest complete one), `GET /releases` |
+| Portfolio | `app_pages/portfolio.py` | `GET /portfolio/summary` (by year, state, metro or servicer; at the selected release and at the latest complete one), `GET /releases` |
 | Fairness | `app_pages/fairness.py` | `GET /fairness?group_type=` |
 | Ask LoanSight | `app_pages/ask.py` | `POST /ask` |
 | Releases and model | `app_pages/releases_model.py` | `GET /releases`, `GET /model/registry`, `GET /model/design-check`, `GET /model/queue-results` |
