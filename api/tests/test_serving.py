@@ -193,3 +193,35 @@ def test_duckdb_connections_are_capped(env, api_key, tmp_path):
         assert (silver.memory_limit, silver.threads) == ("200MB", 1)
     lake = connect(str(tmp_path), "200MB", 1)
     assert (_setting(lake, "memory_limit"), _setting(lake, "threads")) == ("190.7 MiB", 1)
+
+
+def _reload(client, key=None):
+    headers = {"X-API-Key": key} if key is not None else {}
+    return client.post("/serving/reload", headers=headers)
+
+
+def test_reload_switches_now_and_says_so(client, api_key, serving_root):
+    """export_serving calls this after it writes the pointer: the new file is live at once."""
+    assert _reload(client, api_key).json()["changed"] is False  # same pointer: nothing to do
+    build_serving(serving_root, ["2025-06", "2025-12", "2026-06"], model_version="2026-06_r1")
+
+    body = _reload(client, api_key).json()
+
+    assert body["changed"] is True
+    assert body["live_release"] == "2026-06"
+    assert client.get("/health").json()["live_release"] == "2026-06"
+
+
+def test_reload_needs_the_api_key(client, api_key):
+    assert _reload(client).status_code == 401
+    assert _reload(client, "wrong").status_code == 401
+
+
+def test_reload_with_a_bad_pointer_is_503_and_keeps_the_release(client, api_key, serving_root):
+    pointer = build_serving(serving_root, ["2025-03", "2025-12", "2026-06"], write_pointer=False)
+    write_json(_pointer_file(serving_root), {**pointer, "schema_version": 0})
+
+    response = _reload(client, api_key)
+
+    assert response.status_code == 503
+    assert client.get("/health").json()["live_release"] == "2025-12"

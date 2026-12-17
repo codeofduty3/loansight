@@ -55,6 +55,8 @@ The API always reads one serving file, the one `serving/current.json` names. It 
 4. It checks the file's size and SHA-256 against the pointer, opens it read-only, and checks that `watchlist` holds exactly the `served_releases`. It builds the `/releases` list once, here.
 5. Only then does it replace the live file. A request takes the live file once, so a switch during a request can't mix two releases; the old file closes when its last request finishes.
 
+The same steps run on `POST /serving/reload` (`X-API-Key`, operation `reloadServing`), so a new file doesn't wait for the timer: `export_serving` calls it after it writes `current.json` when the pipeline has `API_RELOAD_URL` set. The response says whether the file changed; a pointer that fails the checks gives 503 and the API keeps its release.
+
 6. With an `s3://` pointer, it writes `current.json` beside the downloaded file in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
 
 If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503, and so does every endpoint that reads the serving file.

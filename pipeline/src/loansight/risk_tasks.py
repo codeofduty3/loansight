@@ -604,4 +604,7 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
     storage.put_json(cfg, cfg.path("serving", "current.json"), pointer.model_dump(mode="json"))
     out_db.unlink(missing_ok=True)
     log.info("serving file live: %s (%s releases, model %s)", file_key, len(served), model_version)
+    from loansight.api_reload import reload_api
+
+    reload_api(cfg)  # the API serves the new file now; a failure only means it waits for its timer
     return pointer.model_dump(mode="json")
