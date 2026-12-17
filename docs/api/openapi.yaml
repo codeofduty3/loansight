@@ -8,8 +8,8 @@ info:
     FastAPI serves the live version of this spec at `/docs` (Swagger UI) and `/openapi.json`.
 
     **Data behind the endpoints**
-    - The list, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in `serving/current.json`.
-      The API reads `current.json` at startup and every 15 minutes. A new file is downloaded and checked (size, SHA-256, served releases)
+    - The list, listed loans, summaries and `loan_index` come from the serving file (`loansight.duckdb`) for the release in its environment's pointer (`serving/staging.json` or `serving/production.json`).
+      The API reads its pointer at startup and every 15 minutes. A new file is downloaded and checked (size, SHA-256, served releases)
       before it replaces the live one, so the live release changes without a restart and a bad file leaves the previous release live.
     - A loan not on the list is read from the full gold tables in S3 (about 1–3 seconds).
     - Review decisions and LLM call logs are in SQLite on the API instance.
@@ -475,11 +475,11 @@ paths:
     post:
       tags: [Releases and model]
       operationId: reloadServing
-      summary: Read serving/current.json now and switch to the file it names if it changed
+      summary: Read this environment's serving pointer now and switch to the file it names if it changed
       description: |
         The API also reads the pointer every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900 by default). The
-        pipeline calls this right after `export_serving` writes the pointer, so a new file goes live
-        without waiting for that timer. A pointer that fails the checks leaves the API on the release
+        pipeline calls this right after `export_serving` writes staging's pointer, and after `promote_serving`
+        writes production's, so a new file goes live without waiting for that timer. A pointer that fails the checks leaves the API on the release
         it had, and the response is 503. Calling it again with the same pointer changes nothing.
       responses:
         '200':

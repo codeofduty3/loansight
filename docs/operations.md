@@ -565,10 +565,10 @@ at the 2026-06 times, plus the export.
 2. **Laptop.** Check the result: one folder per served release and the pointer.
 
    ```bash
-   aws s3 ls s3://damg7245-codeofduty3/loansight/gold/fairness_report/ && aws s3 cp s3://damg7245-codeofduty3/loansight/serving/current.json -
+   aws s3 ls s3://damg7245-codeofduty3/loansight/gold/fairness_report/ && aws s3 cp s3://damg7245-codeofduty3/loansight/serving/staging.json -
    ```
 
-   It worked if `fairness_report` lists `release=2022-03/` through the newest release and `current.json` names `serving/<newest>/loansight.duckdb` with its SHA-256 and `served_releases`.
+   It worked if `fairness_report` lists `release=2022-03/` through the newest release and `staging.json` names `serving/<newest>/loansight.duckdb` with its SHA-256 and `served_releases`.
 
 3. **Laptop.** One-off, not part of any DAG (R4, #23): put the design check's 112-row result in gold, from the repository root (done Dec 14 2026). `export_serving` copies it into the serving file (`design_check`, in the contract since U2, `SCHEMA_VERSION` 5), so this upload must exist before the first export.
 
@@ -646,7 +646,7 @@ anything by hand; the per-release `release` param stays only for the
 | 4 | New release: every quarter's zip downloads again (two at a time, ~20 min), silver reloads only the quarters whose data changed, `write_manifest` writes `manifests/r-<q>.json` and points `latest.json` at it | — | The manifest: every quarter `status: ok` |
 | 5 | `build_gold_auto` builds `gold/loan_snapshots/release=<t>` for the release's quarter-end month and refreshes `gold/loan_outcomes` for the four releases before it (~15 min) | Runs after the manifest — this is the step that was manual before D7 | `record_gold_auto` logs the snapshot rows; `gold/loan_snapshots/release=<t>/` exists |
 | 6 | The risk tasks run the release through [model.md Section 9](model.md#9-pipeline-and-notebooks): `rules_and_tiers` (flags and tiers), `retrain_model` (refit, champion check, order checks; skips itself when the registry already has the release's row), `score_trouble_loans`, `build_watchlist` (also `list_movement`), `fairness_report` (the release, then the four releases before it again, since gold just refreshed their outcomes). Durations not measured yet: the first run records them here | Each after the one before it ([`risk_tasks.py`](../pipeline/src/loansight/risk_tasks.py)) | `gold/fairness_report/release=<t>/` exists; the registry has the release's row |
-| 7 | `export_serving` rebuilds the serving file for every served release, checks it against `SERVING_TABLES`, uploads `serving/<t>/loansight.duckdb`, then writes `serving/current.json` last and a record under `bronze/_manifests/serving/`, then calls the API's `POST /serving/reload` when `API_RELOAD_URL` is set (`api_reload.py`); a failed call is logged and the API switches on its timer | After `fairness_report` | `serving/current.json` names the release and the file's SHA-256 |
+| 7 | `export_serving` rebuilds the serving file for every served release, checks it against `SERVING_TABLES`, uploads `serving/<t>/loansight.duckdb`, then writes `serving/{release}/pointer.json` and `serving/staging.json` last and a record under `bronze/_manifests/serving/`, then calls staging's API `POST /serving/reload` when `API_RELOAD_URL` is set (production changes only on [promotion](#promote-a-release-to-production)) (`api_reload.py`); a failed call is logged and the API switches on its timer | After `fairness_report` | `serving/staging.json` names the release and the file's SHA-256 |
 | 8 | `rag_refresh` downloads the Fannie Mae guides again, re-embeds only changed passages and syncs the index to `s3://…/loansight/rag/` | `daily_run`, beside step 2 | Task log: `changed`, `embedded`, `reused` |
 | 9 | `stop_instance` waits for other work to go quiet (a rescheduled sensor counts as idle), then stops the instance | `daily_run`, trigger rule `all_done` | The instance is `stopped` |
 
@@ -675,7 +675,7 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 | `cleanup_local` | Yes: removing what is already gone does nothing | Clear it | `landing/` and `staging/` empty on the shared volume |
 | `rules_and_tiers`, `score_trouble_loans`, `build_watchlist`, `fairness_report` | Yes: each deletes and rewrites its release's partition whole (`build_watchlist` writes `watchlist` and `list_movement`; `fairness_report` also rewrites the four releases before it) | Clear it | The table's `release=<t>/` folder in S3 |
 | `retrain_model` | Yes: it skips itself when the registry already has the release's row, so a rerun after a success does nothing. To really retrain, delete that version's `gold/model_registry/<version>.parquet` and `models/<version>/` first | Clear it | The task log: `skipping`, or the new registry row |
-| `export_serving` | Yes: it rebuilds the file, checks it against `SERVING_TABLES`, uploads it, and writes `serving/current.json` last — a failed run leaves the old pointer standing | Clear it | `serving/current.json` carries the new SHA-256 |
+| `export_serving` | Yes: it rebuilds the file, checks it against `SERVING_TABLES`, uploads it, and writes `serving/{release}/pointer.json` and `serving/staging.json` last — a failed run leaves the old pointer standing | Clear it | `serving/staging.json` carries the new SHA-256 |
 | `rag_refresh` | Yes: an unchanged build uploads nothing; a changed one uploads the pointer last | Clear it | `rag/current.json` in S3 |
 | `stop_instance` | Yes: stopping a stopped instance does nothing | Clear it | The instance is `stopped` |
 | `run_fannie_release` | **No**: clearing it triggers a second `fannie_release` run | Rerun the failed task inside `fannie_release` instead | — |
@@ -683,7 +683,7 @@ in the Airflow UI (the task's square → Clear), or from the instance shell with
 | `fannie_backfill`'s `release_<t>` | Yes: each try triggers a new `fannie_release` run for month `t` (its run id ends in the try number), which rebuilds `t` from the start | To continue a stopped backfill, clear the failed month's task with **Downstream** ticked, so the months after it run too. To fix one month inside the failed `fannie_release` run instead, clear the task there; then the backfill task still shows failed | `gold/loan_snapshots/release=<t>/`; the `release_<t>` tasks after it run |
 | `fannie_backfill`'s `load_silver` | Yes: triggers a new detect run, which ends in about a minute when the release is already loaded. Fix a failed silver load inside its `fannie_release` run first ([Backfill](#backfill) says how), then clear this task with **Downstream** | Clear it with **Downstream** ticked | `manifests/latest.json` names the release |
 | `fannie_backfill`'s `plan_months`, `stop_instance` | Yes: `plan_months` only reads the manifest; stopping a stopped instance does nothing | Clear it (`plan_months` with **Downstream** ticked) | Its log lists the months |
-| `fannie_backfill`'s `risk_steps` | Yes: each try triggers a new `risk_backfill` run, which skips every release whose fairness report exists and so resumes | Clear it | Its `risk_backfill` run is green; `serving/current.json` names the newest release |
+| `fannie_backfill`'s `risk_steps` | Yes: each try triggers a new `risk_backfill` run, which skips every release whose fairness report exists and so resumes | Clear it | Its `risk_backfill` run is green; `serving/staging.json` names the newest release |
 
 ## Environments
 
@@ -707,7 +707,7 @@ The API instance is a t3.medium with 4 GiB. Each container has a Compose memory 
 | One app container, 10 sessions at once (headless Chrome on 8 pages), peak | 512 MiB | 166 MiB, not killed | The same | Dec 14 2026 |
 | On the instance, staging only and idle: `app-staging`, `api-staging`, `caddy`; the instance | 512 MiB / 1536 MiB / none; 3,832 MiB total | 52 MiB / 404 MiB / 18 MiB; 1,130 MiB used, 2,701 MiB available; nothing killed | `loansight-api` (`i-0586651d0bee8982f`), `docker stats` and `free -m` through SSM. No production containers yet (no production images), and the API had no serving file loaded (`/health` `down`) | Dec 14 2026 |
 | On the instance, staging only and idle, with the first real serving file loaded (1.52 GB, 18 releases, from `risk-backfill-4`): `api-staging`, `app-staging`, `caddy`; the instance; its disk | 1536 MiB / 512 MiB / none; 3,832 MiB total; 29 GB | 561 MiB / 52 MiB / 54 MiB; 1,208 MiB used, 2,623 MiB available; 12 GB used (43%) | `loansight-api`, the same commands plus `df -h /`, after `/health` turned `ok` for 2026-06 at 05:57 UTC. Before the DuckDB caps below: opening the file added about 160 MiB, because DuckDB reads the file's pages from disk as queries need them, not all at once | Dec 15 2026 |
-| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed (the pipeline has written `serving/current.json` since Dec 15 2026)_ | `loansight-api` | _[pending]_ |
+| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed (the pipeline has written the serving pointers since Dec 15 2026)_ | `loansight-api` | _[pending]_ |
 
 The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.2 GiB of 3.7 GiB with the API idle and the real serving file loaded, leaving 2.6 GiB; whether all four fit once production runs too and the app is in use is still to be measured.
 
@@ -734,6 +734,44 @@ With the 404 MiB the API used before any file was loaded, the caps add up to abo
    ```
 
 3. **Docs.** Put the numbers and the date in the last row of the table above.
+
+## Promote a release to production
+
+Production serves only a release someone has promoted. Every build (a daily run or a backfill step) writes its serving file and points staging at it (`serving/staging.json`). Production keeps its own copy of the data and its own pointer (`serving/production.json`, under `loansight/production/`) until you promote a build.
+
+1. **Check the build on staging.** `serving/<release>/pointer.json` exists in the bucket (or `serving/staging.json` names the release), and the staging app and API work on it.
+2. **Promote.** In the Airflow UI, trigger `promote_serving` with `release` set to the quarter-end month (e.g. `2026-06`). The run:
+   - copies gold and silver from staging to `loansight/production/` on S3's side. Only objects that are new or changed are copied; nothing is deleted, so releases production already lists stay. It is a copy inside S3, not a download, and takes minutes for the current size (about 14 GB across about 1,500 objects);
+   - copies the release's serving file to `loansight/production/serving/`;
+   - writes `loansight/production/serving/production.json` last, so production never names a file that isn't there;
+   - asks production's API to reload (`API_RELOAD_PRODUCTION_URL`). A failed reload only means production switches on its 15-minute timer.
+3. **Check.** `curl -s -H "X-API-Key: <production LOANSIGHT_API_KEY>" https://api.98-91-144-139.sslip.io/releases` lists the release with `is_live` true.
+
+Promoting an older release is the same run with its month. The DAG refuses a release that was never built and a pointer that names another release. Staging's daily runs write only to the shared `loansight/` folder, so production sees nothing from them until a promotion.
+
+### Setting up production's own copy (once)
+
+Staging and production used to read one lake. This change gives production its own folder, and the first promotion fills it. The order matters so neither API is left without a file:
+
+1. **Pipeline.** Deploy this change (`pipeline/`) so the DAG `promote_serving` exists. Run `Deploy` on `staging` afterwards with no `api_tag`, so staging's API reads `staging.json`. Until step 4, the production API keeps reading the old `current.json`, which nothing updates any more; it still works, but it's stale.
+2. **Laptop.** Copy the pointer that is live today to `staging.json`, because builds before this change only wrote `current.json`:
+
+   ```bash
+   aws s3 cp s3://damg7245-codeofduty3/loansight/serving/current.json s3://damg7245-codeofduty3/loansight/serving/staging.json
+   ```
+
+3. **Laptop.** Set the production reload URL and key for the pipeline. The key is production's `LOANSIGHT_API_KEY`: type it at the prompt.
+
+   ```bash
+   aws ssm put-parameter --name /loansight/pipeline/API_RELOAD_PRODUCTION_URL --type String --overwrite --value "https://api.98-91-144-139.sslip.io/serving/reload"
+   printf 'API_RELOAD_PRODUCTION_KEY: '; read -rs V; echo; aws ssm put-parameter --name /loansight/pipeline/API_RELOAD_PRODUCTION_KEY --type SecureString --overwrite --value "$V"; unset V
+   ```
+
+4. **Airflow.** Trigger `promote_serving` with `release` set to the release `current.json` names today (e.g. `2026-06`). The first run copies gold, silver and the serving file into `loansight/production/`, then writes `production.json`. It takes minutes; check the task log for the copy counts.
+5. **The API instance.** Point each environment at its own folders: the setup step in [Set up deploys](#set-up-deploys-once) rewrites `/opt/loansight/production.env` and `staging.env` from [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl), so run it again. Production then reads `loansight/production/` and `production.json`; staging reads `loansight/` and `staging.json`.
+6. **GitHub.** Production runs what `main` holds, so restart it with `Deploy` on `main` and no `api_tag` (approve the deployment). That needs this change and the release PR merged to `main` first. Then check that `/releases` on production lists the release.
+
+Once both environments run on their own files, delete `serving/current.json`.
 
 ## Deploy
 
@@ -866,6 +904,7 @@ Every secret, who uses it and where it is set. The API's secrets live in SSM Par
 | `access/reviewers` | The Streamlit app: the names on the sign-in step, each with its email (`[access] reviewers`) | Parameter Store `/loansight/app/<environment>/access/reviewers` (`String`) | "The team's reviewer list" below |
 | `api_url`, `api_key` | The Streamlit app | Written by `start.sh` into `/opt/loansight/app/<environment>/secrets.toml`; `api_key` is `LOANSIGHT_API_KEY` | Change `LOANSIGHT_API_KEY` |
 | `FANNIE_CLIENT_ID`, `FANNIE_CLIENT_SECRET`, `AIRFLOW_JWT_SECRET` | The pipeline | Parameter Store `/loansight/pipeline/` | [Pipeline settings](#pipeline-settings) |
+| `API_RELOAD_KEY`, `API_RELOAD_PRODUCTION_KEY` | The pipeline, to call staging's and production's `/serving/reload` | Parameter Store `/loansight/pipeline/` (`SecureString`), each the matching environment's `LOANSIGHT_API_KEY` | New `LOANSIGHT_API_KEY` for that environment, then Parameter Store and restart it |
 | `VERCEL_API_DOCS_TOKEN`, `VERCEL_PROJECT_ID` | `deploy.yml`, API spec job | GitHub repository secrets | New Vercel token scoped to the API docs project, then `gh secret set VERCEL_API_DOCS_TOKEN` |
 | `VERCEL_CODELAB_TOKEN`, `VERCEL_CODELAB_PROJECT_ID` | `deploy.yml`, Codelab job | GitHub repository secrets | New Vercel token scoped to the Codelab project, then `gh secret set VERCEL_CODELAB_TOKEN` |
 | `VERCEL_ORG_ID` | `deploy.yml`, both Vercel jobs | GitHub repository secret | Changes only with the Vercel team |

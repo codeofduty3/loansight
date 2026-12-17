@@ -6,7 +6,7 @@ The contract is [`docs/api/openapi.yaml`](../docs/api/openapi.yaml), published a
 
 | Issue | What | State |
 |---|---|---|
-| P1 | `/health` dependency checks, reading `serving/current.json` and switching release, `/releases`, `/model/registry` | Built |
+| P1 | `/health` dependency checks, reading the serving pointer and switching release, `/releases`, `/model/registry` | Built |
 | U2 | `/model/design-check`: decision rule 0's rows and verdict, for the app's Releases and model page ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built; the serving file has rows once `export_serving` (D7) copies them |
 | U2 | `/model/queue-results`: defaults in each tier's first 50 by the order used, the r2 rule order and the model, per release with complete outcomes ([#37](https://github.com/codeofduty3/loansight/issues/37)) | Built |
 | P2 | Read endpoints, reviews in SQLite with S3 backup and restore | In progress: `/watchlist`, `/watchlist/summary`, `/watchlist/movement`, `/loans/{loan_id}` (loans not on the list read from gold and silver in S3), `/portfolio/summary`, `/fairness`, `/review-queue`, `POST /watchlist/{loan_id}/review` and `/reviews` built (reviews in SQLite): every operation in the spec. The SQLite file is copied to S3 after each review and nightly, and restored at startup ([Backups and restore](../docs/operations.md#backups-and-restore)). Every read endpoint has p95 under 1 s on the fixture ([Latency](#latency)) |
@@ -28,7 +28,7 @@ docker build -f api/Dockerfile -t loansight-api .
 | Module | What it holds |
 |---|---|
 | `main.py` | The app, its routes, and the startup task that refreshes the serving file |
-| `serving.py` | `ServingState`: reads `serving/current.json`, fetches and checks the file it names, swaps it in |
+| `serving.py` | `ServingState`: reads the environment's serving pointer, fetches and checks the file it names, swaps it in |
 | `releases.py` | What `/releases` and `/model/registry` return, read from the serving file |
 | `design_check.py` | What `/model/design-check` returns: the `design_check` rows and the rule-0 verdicts recomputed from them |
 | `queue_results.py` | What `/model/queue-results` returns: each tier's first-50 defaults by three orders, from `watchlist` and `listed_loans` |
@@ -47,17 +47,17 @@ docker build -f api/Dockerfile -t loansight-api .
 
 ## Release switching
 
-The API always reads one serving file, the one `serving/current.json` names. It switches to a new release without a restart:
+The API always reads one serving file: the one its pointer names. Staging's pointer is `serving/staging.json`, production's `serving/production.json` (set by `LOANSIGHT_SERVING_POINTER`). It switches to a new release without a restart:
 
-1. At startup, and then every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900, so 15 minutes), a background task reads `current.json` with `ServingPointer` from `common/`.
+1. At startup, and then every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900, so 15 minutes), a background task reads its pointer with `ServingPointer` from `common/`.
 2. If `sha256` is the same as the live file's, nothing else happens.
 3. Otherwise it gets the file. A local pointer's `path` is resolved against the folder above `serving/`, as `check_serving` does. An `s3://` pointer's file is downloaded once into `LOANSIGHT_SERVING_CACHE_DIR` as `{sha256}.duckdb`; older downloads, other than the live file, are deleted.
 4. It checks the file's size and SHA-256 against the pointer, opens it read-only, and checks that `watchlist` holds exactly the `served_releases`. It builds the `/releases` list once, here.
 5. Only then does it replace the live file. A request takes the live file once, so a switch during a request can't mix two releases; the old file closes when its last request finishes.
 
-The same steps run on `POST /serving/reload` (`X-API-Key`, operation `reloadServing`), so a new file doesn't wait for the timer: `export_serving` calls it after it writes `current.json` when the pipeline has `API_RELOAD_URL` set. The response says whether the file changed; a pointer that fails the checks gives 503 and the API keeps its release.
+The same steps run on `POST /serving/reload` (`X-API-Key`, operation `reloadServing`), so a new file doesn't wait for the timer: `export_serving` calls staging's API after it writes `staging.json` when the pipeline has `API_RELOAD_URL` set; `promote_serving` calls production's after it writes `production.json` (`API_RELOAD_PRODUCTION_URL`). The response says whether the file changed; a pointer that fails the checks gives 503 and the API keeps its release.
 
-6. With an `s3://` pointer, it writes `current.json` beside the downloaded file in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
+6. With an `s3://` pointer, it writes `current.json` beside the downloaded file (the agents' local pointer, not the S3 one) in `LOANSIGHT_SERVING_CACHE_DIR`, naming that file. The agents' MCP server reads this local pointer, so it moves to the new release on its next tool call and never downloads the file again. With a local pointer the agents read the configured one.
 
 If any step fails, the API keeps the release it had and logs the reason, and tries again at the next refresh. If no file has loaded yet, `/health` returns 503, and so does every endpoint that reads the serving file.
 
@@ -233,7 +233,7 @@ On 2026-12-14, one such loan from the S2 fixture took 1.0–1.2 s through the AP
 
 | Setting | Default | Why |
 |---|---|---|
-| `LOANSIGHT_SERVING_POINTER` | `../tests/fixtures/serving/current.json` | The fixture, relative to `api/`, where `make api` starts. Production uses `s3://…/serving/current.json` |
+| `LOANSIGHT_SERVING_POINTER` | `../tests/fixtures/serving/current.json` | The fixture, relative to `api/`, where `make api` starts. Production uses `s3://…/serving/production.json`; staging uses `s3://…/serving/staging.json` |
 | `LOANSIGHT_SERVING_REFRESH_SECONDS` | `900` | 15 minutes, as in the design; a new release is live within one refresh |
 | `LOANSIGHT_SERVING_CACHE_DIR` | `data/serving` | Downloaded serving files, named by SHA-256 so a download is never repeated |
 | `LOANSIGHT_DUCKDB_MEMORY_LIMIT` | `512MB` | DuckDB's memory cap on the serving file's connection. Unset, DuckDB sizes its cache from the machine, not the container ([API instance memory](../docs/operations.md#api-instance-memory)) |

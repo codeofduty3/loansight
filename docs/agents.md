@@ -201,7 +201,7 @@ index. Code: [`ai/loansight_ai/mcp_server/`](../ai/loansight_ai/mcp_server/) (`s
 `service.py` what each one does, `engine.py` the DuckDB connection, `catalog.py` which tables the agents
 see).
 
-**Where the data comes from.** The server reads `serving/current.json` with `ServingPointer` from
+**Where the data comes from.** The server reads its environment's serving pointer (`serving/staging.json` or `serving/production.json`) with `ServingPointer` from
 [`common/`](../common/loansight_common/schemas.py) and opens the file it names, as described in
 [Serving file](data.md#serving-file). Before it uses a file, the file's size and SHA-256 must match the
 pointer and every serving table must have its columns. The SHA-256 is the `data_version` that every tool
@@ -261,7 +261,7 @@ whenever the fixture has been pulled.
 | `get_loan` for a loan not on the list reads its rows from gold in S3 and its history from silver | Returns `not_listed` with the loan's `loan_index` row (its outcome and last release) | `/explain` answers 404 for a loan not on the payment-trouble list (`openapi.yaml`), and the API instance has no S3 access until I1 |
 | DuckDB reads the three full gold tables from S3 with `httpfs` | Views over a local gold folder, only when `LOANSIGHT_GOLD_ROOT` is set for `ai/` on its own; the API gives its agents no gold root, so S3 is not wired for them | The MCP server opens DuckDB with extension loading off and has no S3 credentials. The API image has `httpfs` and its role can read `gold/` (P2), but only `/loans/{loan_id}` uses them, for one loan at a time |
 | `run_sql` checks the estimated row count with `EXPLAIN` | Every query on a gold table needs confirmation, whatever its estimate; `EXPLAIN` gives the `estimated_rows` shown with it | Issue P3: the serving file answers in milliseconds, the full tables in S3 take seconds, so the line is where the data lives, not a row count. In production no gold root is set yet, so no query needs confirmation until gold is read from S3 (I1) |
-| `serving/current.json` has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
+| The serving pointer has a `data_version` | `data_version` is the serving file's `sha256` | S2's `ServingPointer` has no `data_version` field; the hash changes exactly when the data does (issue A2) |
 | `top_drivers` has (feature, contribution) | `get_loan` adds each driver's value, a label such as `DTI 49%`, a direction, its typical value on the list, its position against it and its change in the odds of default | `Driver.label` in `openapi.yaml`; the serving file stores no label. Labels are built in `labels.py`: the tier label gives its rule (`Tier 2 (30 days late now)`), and payment-history labels are in plain words (`Last late payment: 5 months ago`). Terms fixed by the tier are left out of the list |
 | `describe_table` shows example values for coded columns | Shows every code with its text from `code_labels`, and the allowed values of enumerated columns | The full code list is short and keeps the analyst from guessing codes |
 

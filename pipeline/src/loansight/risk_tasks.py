@@ -14,7 +14,8 @@ written back as one parquet file per release partition:
   ``gold/fairness_report``.
 - ``run_export``: the ten serving tables into ``serving/{release}/loansight.duckdb``
   (shared SQL in ``loansight_common.serving_sql``), checked by ``check_duckdb``, then
-  ``serving/current.json`` last.
+  ``serving/{release}/pointer.json`` and ``serving/staging.json`` last. Production reads
+  ``serving/production.json``, which only ``serving_promote.promote`` writes.
 
 Every write replaces its whole partition, so a rerun of any step is safe; only
 ``run_retrain`` appends (a registry row per retrain), so it skips itself when the
@@ -45,6 +46,8 @@ log = logging.getLogger(__name__)
 # loans seen under both codes in these two releases give the old-to-new metro map.
 MSA_SWITCH_RELEASES = ("2025-06", "2026-06")
 MSA_CROSSWALK_MIN_LOANS = 50
+# The pointer staging's API reads (the newest build). Production: serving/production.json.
+STAGING_POINTER = "staging.json"
 
 
 # ----------------------------------------------------------------------- paths and connections
@@ -601,10 +604,13 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
         model_version=model_version,
         built_at=datetime.now(UTC).replace(microsecond=0),
     )
-    storage.put_json(cfg, cfg.path("serving", "current.json"), pointer.model_dump(mode="json"))
+    body = pointer.model_dump(mode="json")
+    # Every build is kept under its release (promote reads it from there), and staging follows the newest.
+    storage.put_json(cfg, cfg.path("serving", release, "pointer.json"), body)
+    storage.put_json(cfg, cfg.path("serving", STAGING_POINTER), body)
     out_db.unlink(missing_ok=True)
-    log.info("serving file live: %s (%s releases, model %s)", file_key, len(served), model_version)
+    log.info("serving file live on staging: %s (%s releases, model %s)", file_key, len(served), model_version)
     from loansight.api_reload import reload_api
 
-    reload_api(cfg)  # the API serves the new file now; a failure only means it waits for its timer
-    return pointer.model_dump(mode="json")
+    reload_api(cfg)  # staging's API serves the new file now; a failure only means it waits for its timer
+    return body

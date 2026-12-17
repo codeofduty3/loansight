@@ -57,6 +57,7 @@ PIPELINE_DAGS = (
     "fannie_backfill",
     "fannie_release",
     "hmda_bronze",
+    "promote_serving",
     "risk_backfill",
 )
 
