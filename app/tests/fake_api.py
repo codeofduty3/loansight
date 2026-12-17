@@ -551,6 +551,15 @@ class FakeClient:
                 "grounded": True,
                 "confidence": "high",
                 "answer": f"Loan {lid} is 60 days late now.",
+                "tool_calls": [
+                    {"tool": "get_loan", "args": {"loan_id": lid}, "ok": True, "latency_ms": 9.1},
+                    {
+                        "tool": "search_guidance",
+                        "args": {"query": "60 days late, workout options", "k": 3},
+                        "ok": True,
+                        "latency_ms": 22.4,
+                    },
+                ],
                 "explanation": {
                     "loan_id": lid,
                     "release": release,
@@ -598,6 +607,14 @@ class FakeClient:
             **base,
             "status": "answered",
             "route": "analyst",
+            "tool_calls": [
+                {
+                    "tool": "run_sql",
+                    "args": {"sql": "SELECT property_state, count(*) FROM listed_loans GROUP BY 1"},
+                    "ok": True,
+                    "latency_ms": 41.7,
+                },
+            ],
             "grounded": True,
             "confidence": "medium",
             "needs_review": "review" in text,
