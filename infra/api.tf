@@ -70,13 +70,20 @@ data "aws_iam_policy_document" "api" {
       "${local.data_root}/gold/*",
       # A loan off the list: its 36-month payment history (P2).
       "${local.data_root}/silver/fannie_performance/*",
+      # Production's own copy (promote_serving): its serving file, gold and payment history.
+      "${local.data_root}/production/serving/*",
+      "${local.data_root}/production/gold/*",
+      "${local.data_root}/production/silver/fannie_performance/*",
     ]
   }
   statement {
-    sid       = "NoHmdaContext"
-    effect    = "Deny"
-    actions   = ["s3:GetObject"]
-    resources = ["${local.data_root}/gold/hmda_context/*"]
+    sid     = "NoHmdaContext"
+    effect  = "Deny"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${local.data_root}/gold/hmda_context/*",
+      "${local.data_root}/production/gold/hmda_context/*",
+    ]
   }
   # Written after each review and nightly, read to restore on startup (P2).
   statement {
