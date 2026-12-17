@@ -20,7 +20,7 @@ st.caption(
 GROUPS = {
     "state": "State",
     "acq_year": "Acquisition year",
-    "servicer": "Bank or servicer",
+    "servicer": "Servicer",
     "channel": "Channel",
     "purpose": "Purpose",
     "msa": "Metro area",

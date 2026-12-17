@@ -58,7 +58,7 @@ def test_csv_download_is_offered(fake):
     assert at.download_button[0].label == "Download all (CSV)"
 
 
-def test_filter_by_bank_or_servicer_sends_the_servicer(fake):
+def test_filter_by_servicer_sends_the_servicer(fake):
     at = open_app(fake, page=PAGE)
     at.selectbox(key="pt_loans_group_by").select("servicer").run()
     assert not at.exception
