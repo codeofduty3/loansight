@@ -40,10 +40,15 @@ def outcome_window(release: dict, live: str) -> str:
     return f"{min(max(months_between(release['release'], live), 0), 12)} of 12 months"
 
 
+def complete_releases(releases: list[dict]) -> list[str]:
+    """Releases whose 12-month outcomes are complete, newest first."""
+    return sorted((r["release"] for r in releases if r.get("outcome_status") == "complete"), reverse=True)
+
+
 def latest_complete(releases: list[dict]) -> str | None:
     """The newest release whose 12-month outcomes are complete, or None."""
-    done = [r["release"] for r in releases if r.get("outcome_status") == "complete"]
-    return max(done) if done else None
+    done = complete_releases(releases)
+    return done[0] if done else None
 
 
 def share(part: float | None, whole: float | None) -> float | None:
@@ -98,30 +103,9 @@ def portfolio_help(group_label: str) -> dict[str, str]:
 
 # Fairness
 
-FAIRNESS_GROUPS = {
-    "hmda_minority": "Metro band: minority share",
-    "state": "State",
-    "hmda_age62": "Metro band: applicants 62+",
-}
 SCOPES = {"list": "Payment-trouble list", "queue": "Review queues (first 50 of each tier)"}
-BAND_LABELS = {
-    "hmda_minority": {
-        "low": "Low minority share (lowest third)",
-        "middle": "Middle third",
-        "high": "High minority share (highest third)",
-    },
-    "hmda_age62": {
-        "low": "Few applicants 62+ (lowest third)",
-        "middle": "Middle third",
-        "high": "Many applicants 62+ (highest third)",
-    },
-}
 ALL_LOANS = "All loans"
 NOT_YET = "not yet known"
-
-
-def group_label(group_type: str, value: str) -> str:
-    return BAND_LABELS.get(group_type, {}).get(value, value)
 
 
 def fairness_totals(rows: list[dict]) -> dict:
@@ -148,18 +132,14 @@ def _rate_text(value: float | None) -> str:
     return NOT_YET if value is None else f"{value:.1%}"
 
 
-def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFrame:
-    """One scope's rows as the fairness table, with an all-loans row last.
+def fairness_frame(rows: list[dict], scope: str) -> pd.DataFrame:
+    """One scope's state rows as the fairness table, largest state first, with an all-loans row last.
 
     Precision and recall are text so "not yet known" can stand in for a release whose outcomes
     are not complete; the gap is the group's flag rate minus the all-loans rate, in points.
     """
-    picked = [r for r in rows if r.get("scope") == scope and r.get("group_type") == group_type]
-    if group_type == "state":
-        picked.sort(key=lambda r: -(r.get("active_loans") or 0))
-    else:
-        order = list(BAND_LABELS.get(group_type, {}))
-        picked.sort(key=lambda r: order.index(r["group_value"]) if r["group_value"] in order else len(order))
+    picked = [r for r in rows if r.get("scope") == scope and r.get("group_type") == "state"]
+    picked.sort(key=lambda r: -(r.get("active_loans") or 0))
     total = fairness_totals(picked)
     out = []
     for r in picked:
@@ -168,7 +148,7 @@ def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFram
             gap = 100 * (r["flag_rate"] - total["flag_rate"])
         out.append(
             {
-                "Group": group_label(group_type, r["group_value"]),
+                "State": r["group_value"],
                 "Active loans": r.get("active_loans"),
                 "Flagged": r.get("flagged_loans"),
                 "Flag rate": r.get("flag_rate"),
@@ -180,7 +160,7 @@ def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFram
     if picked:
         out.append(
             {
-                "Group": ALL_LOANS,
+                "State": ALL_LOANS,
                 "Active loans": total["active_loans"],
                 "Flagged": total["flagged_loans"],
                 "Flag rate": total["flag_rate"],
@@ -197,7 +177,7 @@ def fairness_help(scope: str) -> dict[str, str]:
         "on the payment-trouble list" if scope == "list" else "in a review queue (first 50 of each tier)"
     )
     return {
-        "Group": "The group of loans: a state, or a third of metro areas by their HMDA applicant mix.",
+        "State": "The state the loans are in, or all loans.",
         "Active loans": "Loans in the group still being paid at this release.",
         "Flagged": f"The group's active loans {flagged}.",
         "Flag rate": "Flagged ÷ active loans.",
@@ -285,7 +265,7 @@ def registry_frame(models: list[dict]) -> pd.DataFrame:
                 "Trained": str(m.get("trained_at") or "")[:10],
                 "Trained on": release_span(m.get("train_releases") or []),
                 "Held out": release_label(m.get("holdout_release")),
-                "C": m.get("c_value"),
+                "C (regularization)": m.get("c_value"),
                 "PR AUC (held out)": m.get("holdout_pr_auc"),
                 "Top-10% defaults, new": m.get("holdout_top_defaults_model"),
                 "Top-10% defaults, in use": m.get("holdout_top_defaults_current"),
@@ -303,7 +283,7 @@ REGISTRY_HELP = {
     "Trained": "When the model was trained.",
     "Trained on": "The releases whose loans and 12-month outcomes trained the model.",
     "Held out": "The release kept out of training to test the model and fit its calibration.",
-    "C": "Regularization strength of the logistic regression (smaller is stronger).",
+    "C (regularization)": "Regularization strength of the logistic regression (smaller is stronger).",
     "PR AUC (held out)": "Precision-recall AUC on the held-out release's loans in tiers 1, 2 and 4.",
     "Top-10% defaults, new": "Defaults in this model's top 10% of tiers 1, 2 and 4 on the held-out release.",
     "Top-10% defaults, in use": (

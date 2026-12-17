@@ -21,7 +21,7 @@ except (APIError, httpx.HTTPError, KeyError) as exc:  # the page must still rend
 
 st.markdown(
     "Flags and scores are signals for analysts to look at, never credit decisions. "
-    "Pick a release and find any loan from the sidebar."
+    "Pick a release at the top of the page. Find any loan on the Loan detail page."
 )
 work, book, model = st.columns(3)
 with work.container(border=True):
@@ -29,7 +29,7 @@ with work.container(border=True):
     st.page_link("app_pages/payment_trouble.py", label="Payment-trouble list", icon=":material/list_alt:")
     st.page_link("app_pages/review_queues.py", label="Review queues", icon=":material/fact_check:")
     st.page_link("app_pages/confirmed_loans.py", label="Confirmed loans", icon=":material/verified:")
-    st.caption("Loan detail opens from any loan ID, or from Find a loan in the sidebar.")
+    st.caption("Loan detail opens on the riskiest loan on the list, and takes any loan ID.")
 with book.container(border=True):
     st.markdown("**The book**")
     st.page_link("app_pages/portfolio.py", label="Portfolio", icon=":material/donut_small:")

@@ -294,10 +294,13 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         change: Change | None = None,
         from_status: FromStatus | None = None,
         loan_id: str | None = None,
+        servicer: str | None = None,
         page: Annotated[int, Query(ge=1)] = 1,
         format: Literal["json", "csv"] = "json",
     ):
-        filters = ListFilters(tier, state, acq_year, channel, purpose, msa, change, from_status, loan_id)
+        filters = ListFilters(
+            tier, state, acq_year, channel, purpose, msa, change, from_status, loan_id, servicer
+        )
         is_live = release == live.pointer.live_release
         cur = live.cursor()
         in_queue = queued(cur, release, request.app.state.reviews.latest(release))
@@ -322,7 +325,7 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     def watchlist_summary(
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
-        group_by: Literal["state", "acq_year", "channel", "purpose", "msa"],
+        group_by: Literal["state", "acq_year", "channel", "purpose", "msa", "servicer"],
     ) -> WatchlistSummary:
         p = live.pointer
         return read_summary(live.cursor(), release, p.live_release, p.served_releases, group_by)

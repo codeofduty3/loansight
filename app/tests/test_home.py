@@ -10,27 +10,17 @@ def test_home_renders_without_the_api():
     at.run()
     assert not at.exception
     assert at.title[0].value == "LoanSight"
-    assert at.sidebar.warning  # no releases, said so
+    assert at.warning  # no releases, said so
 
 
-def test_sidebar_has_the_release_selector_and_find_a_loan(fake):
+def test_sidebar_has_the_release_selector_and_the_reviewer(fake):
     at = open_app(fake)
     assert not at.exception
-    release = at.sidebar.selectbox(key="release")
+    release = at.selectbox(key="release")
     assert release.value == "2026-06"
     assert release.format_func("2026-06") == "June 2026 · live"
-    assert at.sidebar.text_input[0].label.startswith("Find a loan")
+    assert not at.sidebar.text_input  # finding a loan is on the Loan detail page, not here
     assert "Reviewing as analyst@example.com" in at.sidebar.caption[-1].value
-
-
-def test_find_a_loan_opens_loan_detail(fake):
-    at = open_app(fake, page="app_pages/payment_trouble.py")
-    at.sidebar.text_input[0].set_value(" 1000-0000-1001 ")
-    at.sidebar.form_submit_button[0].click().run()
-    assert not at.exception
-    assert at.session_state["loan_id"] == "1000-0000-1001"
-    assert at.title[0].value == "Loan detail"
-    assert fake.last("loan") == {"loan_id": "1000-0000-1001", "release": "2026-06"}
 
 
 def test_every_page_shows_the_banner_when_the_api_is_down():

@@ -1,4 +1,4 @@
-"""Payment-trouble list: tier counts and order, movement since the previous release, groups, loans."""
+"""Payment-trouble list: tier counts and order, movement since the previous release, loans."""
 
 import streamlit as st
 
@@ -14,19 +14,18 @@ st.title("Payment-trouble list")
 st.caption(
     "Loans behind on payments, or late or in forbearance recently, at "
     f"{fmt.release_label(rel)}. Each tier is ordered by the payment rule or by the model, "
-    "whichever did better on the held-out release. Pick a group or a filter to see the loans."
+    "whichever did better on the held-out release. Pick a filter to see the loans."
 )
 
 GROUPS = {
     "state": "State",
     "acq_year": "Acquisition year",
+    "servicer": "Bank or servicer",
     "channel": "Channel",
     "purpose": "Purpose",
     "msa": "Metro area",
 }
-group_by = st.session_state.setdefault("pt_group_by", "state")
-summary = ui.fetch(c.watchlist_summary, rel, group_by)
-counts = fmt.tier_counts(summary)
+counts = fmt.tier_counts(ui.fetch(c.watchlist_summary, rel, "state"))
 
 for col, tier in zip(st.columns(4), fmt.TIERS, strict=True):
     with col.container(border=True):
@@ -57,34 +56,6 @@ with st.container(border=True):
         st.info("No previous release to compare with.")
 
 with st.container(border=True):
-    head, pick = st.columns([3, 1])
-    head.subheader("Where the trouble is")
-    pick.selectbox("Group by", list(GROUPS), format_func=GROUPS.get, key="pt_group_by")
-    groups = summary.get("groups", [])
-    frame = fmt.group_frame(groups, past)
-    if not frame.empty:
-        config = ui.with_help(
-            frame,
-            fmt.group_columns_help(GROUPS[group_by], since, past),
-            {
-                "Share on the list": st.column_config.NumberColumn(format="percent"),
-                "Change in share (points)": st.column_config.TextColumn(alignment="right"),
-                "Default rate": st.column_config.TextColumn(alignment="right"),
-            },
-        )
-        st.dataframe(
-            frame,
-            hide_index=True,
-            width="stretch",
-            height=min(36 * (len(frame) + 1) + 2, 400),
-            key=f"pt_groups_{group_by}",
-            column_config=config,
-        )
-        st.caption("Sorted by share on the list.")
-    else:
-        st.info("No loans on the list at this release.")
-
-with st.container(border=True):
     st.subheader("Loans")
     f1, f2, f3, f4, f5, f6 = st.columns(6)
     tier = f1.selectbox(
@@ -92,13 +63,17 @@ with st.container(border=True):
     )
     # Its own group picker, apart from the table above: changing one leaves the other alone.
     loans_by = f2.selectbox("Filter by", list(GROUPS), format_func=GROUPS.get, key="pt_loans_group_by")
-    loans_groups = groups if loans_by == group_by else ui.fetch(c.watchlist_summary, rel, loans_by)["groups"]
-    group_options = [None, *sorted(str(g["group"]) for g in loans_groups)]
+    loans_groups = ui.fetch(c.watchlist_summary, rel, loans_by)["groups"]
+    texts = {str(g["group"]): fmt.group_text(loans_by, g) for g in loans_groups}
+    group_options = [None, *sorted(texts)]
     group_key = f"pt_group_{loans_by}"
     if st.session_state.get(group_key) not in group_options:
         st.session_state[group_key] = None
     group = f3.selectbox(
-        GROUPS[loans_by], group_options, format_func=lambda g: "All" if g is None else g, key=group_key
+        GROUPS[loans_by],
+        group_options,
+        format_func=lambda g: "All" if g is None else texts[g],
+        key=group_key,
     )
     change = f4.selectbox(
         "Change since previous release",

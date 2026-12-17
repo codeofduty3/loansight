@@ -1,4 +1,4 @@
-"""What every page shares: the API client, the release selector, Find a loan, errors and reviews."""
+"""What every page shares: the API client, the release selector, errors, reviews and the AI note."""
 
 from __future__ import annotations
 
@@ -220,38 +220,48 @@ def releases() -> list[dict]:
     return fetch(_releases)
 
 
+def release_bar() -> None:
+    """The release selector, at the top of every page in the main area (not hidden in the sidebar).
+
+    Rendered once by Home.py before the page, so every page reads the same ``release``.
+    """
+    try:
+        releases = _releases()
+    except (APIError, httpx.HTTPError):
+        releases = []
+        st.warning("Releases unavailable: the API is not responding.")
+    st.session_state["_release_rows"] = {r["release"]: r for r in releases}
+    if not releases:
+        return
+    options = [r["release"] for r in releases]
+    live = next((r["release"] for r in releases if r.get("is_live")), options[0])
+    if st.session_state.get("release") not in options:
+        # A new tab opened from a loan link names its release in the address.
+        asked = st.query_params.get("release")
+        st.session_state["release"] = asked if asked in options else live
+
+    def label(release: str) -> str:
+        return fmt.release_label(release) + (" · live" if release == live else "")
+
+    with st.container(border=True):
+        pick, info = st.columns([1, 3], vertical_alignment="center")
+        pick.selectbox(
+            "Release",
+            options,
+            format_func=label,
+            key="release",
+            help="The quarter-end release every page shows.",
+        )
+        row = current_release()
+        info.caption(
+            f"Data as of **{fmt.release_label(row['release'])}** · Outcomes: "
+            f"{fmt.OUTCOME_STATUS_LABELS.get(row.get('outcome_status'), '—')}"
+        )
+
+
 def sidebar() -> None:
-    """Release selector and Find a loan, rendered once by Home.py for every page."""
+    """The reviewer, rendered once by Home.py for every page."""
     with st.sidebar:
-        try:
-            releases = _releases()
-        except (APIError, httpx.HTTPError):
-            releases = []
-            st.warning("Releases unavailable: the API is not responding.")
-        st.session_state["_release_rows"] = {r["release"]: r for r in releases}
-        if releases:
-            options = [r["release"] for r in releases]
-            live = next((r["release"] for r in releases if r.get("is_live")), options[0])
-            if st.session_state.get("release") not in options:
-                # A new tab opened from a loan link names its release in the address.
-                asked = st.query_params.get("release")
-                st.session_state["release"] = asked if asked in options else live
-
-            def label(release: str) -> str:
-                return fmt.release_label(release) + (" · live" if release == live else "")
-
-            st.selectbox("Release", options, format_func=label, key="release")
-            row = current_release()
-            st.caption(
-                f"Data as of **{fmt.release_label(row['release'])}** · Outcomes: "
-                f"{fmt.OUTCOME_STATUS_LABELS.get(row.get('outcome_status'), '—')}"
-            )
-
-        with st.form("find_loan", clear_on_submit=True, border=False):
-            loan_id = st.text_input("Find a loan (any loan, on the list or not)", placeholder="Loan ID")
-            if st.form_submit_button("Open", icon=":material/search:") and loan_id.strip():
-                open_loan(loan_id.strip())
-
         st.caption(f"Reviewing as {analyst_email()}")
         if not signed_in_email():  # a picked reviewer; a signed-in user has no switch
             st.button("Switch reviewer", on_click=_switch_reviewer, icon=":material/swap_horiz:")
@@ -268,6 +278,14 @@ def require_release() -> dict:
     if row is None:
         api_down()
     return row
+
+
+AI_NOTE = "AI can make mistakes. Check an answer against the loan data and its sources before you rely on it."
+
+
+def ai_note() -> None:
+    """The general warning under every AI agent's output: small and quiet, but always there."""
+    st.caption(AI_NOTE, help="The Portfolio Analyst and the Risk Explainer are AI agents.")
 
 
 def open_loan(loan_id: str) -> None:

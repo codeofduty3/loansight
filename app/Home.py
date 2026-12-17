@@ -2,7 +2,8 @@
 
 The API URL and key come from Streamlit secrets (``app/.streamlit/secrets.toml`` locally;
 on the hosted app ``start.sh`` writes it from Parameter Store). This file is the router: it draws
-the shared sidebar (release selector and Find a loan) and then runs the page picked. First, the
+the shared sidebar (reviewer) and the release bar at the top of the page, then runs the page picked.
+First, the
 reviewer gate asks who is reviewing, and the app remembers the answer in the browser.
 """
 
@@ -79,10 +80,7 @@ page = st.navigation(
                 title="Fairness",
                 icon=":material/balance:",
                 url_path="fairness",
-                help=(
-                    "Flag rate, precision and recall of the list and the review queues "
-                    "by state and metro band."
-                ),
+                help=("Flag rate, precision and recall of the list and the review queues by state."),
             ),
             st.Page(
                 "app_pages/ask.py",
@@ -104,4 +102,5 @@ page = st.navigation(
     }
 )
 ui.sidebar()
+ui.release_bar()
 page.run()

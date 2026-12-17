@@ -59,8 +59,8 @@ def test_fairness_frame_and_help_cover_every_column():
             "flag_rate": 0.1,
         },
     ]
-    frame = reports.fairness_frame(rows, "state", "list")
-    assert list(frame["Group"]) == ["TX", "All loans"]
+    frame = reports.fairness_frame(rows, "list")
+    assert list(frame["State"]) == ["TX", "All loans"]
     assert set(frame.columns) == set(reports.fairness_help("list"))
 
 

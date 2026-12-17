@@ -49,6 +49,7 @@ GROUPS: dict[str, tuple[str, str | None, str | None]] = {
     "channel": ("l.channel", None, "channel"),
     "purpose": ("l.loan_purpose", None, "loan_purpose"),
     "msa": ("l.msa", "msa", None),
+    "servicer": ("l.servicer", None, None),  # no portfolio_summary column: no active-loan counts
 }
 CSV_COLUMNS = (
     *(name for name in WatchlistRow.model_fields if name not in ("top_drivers", "outcome")),
@@ -70,6 +71,7 @@ class ListFilters:
     change: str | None = None
     from_status: str | None = None
     loan_id: str | None = None
+    servicer: str | None = None
 
     def sql(self) -> tuple[str, list[Any]]:
         """`` AND ...`` clauses for the filters that are set, and their parameters."""
@@ -81,6 +83,7 @@ class ListFilters:
             "msa": "l.msa",
             "change": "w.change_since_previous",
             "loan_id": "w.loan_id",
+            "servicer": "l.servicer",
         }
         clauses, params = [], []
         for f in fields(self):
