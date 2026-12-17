@@ -1,7 +1,7 @@
 """What ``/portfolio/summary`` and ``/fairness`` return, read from the serving file (issue P2).
 
-``portfolio_summary`` has one row per release × acquisition year × state × metro; a group here adds its
-rows up. Its probability percentiles can't be added up, so they are computed again from the group's
+``portfolio_summary`` has one row per release × acquisition year × state × metro × servicer; a group here
+adds its rows up. Its probability percentiles can't be added up, so they are computed again from the group's
 payment-trouble loans with the same ``quantile_cont``. ``fairness_report`` rows are returned as stored.
 """
 
@@ -51,8 +51,8 @@ def read_portfolio(
     acq_year: int | None,
     state: str | None,
 ) -> PortfolioSummary:
-    """Totals and one row per group (``acq_year``, ``state`` or ``msa``) of the loans matching the
-    filters, groups in ascending order."""
+    """Totals and one row per group (``acq_year``, ``state``, ``msa`` or ``servicer``) of the loans
+    matching the filters, groups in ascending order."""
     where, params, list_where, list_params = "", [], "", []
     if acq_year is not None:
         where += " AND acquisition_year = ?"

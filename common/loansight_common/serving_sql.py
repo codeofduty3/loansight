@@ -23,7 +23,7 @@ live release: its 12-month window has only begun (docs/data.md, Serving file).
 
 from __future__ import annotations
 
-from loansight_common.schemas import LISTED_LOANS, REVIEW_QUEUE_SIZE, ColType
+from loansight_common.schemas import LISTED_LOANS, REVIEW_QUEUE_SIZE, SERVICER_NOT_REPORTED, ColType
 
 # The Risk Explainer's typical values (typical_values): every numeric column of listed_loans
 # except these. The tier has its own item in an explanation, and pd_calibrated is the probability.
@@ -180,6 +180,7 @@ def portfolio_summary_sql(
         SELECT s.release_month,
                CAST(left(s.acquisition_quarter, 4) AS BIGINT) AS acquisition_year,
                s.property_state, s.msa,
+               coalesce(s.servicer, '{SERVICER_NOT_REPORTED}') AS servicer,
                count(*) AS active_loans,
                sum(coalesce(s.current_upb, 0)) AS total_upb,
                count(w.loan_id) AS trouble_loans,
@@ -200,7 +201,7 @@ def portfolio_summary_sql(
         LEFT JOIN {scores} sc USING (loan_id, release_month)
         LEFT JOIN {watchlist} w USING (loan_id, release_month)
         WHERE s.release_month IN (SELECT release_month FROM {served})
-        GROUP BY 1, 2, 3, 4"""  # noqa: S608 - table names, not user input
+        GROUP BY 1, 2, 3, 4, 5"""  # noqa: S608 - table names, not user input
 
 
 def code_labels_sql() -> str:

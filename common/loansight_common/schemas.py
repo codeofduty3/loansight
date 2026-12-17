@@ -694,15 +694,24 @@ LOAN_HISTORY = Table(
     ),
 )
 
+# The servicer of a loan with a blank field 6 (loan_snapshots.servicer is null): the portfolio_summary
+# value and the API's group name for it, so every loan falls in a group.
+SERVICER_NOT_REPORTED = "Not reported"
+
 PORTFOLIO_SUMMARY = Table(
     "portfolio_summary",
     "serving",
-    "release × acquisition year × state × metro",
+    "release × acquisition year × state × metro × servicer",
     (
         _col("release_month", DATE, "Release"),
         _col("acquisition_year", INT, "Year Fannie Mae acquired the loans"),
         _col("property_state", STR, "Two-letter state code"),
         _col("msa", STR, "Metro area code (00000 if none)"),
+        _col(
+            "servicer",
+            STR,
+            f"Servicer name in the release month (field 6); '{SERVICER_NOT_REPORTED}' when blank",
+        ),
         _col("active_loans", INT, "Active loans in the group at the release"),
         _col("total_upb", DEC, "Their total unpaid balance, $"),
         _col("trouble_loans", INT, "Loans on the payment-trouble list"),
@@ -726,7 +735,7 @@ PORTFOLIO_SUMMARY = Table(
         _col("pd_p90", DEC, "90th percentile of the same", null=True),
         _col("pd_p99", DEC, "99th percentile of the same", null=True),
     ),
-    key=("release_month", "acquisition_year", "property_state", "msa"),
+    key=("release_month", "acquisition_year", "property_state", "msa", "servicer"),
     description="Pre-computed counts for the portfolio dashboard; the app sums rows for coarser views",
 )
 

@@ -355,7 +355,7 @@ paths:
         - $ref: '#/components/parameters/Release'
         - name: group_by
           in: query
-          schema: {type: string, enum: [acq_year, state, msa], default: acq_year}
+          schema: {type: string, enum: [acq_year, state, msa, servicer], default: acq_year}
         - name: acq_year
           in: query
           schema: {type: integer, minimum: 2019}
