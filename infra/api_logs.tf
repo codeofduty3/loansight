@@ -59,11 +59,11 @@ resource "aws_ssm_association" "api_agent_configure" {
   }
 
   parameters = {
-    action                 = "configure"
-    mode                   = "ec2"
-    optionalConfigSource   = "ssm"
-    optionalConfigLocation = aws_ssm_parameter.api_agent_config.name
-    optionalRestart        = "yes"
+    action                        = "configure"
+    mode                          = "ec2"
+    optionalConfigurationSource   = "ssm"
+    optionalConfigurationLocation = aws_ssm_parameter.api_agent_config.name
+    optionalRestart               = "yes"
   }
 
   depends_on = [aws_ssm_association.api_agent_install]

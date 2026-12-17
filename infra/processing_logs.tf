@@ -59,11 +59,11 @@ resource "aws_ssm_association" "processing_agent_configure" {
   }
 
   parameters = {
-    action                 = "configure"
-    mode                   = "ec2"
-    optionalConfigSource   = "ssm"
-    optionalConfigLocation = aws_ssm_parameter.processing_agent_config.name
-    optionalRestart        = "yes"
+    action                        = "configure"
+    mode                          = "ec2"
+    optionalConfigurationSource   = "ssm"
+    optionalConfigurationLocation = aws_ssm_parameter.processing_agent_config.name
+    optionalRestart               = "yes"
   }
 
   depends_on = [aws_ssm_association.processing_agent_install]
