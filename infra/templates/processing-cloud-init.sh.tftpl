@@ -109,6 +109,24 @@ cat > start.sh <<'START'
 set -euo pipefail
 # Output goes to the journal as before and to start.log, which the CloudWatch agent sends (cloud-init above).
 exec > >(tee -a /var/log/loansight/start.log) 2>&1
+# The CloudWatch agent sends start.log and cloud-init's output. It is installed on first boot above; an
+# instance built before that step (or where the install failed) has none, so install it here if it is
+# missing. Failure is logged and the pipeline still starts.
+if ! systemctl is-active --quiet amazon-cloudwatch-agent; then
+  if wget -q https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb -O /tmp/amazon-cloudwatch-agent.deb \
+    && dpkg -i /tmp/amazon-cloudwatch-agent.deb >/dev/null; then
+    cat > /opt/aws/amazon-cloudwatch-agent/etc/host-logs.json <<'AGENT'
+{"logs":{"logs_collected":{"files":{"collect_list":[
+  {"file_path":"/var/log/loansight/start.log","log_group_name":"${log_group}","log_stream_name":"{instance_id}/start"},
+  {"file_path":"/var/log/cloud-init-output.log","log_group_name":"${log_group}","log_stream_name":"{instance_id}/cloud-init"}
+]}}}}
+AGENT
+    /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/host-logs.json -s \
+      || echo "CloudWatch agent configuration failed" >&2
+  else
+    echo "CloudWatch agent install failed: the host's logs stay on the instance" >&2
+  fi
+fi
 cd /opt/loansight/pipeline
 export AWS_DEFAULT_REGION=${region}
 image="${image_repo}:$(tr -d '[:space:]' < image-tag)"
