@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 REVIEW_QUEUE_SIZE = 50
