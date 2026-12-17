@@ -737,37 +737,41 @@ With the 404 MiB the API used before any file was loaded, the caps add up to abo
 
 ## Promote a release to production
 
-Production serves only a release someone has promoted. Every build (a daily run or a backfill step) writes its serving file and points staging at it (`serving/staging.json`). Production keeps its own pointer (`serving/production.json`) until you promote a build.
+Production serves only a release someone has promoted. Every build (a daily run or a backfill step) writes its serving file and points staging at it (`serving/staging.json`). Production keeps its own copy of the data and its own pointer (`serving/production.json`, under `loansight/production/`) until you promote a build.
 
-1. **Check the build on staging.** `serving/<release>/pointer.json` exists in the bucket, and the staging app and API work on that release (`/releases` on staging lists it, with `is_live` true once staging has switched).
-2. **Promote.** In the Airflow UI, trigger `promote_serving` with `release` set to the quarter-end month (e.g. `2026-06`). It copies that release's pointer to `serving/production.json` and asks production's API to reload (`API_RELOAD_PRODUCTION_URL`). A failed reload only means production switches on its 15-minute timer.
+1. **Check the build on staging.** `serving/<release>/pointer.json` exists in the bucket (or `serving/staging.json` names the release), and the staging app and API work on it.
+2. **Promote.** In the Airflow UI, trigger `promote_serving` with `release` set to the quarter-end month (e.g. `2026-06`). The run:
+   - copies gold and silver from staging to `loansight/production/` on S3's side. Only objects that are new or changed are copied; nothing is deleted, so releases production already lists stay. It is a copy inside S3, not a download, and takes minutes for the current size (about 14 GB across about 1,500 objects);
+   - copies the release's serving file to `loansight/production/serving/`;
+   - writes `loansight/production/serving/production.json` last, so production never names a file that isn't there;
+   - asks production's API to reload (`API_RELOAD_PRODUCTION_URL`). A failed reload only means production switches on its 15-minute timer.
 3. **Check.** `curl -s -H "X-API-Key: <production LOANSIGHT_API_KEY>" https://api.98-91-144-139.sslip.io/releases` lists the release with `is_live` true.
 
-Promoting an older release is the same run with its month. The DAG refuses a release that was never built, and a pointer that names another release.
+Promoting an older release is the same run with its month. The DAG refuses a release that was never built and a pointer that names another release. Staging's daily runs write only to the shared `loansight/` folder, so production sees nothing from them until a promotion.
 
-### Setting up the per-environment pointers (once)
+### Setting up production's own copy (once)
 
-This change split `serving/current.json` into `serving/staging.json` and `serving/production.json`. Run these steps in order, so neither API loses its file:
+Staging and production used to read one lake. This change gives production its own folder, and the first promotion fills it. The order matters so neither API is left without a file:
 
-1. **Laptop.** Copy the current pointer to both new keys. Both environments then serve the release they serve today.
+1. **Pipeline.** Deploy this change (`pipeline/`) so the DAG `promote_serving` exists. Run `Deploy` on `staging` afterwards with no `api_tag`, so staging's API reads `staging.json`. Until step 4, the production API keeps reading the old `current.json`, which nothing updates any more; it still works, but it's stale.
+2. **Laptop.** Copy the pointer that is live today to `staging.json`, because builds before this change only wrote `current.json`:
 
    ```bash
    aws s3 cp s3://damg7245-codeofduty3/loansight/serving/current.json s3://damg7245-codeofduty3/loansight/serving/staging.json
-   aws s3 cp s3://damg7245-codeofduty3/loansight/serving/current.json s3://damg7245-codeofduty3/loansight/serving/production.json
    ```
 
-2. **Laptop.** Set the production reload URL and key for the pipeline. The key is production's `LOANSIGHT_API_KEY`: type it at the prompt.
+3. **Laptop.** Set the production reload URL and key for the pipeline. The key is production's `LOANSIGHT_API_KEY`: type it at the prompt.
 
    ```bash
    aws ssm put-parameter --name /loansight/pipeline/API_RELOAD_PRODUCTION_URL --type String --overwrite --value "https://api.98-91-144-139.sslip.io/serving/reload"
    printf 'API_RELOAD_PRODUCTION_KEY: '; read -rs V; echo; aws ssm put-parameter --name /loansight/pipeline/API_RELOAD_PRODUCTION_KEY --type SecureString --overwrite --value "$V"; unset V
    ```
 
-3. **The API instance.** Point each environment's settings at its own pointer: `LOANSIGHT_SERVING_POINTER` in `/opt/loansight/staging.env` becomes `.../serving/staging.json`, and in `/opt/loansight/production.env` it becomes `.../serving/production.json`. The setup step in [Set up deploys](#set-up-deploys-once) writes these files from [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl); run it again so the instance matches the template.
+4. **Airflow.** Trigger `promote_serving` with `release` set to the release `current.json` names today (e.g. `2026-06`). The first run copies gold, silver and the serving file into `loansight/production/`, then writes `production.json`. It takes minutes; check the task log for the copy counts.
+5. **The API instance.** Point each environment at its own folders: the setup step in [Set up deploys](#set-up-deploys-once) rewrites `/opt/loansight/production.env` and `staging.env` from [`infra/templates/api-cloud-init.sh.tftpl`](../infra/templates/api-cloud-init.sh.tftpl), so run it again. Production then reads `loansight/production/` and `production.json`; staging reads `loansight/` and `staging.json`.
+6. **GitHub.** Production runs what `main` holds, so restart it with `Deploy` on `main` and no `api_tag` (approve the deployment). That needs this change and the release PR merged to `main` first. Then check that `/releases` on production lists the release.
 
-4. **GitHub.** Run `Deploy` on `staging` with no `api_tag`, so the pipeline's new code and the staging API restart. Production picks up its pointer at the next production deploy, or by step 3 of [Promote](#promote-a-release-to-production).
-
-Until step 3, both APIs keep reading the old `current.json`, which the pipeline no longer updates. Delete it after both environments run on their own pointers.
+Once both environments run on their own files, delete `serving/current.json`.
 
 ## Deploy
 

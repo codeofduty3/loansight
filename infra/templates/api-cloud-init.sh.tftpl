@@ -150,12 +150,15 @@ COMPOSE
 # (serving/production.json, written by the promote_serving DAG). Each keeps its own SQLite file under
 # /opt/loansight/data/<environment>.
 for env in production staging; do
+  # Production reads its own copy of gold and silver under production/, written by promote_serving
+  # (loansight.serving_promote); staging reads the shared lake that the pipeline writes.
+  if [ "$env" = production ]; then root=${data_prefix}/production; else root=${data_prefix}; fi
   cat > "$env.env" <<ENV
 LOANSIGHT_ENV=$env
-LOANSIGHT_SERVING_POINTER=s3://${bucket}/${data_prefix}/serving/$env.json
+LOANSIGHT_SERVING_POINTER=s3://${bucket}/$root/serving/$env.json
 LOANSIGHT_RAG_POINTER=s3://${bucket}/${data_prefix}/rag/current.json
-LOANSIGHT_GOLD_ROOT=s3://${bucket}/${data_prefix}/gold
-LOANSIGHT_SILVER_ROOT=s3://${bucket}/${data_prefix}/silver
+LOANSIGHT_GOLD_ROOT=s3://${bucket}/$root/gold
+LOANSIGHT_SILVER_ROOT=s3://${bucket}/$root/silver
 LOANSIGHT_BACKUP_ROOT=s3://${bucket}/${data_prefix}/backups/$env
 LOANSIGHT_S3_BUCKET=${bucket}
 LOANSIGHT_SERVING_CACHE_DIR=data/serving

@@ -130,6 +130,11 @@ class Settings:
         # HMDA for year N is published the following year, so N can be at most this year - 1.
         return date.today().year - 1
 
+    @property
+    def production_root(self) -> str:
+        """Where production's own copy of gold, silver and its serving files lives (serving_promote.py)."""
+        return f"{self.s3_root}/production"
+
     def path(self, *parts: str) -> str:
         """A key under S3_ROOT: path("manifests", "latest.json") -> loansight/manifests/latest.json."""
         return "/".join(p for p in [self.s3_root, *[p.strip("/") for p in parts]] if p)
