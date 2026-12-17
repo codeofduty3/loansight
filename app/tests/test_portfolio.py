@@ -25,7 +25,7 @@ def test_cards_use_the_latest_complete_release_for_the_default_rate(fake):
 
 def test_filters_reach_the_api(fake):
     at = open_app(fake, page=PAGE)
-    at.main.selectbox[1].select("2022").run()  # acquisition year
+    at.main.selectbox[0].select("2022").run()  # acquisition year
     assert not at.exception
     sent = [p for name, p in fake.calls if name == "portfolio_summary" and p["release"] == "2026-06"]
     assert any(p["acq_year"] == 2022 for p in sent)

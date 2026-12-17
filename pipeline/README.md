@@ -180,7 +180,7 @@ Python (`src/loansight/risk_tasks.py`), not Spark: DuckDB reads the gold and
 silver parquet straight from S3 and calls the functions in
 `../risk/loansight_risk` (mounted at `/opt/airflow/risk`). `export_serving`
 writes `serving/<release>/loansight.duckdb`, checks it against
-`SERVING_TABLES`, then writes `serving/current.json` last. `dags/risk_backfill.py`
+`SERVING_TABLES`, then writes `serving/current.json` last. Then it calls the API's `POST /serving/reload` (`src/loansight/api_reload.py`) when `API_RELOAD_URL` is set, so the new file is live at once; with the URL unset the call is skipped. `dags/risk_backfill.py`
 replays the same steps over past releases, oldest first
 ([operations.md](../docs/operations.md#steps-3-and-4-the-risk-tables-and-the-serving-file)).
 

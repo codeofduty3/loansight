@@ -471,6 +471,29 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '503': {$ref: '#/components/responses/ServingUnavailable'}
 
+  /serving/reload:
+    post:
+      tags: [Releases and model]
+      operationId: reloadServing
+      summary: Read serving/current.json now and switch to the file it names if it changed
+      description: |
+        The API also reads the pointer every `LOANSIGHT_SERVING_REFRESH_SECONDS` (900 by default). The
+        pipeline calls this right after `export_serving` writes the pointer, so a new file goes live
+        without waiting for that timer. A pointer that fails the checks leaves the API on the release
+        it had, and the response is 503. Calling it again with the same pointer changes nothing.
+      responses:
+        '200':
+          description: The pointer was read. `changed` is true when the API switched to a new file
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServingReload'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503':
+          description: The pointer or the file it names could not be loaded; the API keeps the release it had
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
   /health:
     get:
       tags: [Service]
@@ -1212,6 +1235,14 @@ components:
         defaults_chosen: {type: integer, description: "Defaults in the tier's first `queue_size` by `rank_in_tier`, the order the tier used"}
         defaults_rule: {type: integer, description: "The same by `rule_rank_in_tier`, the r2 rule order"}
         defaults_model: {type: [integer, 'null'], description: "The same by the model (`pd_calibrated` highest first, ties by `loan_id`); null when no model scored the release"}
+
+    ServingReload:
+      type: object
+      required: [changed, live_release, sha256]
+      properties:
+        changed: {type: boolean, description: True when the API switched to a new serving file}
+        live_release: {type: string, example: '2026-06'}
+        sha256: {type: string, description: SHA-256 of the serving file the API serves now}
 
     Health:
       type: object

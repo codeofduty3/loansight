@@ -83,6 +83,10 @@ class Settings:
     fannie_expected_fields: int = field(default_factory=lambda: int(_env("FANNIE_EXPECTED_FIELDS", "114")))
     fannie_poll_seconds: int = field(default_factory=lambda: int(_env("FANNIE_POLL_MINUTES", "15")) * 60)
     # API mode: these come from the Fannie Mae Developer Portal app (see README).
+    # The API's POST /serving/reload, called after export_serving writes the pointer (api_reload.py).
+    # Empty: no call. The key is the API's LOANSIGHT_API_KEY.
+    api_reload_url: str = field(default_factory=lambda: _env("API_RELOAD_URL"))
+    api_reload_key: str = field(default_factory=lambda: _env("API_RELOAD_KEY"))
     fannie_token_url: str = field(default_factory=lambda: _env("FANNIE_TOKEN_URL"))
     fannie_client_id: str = field(default_factory=lambda: _env("FANNIE_CLIENT_ID"))
     fannie_client_secret: str = field(default_factory=lambda: _env("FANNIE_CLIENT_SECRET"))

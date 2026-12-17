@@ -52,6 +52,7 @@ from loansight_api.models import (
     ReviewedLoansPage,
     ReviewQueue,
     ReviewRequest,
+    ServingReload,
     WatchlistPage,
     WatchlistSummary,
 )
@@ -465,6 +466,31 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         group_type: Literal["state", "hmda_minority", "hmda_age62"] = "hmda_minority",
     ) -> FairnessReport:
         return read_fairness(live.cursor(), release, live.pointer.live_release, group_type)
+
+    @protected.post(
+        "/serving/reload",
+        tags=["Releases and model"],
+        operation_id="reloadServing",
+        response_model=ServingReload,
+        responses={
+            401: {"model": Error, "description": "Missing or wrong X-API-Key"},
+            503: {
+                "model": Error,
+                "description": "The pointer or the file it names could not be loaded; "
+                "the API keeps the release it had",
+            },
+        },
+    )
+    def reload_serving(request: Request) -> ServingReload:
+        """Read serving/current.json now instead of at the next refresh. export_serving calls it after
+        it writes the pointer, so the API serves a new file as soon as the pipeline has one."""
+        state: ServingState = request.app.state.serving
+        changed = state.refresh()
+        if state.last_error is not None or state.current is None:
+            detail = state.last_error or "no serving file is loaded"
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail)
+        pointer = state.current.pointer
+        return ServingReload(changed=changed, live_release=pointer.live_release, sha256=pointer.sha256)
 
     # POST /ask and POST /explain (issue P3), with the operationIds in docs/api/openapi.yaml.
     protected.include_router(agent_router)

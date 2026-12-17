@@ -28,6 +28,12 @@ class Health(BaseModel):
     llm: Literal["ok", "fallback", "unavailable"] | None = None
 
 
+class ServingReload(BaseModel):
+    changed: bool = Field(description="True when the API switched to a new serving file")
+    live_release: str
+    sha256: str = Field(description="SHA-256 of the serving file the API serves now")
+
+
 class Release(BaseModel):
     """Fields the serving file doesn't have for a release are left unset and so left out of the
     response; ``model_version`` and ``champion_decision`` are always set, null when there is none."""

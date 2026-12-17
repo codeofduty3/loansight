@@ -6,7 +6,7 @@ The app reads data only through the API (`loansight_app/api_client.py`), never f
 
 | Issue | Pages |
 |---|---|
-| U1 | Release selector on every page, loan search on the loan detail page, payment-trouble list with each tier's review queue, confirmed loans, loan detail |
+| U1 | Release selector (top of Home, sidebar on every other page), loan search on the loan detail page, payment-trouble list with each tier's review queue, confirmed loans, loan detail |
 | U2 | Portfolio dashboard, fairness view, Ask LoanSight, releases and model |
 
 ```bash
@@ -23,7 +23,9 @@ docker build -f app/Dockerfile -t loansight-app .   # from the repo root
 
 ## How it is built
 
-`Home.py` is the router. It registers the pages with `st.navigation` in three sidebar sections after Home: Work the list (payment-trouble list, review queues, confirmed loans, loan detail), The book (portfolio, fairness, Ask LoanSight) and The model (releases and model). It draws the reviewer in the sidebar and the release bar at the top of the main area (from `GET /releases`, the live release by default), then runs the page picked. The release picked in that bar is the `release` every page sends. Finding a loan is on the loan detail page, not in the sidebar.
+`Home.py` is the router. It registers the pages with `st.navigation` in three sidebar sections after Home: Work the list (payment-trouble list, review queues, confirmed loans, loan detail), The book (portfolio, fairness, Ask LoanSight) and The model (releases and model). It draws the reviewer in the sidebar. The release selector (from `GET /releases`, the live release by default) is at the top of the main area on Home and in the sidebar on every other page, then the page picked runs. The release picked in that bar is the `release` every page sends. Finding a loan is on the loan detail page, not in the sidebar.
+
+**Reads are cached.** Every GET goes through `ui._read`, a Streamlit cache shared by all sessions, for `DATA_TTL` (300 seconds). A rerun, a filter change or a page switch that asks the same question within that time gets the saved answer, with no call to the API. A saved review clears the whole cache, so the review queue, the list and the reviews show the decision at once. Other reviewers' changes show within five minutes. POSTs (reviews, `/ask`, `/explain`) and the CSV downloads are never cached, and errors are not saved. `CachedClient` in `ui.py` is the app's client; it changes only `get`, so the pages call it as before. Tests seed a fake client, so they never reach the cache.
 
 In every loan table the Loan ID is a link, `loan?loan_id=…&release=…`. Streamlit opens table links in a new tab, so the link carries the release: a new tab starts on the release in its address (`?release=`) instead of the live one.
 
@@ -52,10 +54,10 @@ In every loan table the Loan ID is a link, `loan?loan_id=…&release=…`. Strea
 
 Every table's column headers have a ? tooltip saying what the column holds (`help=` in its column config, built by `ui.with_help` from the help text in `fmt` and `reports`). "Change since previous" follows the loan's place in the whole list (`rank`), not its tier: Moved up the list, Moved down the list, Same place or New.
 
-When the API does not answer, or answers with a server error, a page shows "LoanSight data service is not responding" and nothing else, never stale data. The Risk Explainer's button is the exception: a server error from `/explain` (a 500) shows "Explanation unavailable right now" with the API's reason, in its own panel, and the rest of the loan page stays up. The banner still shows for a network failure or a 502–504 from the API.
+When the API does not answer, or answers with a server error, a page shows "LoanSight data service is not responding" and nothing else. The one exception is a read still in the cache (below): for up to five minutes after it was read, a page that asks for it again shows the saved answer while the API is down. The Risk Explainer's button is the exception: a server error from `/explain` (a 500) shows "Explanation unavailable right now" with the API's reason, in its own panel, and the rest of the loan page stays up. The banner still shows for a network failure or a 502–504 from the API.
 
 **Who is reviewing.** Reviews send the analyst's email in `X-Analyst`. Before any page or the sidebar is drawn, `ui.reviewer_gate()` (called from `Home.py`) asks "Who is reviewing?" with the team list in `[access] reviewers`, and the run stops until a name is picked. The pick is stored in the `loansight_reviewer` cookie (a year), which is read once per browser session, so a reopened app goes straight in; **Switch reviewer** in the sidebar clears it. A missing list stops the app with a message. The team list is the only way in.
 
 ## Tests
 
-`make test-app` runs the AppTests in `tests/`, one file per page plus `test_home.py` for the sidebar and the API-down banner, and unit tests for `loansight_app/fmt.py` and `loansight_app/reports.py`. The AppTests seed `tests/fake_api.py` in place of the HTTP client. Its `/model/design-check` answer is `tests/recordings/design_check.json`, the API's response on R4's rows; `api/tests/test_design_check.py` fails if the two differ. Its `/model/queue-results` answer is the complete release with no model (every tier by the rule); tests set `queue_results_body` for the other cases. It answers in the shapes of [`docs/api/openapi.yaml`](../docs/api/openapi.yaml) and keeps the queue rules (backfill after a review, 409 outside the queue, 422 for a note over 1,000 characters), so the pages are tested against the contract rather than a running API.
+`make test-app` runs the AppTests in `tests/`, one file per page plus `test_home.py` for the sidebar and the API-down banner, `test_read_cache.py` for the read cache, and unit tests for `loansight_app/fmt.py` and `loansight_app/reports.py`. The AppTests seed `tests/fake_api.py` in place of the HTTP client. Its `/model/design-check` answer is `tests/recordings/design_check.json`, the API's response on R4's rows; `api/tests/test_design_check.py` fails if the two differ. Its `/model/queue-results` answer is the complete release with no model (every tier by the rule); tests set `queue_results_body` for the other cases. It answers in the shapes of [`docs/api/openapi.yaml`](../docs/api/openapi.yaml) and keeps the queue rules (backfill after a review, 409 outside the queue, 422 for a note over 1,000 characters), so the pages are tested against the contract rather than a running API.
