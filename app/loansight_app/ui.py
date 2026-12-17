@@ -285,8 +285,9 @@ def release_bar(*, at_top: bool) -> None:
             st.caption(caption)
         return
     with st.container(border=True):
-        pick, info = st.columns([1, 3], vertical_alignment="center")
+        pick, servicer_pick, info = st.columns([1, 1, 2], vertical_alignment="center")
         pick.selectbox("Release", options, format_func=label, key="release", help=RELEASE_HELP)
+        servicer_select(servicer_pick)  # on Home the Servicer filter sits beside the release
         info.caption(caption)
 
 
@@ -299,9 +300,9 @@ def servicer() -> str | None:
     return st.session_state.get(SERVICER_KEY)
 
 
-def servicer_bar() -> None:
-    """The Servicer filter, in the sidebar on every page. Its choices are the servicers at the selected
-    release; a servicer that is not in them (another release) goes back to All servicers."""
+def servicer_select(where: Any) -> None:
+    """The Servicer selectbox, drawn in ``where`` (a sidebar or a column). Its choices are the servicers at
+    the selected release; a servicer that is not in them (another release) goes back to All servicers."""
     rel = st.session_state.get("release")
     if not rel:
         return
@@ -309,14 +310,20 @@ def servicer_bar() -> None:
     options = sorted(g["group"] for g in groups)
     if servicer() not in [None, *options]:
         st.session_state[SERVICER_KEY] = None
+    where.selectbox(
+        "Servicer",
+        [None, *options],
+        format_func=lambda s: "All servicers" if s is None else s,
+        key=SERVICER_KEY,
+        help=SERVICER_HELP,
+    )
+
+
+def servicer_bar() -> None:
+    """The Servicer filter in the sidebar, on every page but Home (where release_bar draws it beside the
+    release)."""
     with st.sidebar:
-        st.selectbox(
-            "Servicer",
-            [None, *options],
-            format_func=lambda s: "All servicers" if s is None else s,
-            key=SERVICER_KEY,
-            help=SERVICER_HELP,
-        )
+        servicer_select(st)
 
 
 def not_by_servicer() -> None:

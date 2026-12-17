@@ -109,6 +109,7 @@ for section, pages in sections.items():
     for pg in pages:
         st.sidebar.page_link(pg, label=pg.title, icon=pg.icon, help=pg.help or None)
 ui.release_bar(at_top=page is home)  # in the sidebar above the reviewer, except on Home (main area)
-ui.servicer_bar()  # the servicer filter, in the sidebar on every page
+if page is not home:
+    ui.servicer_bar()  # the servicer filter, in the sidebar; on Home it sits beside the release (release_bar)
 ui.sidebar()  # the reviewer, at the bottom
 page.run()
