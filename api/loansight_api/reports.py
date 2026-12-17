@@ -50,6 +50,7 @@ def read_portfolio(
     group_by: str,
     acq_year: int | None,
     state: str | None,
+    servicer: str | None = None,
 ) -> PortfolioSummary:
     """Totals and one row per group (``acq_year``, ``state``, ``msa`` or ``servicer``) of the loans
     matching the filters, groups in ascending order."""
@@ -64,6 +65,11 @@ def read_portfolio(
         params.append(state)
         list_where += f" AND {GROUPS['state'][0]} = ?"
         list_params.append(state)
+    if servicer is not None:
+        where += " AND servicer = ?"
+        params.append(servicer)
+        list_where += f" AND {GROUPS['servicer'][0]} = ?"
+        list_params.append(servicer)
 
     status = _status(cur, release, live_release)
     list_expr, portfolio_expr, _ = GROUPS[group_by]

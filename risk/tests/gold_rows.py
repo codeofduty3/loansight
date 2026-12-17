@@ -26,9 +26,11 @@ def snap(
     state: str = "CA",
     msa: str = "11111",
     upb: float = 100_000.0,
+    servicer: str | None = "Big Bank, N.A.",
 ) -> dict:
     """The ``gold.loan_snapshots`` columns the rules, the list and the fairness report read."""
     return {
+        "servicer": servicer,
         "loan_id": loan_id,
         "release_month": parse_release(release),
         "months_delinquent_now": dq,

@@ -38,10 +38,11 @@ def _details(con) -> None:
         "INSERT INTO code_labels VALUES ('channel', 'R', 'Retail'), ('channel', 'C', 'Correspondent')"
     )
     con.execute("""
-        INSERT INTO list_movement VALUES
-            (DATE '2025-12-01', 'tier_2', 'off_list', 1, 50.0),
-            (DATE '2025-12-01', 'tier_1', 'tier_1', 2, 200.0),
-            (DATE '2025-12-01', 'not_listed', 'tier_1', 1, 100.0)
+        INSERT INTO list_movement (release_month, from_status, to_status, servicer, loans, upb) VALUES
+            (DATE '2025-12-01', 'tier_2', 'off_list', 'Big Bank, N.A.', 1, 50.0),
+            (DATE '2025-12-01', 'tier_1', 'tier_1', 'Big Bank, N.A.', 1, 100.0),
+            (DATE '2025-12-01', 'tier_1', 'tier_1', 'Other Servicer', 1, 100.0),
+            (DATE '2025-12-01', 'not_listed', 'tier_1', 'Big Bank, N.A.', 1, 100.0)
     """)
 
 
@@ -165,3 +166,28 @@ def test_movement_in_status_order(lists):
         ("tier_1", "tier_1", 2),
         ("tier_2", "off_list", 1),
     ]
+
+
+def test_movement_narrows_to_one_servicer(lists):
+    other = lists.get("/watchlist/movement?servicer=Other%20Servicer").json()
+    assert [(c["from_status"], c["to_status"], c["loans"], c["upb"]) for c in other["cells"]] == [
+        ("tier_1", "tier_1", 1, 100.0),
+    ]
+    big = lists.get("/watchlist/movement?servicer=Big%20Bank%2C%20N.A.").json()
+    assert [(c["from_status"], c["to_status"], c["loans"]) for c in big["cells"]] == [
+        ("not_listed", "tier_1", 1),
+        ("tier_1", "tier_1", 1),
+        ("tier_2", "off_list", 1),
+    ]
+    assert lists.get("/watchlist/movement?servicer=Nobody").json()["cells"] == []
+
+
+def test_summary_narrows_to_one_servicer(lists):
+    # _details: tier-1 loans are Big Bank, N.A.; tiers 2-4 are Other Servicer
+    everyone = lists.get("/watchlist/summary?group_by=state").json()["groups"]
+    big = lists.get("/watchlist/summary?group_by=state&servicer=Big%20Bank%2C%20N.A.").json()["groups"]
+    other = lists.get("/watchlist/summary?group_by=state&servicer=Other%20Servicer").json()["groups"]
+    total = lambda groups: sum(g["on_list"] for g in groups)  # noqa: E731
+    tier_1 = sum(g["by_tier"]["1"] for g in everyone)
+    assert total(big) == tier_1 > 0
+    assert total(big) + total(other) == total(everyone)

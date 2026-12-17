@@ -23,10 +23,16 @@ st.caption(
 # The filter choices come from the unfiltered groups.
 years = [g["group"] for g in ui.fetch(c.portfolio_summary, rel, "acq_year")["groups"]]
 states = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "state")["groups"])
-f1, f2, _ = st.columns([1, 1, 3])
+servicers = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "servicer")["groups"])
+f1, f2, f3, _ = st.columns([1, 1, 1, 2])
 year = f1.selectbox("Acquisition year", [None, *years], format_func=lambda y: "All" if y is None else y)
 state = f2.selectbox("State", [None, *states], format_func=lambda s: "All states" if s is None else s)
-filters = {"acq_year": int(year) if year else None, "state": state}
+servicer = f3.selectbox(
+    "Servicer", [None, *servicers], format_func=lambda s: "All servicers" if s is None else s
+)
+filters = {"acq_year": int(year) if year else None, "state": state, "servicer": servicer}
+# The filters that narrow the charts below, which take the state and servicer but not the year.
+narrowed = " and ".join(v for v in (state, servicer) if v)
 
 now = ui.fetch(c.portfolio_summary, rel, "acq_year", **filters)
 totals = now.get("totals") or {}
@@ -74,7 +80,7 @@ with st.container(border=True):
             "the latest release whose 12 months are over."
         )
     if start:
-        by_year = ui.fetch(c.portfolio_summary, start, "acq_year", state=state)["groups"]
+        by_year = ui.fetch(c.portfolio_summary, start, "acq_year", state=state, servicer=servicer)["groups"]
         data = [
             {
                 "Acquisition year": g["group"],
@@ -98,7 +104,7 @@ with st.container(border=True):
         )
         st.altair_chart(chart.properties(height=380), width="stretch")
         st.caption(
-            (f"{state} only. " if state else "")
+            (f"{narrowed} only. " if narrowed else "")
             + f"Each bar: the share of that year's loans active in {fmt.release_label(start)} "
             + "that defaulted within the 12 months after it. "
             + f"Loans acquired after {fmt.release_label(start)} aren't counted."
@@ -109,7 +115,7 @@ with st.container(border=True):
 left, right = st.columns(2)
 with left.container(border=True):
     st.subheader("Loans on the payment-trouble list, by acquisition year and tier")
-    by_year_now = ui.fetch(c.portfolio_summary, rel, "acq_year", state=state)["groups"]
+    by_year_now = ui.fetch(c.portfolio_summary, rel, "acq_year", state=state, servicer=servicer)["groups"]
     data = [
         {
             "Acquisition year": g["group"],
@@ -136,7 +142,7 @@ with left.container(border=True):
     )
     st.altair_chart(chart.properties(height=260, padding={"left": 16, "right": 8}), width="stretch")
     st.caption(
-        f"At {fmt.release_label(rel)}" + (f", {state} only" if state else "") + ". Tier 1 is the worst."
+        f"At {fmt.release_label(rel)}" + (f", {narrowed} only" if narrowed else "") + ". Tier 1 is the worst."
     )
 
 with right.container(border=True):

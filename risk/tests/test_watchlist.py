@@ -205,6 +205,18 @@ def test_list_movement_statuses():
     assert schema_problems(LIST_MOVEMENT, m) == []
 
 
+def test_list_movement_splits_by_servicer():
+    snaps, outs = movement_gold()
+    snaps.loc[snaps.loan_id == "STAY_1_TO_2", "servicer"] = "Other"  # the same at both releases
+    snaps.loc[snaps.loan_id == "DEFAULTED", "servicer"] = "Other"  # gone by now: its previous servicer
+    m = wl.build_list_movement(NOW, snaps, outs)
+    by = {(r.from_status, r.to_status, r.servicer): r.loans for r in m.itertuples()}
+    assert by[("tier_1", "tier_2", "Other")] == 1
+    assert by[("tier_2", "defaulted", "Other")] == 1
+    assert by[("tier_4", "off_list", "Big Bank, N.A.")] == 1
+    assert schema_problems(LIST_MOVEMENT, m) == []
+
+
 def test_balances_fill_a_loan_with_no_previous_snapshot():
     snaps, outs = movement_gold()
     balances = pd.DataFrame(

@@ -396,6 +396,10 @@ WATCHLIST = Table(
     ),
 )
 
+# The servicer of a loan with a blank field 6 (loan_snapshots.servicer is null): the portfolio_summary
+# value and the API's group name for it, so every loan falls in a group.
+SERVICER_NOT_REPORTED = "Not reported"
+
 LIST_MOVEMENT = Table(
     "list_movement",
     "gold",
@@ -404,10 +408,16 @@ LIST_MOVEMENT = Table(
         _col("release_month", DATE, "Release"),
         _col("from_status", STR, "Status at the previous release", values=FROM_STATUSES),
         _col("to_status", STR, "Status at this release", values=TO_STATUSES),
+        _col(
+            "servicer",
+            STR,
+            "Servicer at this release, or at the previous one for a loan that left the book; "
+            f"'{SERVICER_NOT_REPORTED}' when blank",
+        ),
         _col("loans", INT, "Number of loans"),
         _col("upb", DEC, "Their unpaid balance at the previous release, $"),
     ),
-    key=("release_month", "from_status", "to_status"),
+    key=("release_month", "from_status", "to_status", "servicer"),
     partitioned_by="release_month",
     description="How payment-trouble loans moved since the previous release",
 )
@@ -693,10 +703,6 @@ LOAN_HISTORY = Table(
         "from 36 months before its first listing to the latest release, stored once per month"
     ),
 )
-
-# The servicer of a loan with a blank field 6 (loan_snapshots.servicer is null): the portfolio_summary
-# value and the API's group name for it, so every loan falls in a group.
-SERVICER_NOT_REPORTED = "Not reported"
 
 PORTFOLIO_SUMMARY = Table(
     "portfolio_summary",

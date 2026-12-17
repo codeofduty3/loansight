@@ -35,7 +35,7 @@ def test_loans_table_and_filters(fake):
     assert set(link_releases(loans)) == {"2026-06"}
     assert "What happened" not in loans.columns  # live release: outcomes unknown
 
-    at.main.selectbox[0].select(2).run()  # tier
+    next(s for s in at.selectbox if s.label == "Tier").select(2).run()
     at.selectbox(key="pt_group_state").select("TX").run()
     assert not at.exception
     sent = fake.last("watchlist")
@@ -66,6 +66,17 @@ def test_filter_by_servicer_sends_the_servicer(fake):
     assert not at.exception
     assert fake.last("watchlist")["servicer"] == "Big Bank, N.A."
     assert "state" not in fake.last("watchlist")
+
+
+def test_top_servicer_filter_narrows_the_summary_and_loans(fake):
+    at = open_app(fake, page=PAGE)
+    next(s for s in at.selectbox if s.label == "Servicer").select("Big Bank, N.A.").run()
+    assert not at.exception
+    summaries = [p for name, p in fake.calls if name == "watchlist_summary" and p.get("servicer")]
+    assert summaries
+    assert all(p["servicer"] == "Big Bank, N.A." for p in summaries)
+    assert fake.last("watchlist")["servicer"] == "Big Bank, N.A."
+    assert fake.last("watchlist_movement")["servicer"] == "Big Bank, N.A."
 
 
 def test_channel_and_metro_filters_show_their_meaning(fake):

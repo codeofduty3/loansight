@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 import duckdb
 
 from loansight_common.releases import parse_release, previous_release
-from loansight_common.schemas import LIST_MOVEMENT, ORDER_SOURCES, TIERS, WATCHLIST
+from loansight_common.schemas import LIST_MOVEMENT, ORDER_SOURCES, SERVICER_NOT_REPORTED, TIERS, WATCHLIST
 from loansight_risk import rules
 
 if TYPE_CHECKING:
@@ -222,7 +222,7 @@ def list_movement_sql(
     )
     return f"""
         WITH flags AS (
-            SELECT loan_id, release_month, {rules.TIER} AS tier, current_upb
+            SELECT loan_id, release_month, {rules.TIER} AS tier, current_upb, servicer
             FROM {snapshots}
         ),
         pairs AS (
@@ -239,7 +239,8 @@ def list_movement_sql(
             SELECT l.release_month, fp.tier AS prev_tier, fn.tier AS now_tier,
                    fn.loan_id IS NOT NULL AS in_snapshot_now,
                    coalesce(o.default_month <= l.release_month, false) AS defaulted,
-                   coalesce(fp.current_upb, hb.current_upb, 0) AS prev_upb
+                   coalesce(fp.current_upb, hb.current_upb, 0) AS prev_upb,
+                   coalesce(fn.servicer, fp.servicer, '{SERVICER_NOT_REPORTED}') AS servicer
             FROM loans l
             LEFT JOIN flags fp ON fp.loan_id = l.loan_id AND fp.release_month = l.prev_month
             LEFT JOIN flags fn ON fn.loan_id = l.loan_id AND fn.release_month = l.release_month
@@ -252,6 +253,7 @@ def list_movement_sql(
                     WHEN in_snapshot_now THEN 'off_list'
                     WHEN defaulted THEN 'defaulted'
                     ELSE 'exited' END AS to_status,
+               servicer,
                count(*) AS loans,
                sum(prev_upb)::DOUBLE AS upb
         FROM st

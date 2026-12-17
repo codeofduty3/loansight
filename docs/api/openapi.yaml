@@ -146,6 +146,10 @@ paths:
           in: query
           required: true
           schema: {type: string, enum: [state, acq_year, channel, purpose, msa]}
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it; counts only that servicer's loans in each group (`servicer` is not a `group_by` here)
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: One row per group, sorted by share on the list (by `on_list` for `channel` and `purpose`)
@@ -163,6 +167,10 @@ paths:
       summary: How payment-trouble loans moved since the previous release
       parameters:
         - $ref: '#/components/parameters/Release'
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it; counts only that servicer's loans (a loan that left the list counts under its servicer at the previous release)
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: One cell per previous status × status now (`list_movement`)
@@ -366,6 +374,10 @@ paths:
         - name: state
           in: query
           schema: {type: string, pattern: '^[A-Z]{2}$'}
+        - name: servicer
+          in: query
+          description: Servicer name as Fannie Mae reports it (`Not reported` for a blank one); narrows every group and the totals
+          schema: {type: string, minLength: 1, maxLength: 200}
       responses:
         '200':
           description: Totals and one row per group (`portfolio_summary`)

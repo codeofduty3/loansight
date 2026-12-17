@@ -25,7 +25,13 @@ GROUPS = {
     "purpose": "Purpose",
     "msa": "Metro area",
 }
-counts = fmt.tier_counts(ui.fetch(c.watchlist_summary, rel, "state"))
+# The servicer filter narrows the tier counts, the movement and the loans below.
+servicers = sorted(g["group"] for g in ui.fetch(c.portfolio_summary, rel, "servicer")["groups"])
+pick, _ = st.columns([1, 3])
+servicer = pick.selectbox(
+    "Servicer", [None, *servicers], format_func=lambda s: "All servicers" if s is None else s
+)
+counts = fmt.tier_counts(ui.fetch(c.watchlist_summary, rel, "state", servicer=servicer))
 
 for col, tier in zip(st.columns(4), fmt.TIERS, strict=True):
     with col.container(border=True):
@@ -34,7 +40,7 @@ for col, tier in zip(st.columns(4), fmt.TIERS, strict=True):
         st.caption(fmt.order_text(tier, source))
 
 with st.container(border=True):
-    movement = ui.fetch(c.watchlist_movement, rel)
+    movement = ui.fetch(c.watchlist_movement, rel, servicer=servicer)
     previous = fmt.release_label(movement.get("previous_release"))
     since = previous if movement.get("previous_release") else None  # for the column tooltips
     st.subheader(f"What changed since {previous}" if movement.get("cells") else "What changed")
@@ -98,6 +104,8 @@ with st.container(border=True):
         "from_status": from_status,
         "loan_id": loan_filter.strip() or None,
     }
+    if servicer:  # the top filter is the servicer for the whole page, so it replaces a servicer group
+        filters["servicer"] = servicer
     page_no = st.session_state.get("pt_page", 1)
     data = ui.fetch(c.watchlist, rel, page=page_no, **filters)
     total, size = data["total"], data["page_size"]
