@@ -1,8 +1,9 @@
 """/portfolio/summary and /fairness on the small serving file from conftest (issue P2).
 
 The file serves 2025-06 (outcomes complete) and 2025-12 (live). ``_details`` puts tiers 1-2 in CA
-(acquired 2019) and tiers 3-4 in TX (acquired 2020), gives each listed loan its own probability, and
-adds ``fairness_report`` rows out of order.
+(acquired 2019) and tiers 3-4 in TX (acquired 2020), with servicer "Alpha Bank" in CA and "Beta
+Servicer" in TX, gives each listed loan its own probability, and adds ``fairness_report`` rows out of
+order.
 """
 
 import pytest
@@ -21,6 +22,7 @@ def _details(con) -> None:
         UPDATE portfolio_summary SET
             acquisition_year = CASE property_state WHEN 'CA' THEN 2019 ELSE 2020 END,
             msa = CASE property_state WHEN 'CA' THEN '31080' ELSE '19100' END,
+            servicer = CASE property_state WHEN 'CA' THEN 'Alpha Bank' ELSE 'Beta Servicer' END,
             total_upb = 1000.0,
             loans_by_tier = CASE property_state WHEN 'CA' THEN [3, 3, 0, 0] ELSE [0, 0, 3, 3] END,
             defaults_next_12m = CASE WHEN release_month = DATE '2025-06-01'
@@ -29,7 +31,8 @@ def _details(con) -> None:
     con.execute("""
         UPDATE listed_loans SET
             property_state = CASE WHEN tier <= 2 THEN 'CA' ELSE 'TX' END,
-            acquisition_quarter = CASE WHEN tier <= 2 THEN '2019Q1' ELSE '2020Q2' END
+            acquisition_quarter = CASE WHEN tier <= 2 THEN '2019Q1' ELSE '2020Q2' END,
+            servicer = CASE WHEN tier <= 2 THEN 'Alpha Bank' ELSE 'Beta Servicer' END
     """)
     # 0.10, 0.11, 0.12 in tier 1 ... 0.40, 0.41, 0.42 in tier 4
     con.execute("UPDATE watchlist SET pd_calibrated = (10 * tier + rank_in_tier - 1) / 100")
@@ -104,6 +107,25 @@ def test_portfolio_adds_up_the_rows_of_each_group(reports):
     assert totals["loans_by_tier"] == {"1": 3, "2": 3, "3": 3, "4": 3}
     assert (totals["defaults_next_12m"], totals["default_rate"]) == (15, 0.015)
     assert tx["group"] == "TX"
+
+
+def test_portfolio_groups_by_servicer(reports):
+    body = reports.get("/portfolio/summary?release=2025-06&group_by=servicer").json()
+    by_bank = {g["group"]: g for g in body["groups"]}
+    assert set(by_bank) == {"Alpha Bank", "Beta Servicer"}
+    alpha = by_bank["Alpha Bank"]
+    assert (alpha["active_loans"], alpha["trouble_loans"], alpha["loans_by_tier"]) == (
+        500,
+        6,
+        {"1": 3, "2": 3, "3": 0, "4": 0},
+    )
+    assert (alpha["defaults_next_12m"], alpha["default_rate"]) == (10, 0.02)
+    # Each bank's percentiles come from its own list loans: 0.10-0.12 and 0.20-0.22; 0.30-0.32 and 0.40-0.42
+    assert alpha["pd_p50"] == pytest.approx(0.16)
+    assert by_bank["Beta Servicer"]["pd_p50"] == pytest.approx(0.36)
+    assert body["totals"]["active_loans"] == 1000
+    only_tx = reports.get("/portfolio/summary?release=2025-06&group_by=servicer&state=TX").json()
+    assert [g["group"] for g in only_tx["groups"]] == ["Beta Servicer"]
 
 
 def test_portfolio_percentiles_come_from_the_group_list_loans(reports):

@@ -406,7 +406,12 @@ class FakeClient:
         self._log("portfolio_summary", release=release, group_by=group_by, acq_year=acq_year, state=state)
         release = self._release(release)
         known = OUTCOMES[release] != "unknown"
-        names = {"acq_year": [str(y) for y in YEARS], "state": list(STATES), "msa": ["19100", "26420"]}
+        names = {
+            "acq_year": [str(y) for y in YEARS],
+            "state": list(STATES),
+            "msa": ["19100", "26420"],
+            "servicer": ["Big Bank, N.A.", "Mortgage Servicing LLC"],
+        }
         if group_by == "acq_year" and acq_year:
             names["acq_year"] = [str(acq_year)]
         if group_by == "state" and state:

@@ -130,7 +130,7 @@ A release is in the response when every `listed_loans` row of the release has `o
 |---|---|
 | `group`, `label` | The group's value; for `channel` and `purpose` the code, with its text from `code_labels` in `label` (null for the other groupings) |
 | `on_list`, `by_tier`, `new_this_release` | The group's loans on the list, per tier, and those with `change_since_previous` `new` |
-| `active_loans`, `share_on_list` | `portfolio_summary.active_loans` summed over the group, and `on_list` / `active_loans`. Null for `channel` and `purpose`: `portfolio_summary` is broken down only by acquisition year, state and metro |
+| `active_loans`, `share_on_list` | `portfolio_summary.active_loans` summed over the group, and `on_list` / `active_loans`. Null for `channel` and `purpose`: `portfolio_summary` is broken down only by acquisition year, state, metro and servicer |
 | `share_change_points` | (share now − share at the quarter before) × 100; null when the serving file doesn't serve that quarter, or the share is null |
 | `default_rate` | Of the group's loans on the list, the share with `default_next_12m` true (so far while the window is open); null for the live release |
 
@@ -183,13 +183,13 @@ On the S2 fixture (2026-12-14, laptop, 20 calls each), after 20 reviews `/review
 
 Both read one release, with the same `release` rule, 404 and 422 as the list. `outcome_status` is the release's, as `/releases` gives it: `unknown` for the live release (the serving file stores `so_far` there), else `so_far` or `complete`.
 
-**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro) for each group of `group_by` (`acq_year`, `state` or `msa`), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
+**`/portfolio/summary`** adds up the release's `portfolio_summary` rows (one per acquisition year × state × metro × servicer) for each group of `group_by` (`acq_year`, `state`, `msa` or `servicer`, the bank Fannie Mae reports, with `Not reported` for a blank one), and for `totals` (`group` `All`). `acq_year` and `state` filter the rows first. Groups are in ascending order; with no matching rows, `groups` is empty and `totals` counts 0.
 
 | Field | From |
 |---|---|
 | `active_loans`, `total_upb`, `trouble_loans`, `loans_by_tier`, `defaults_next_12m` | Sums over the group's rows; `defaults_next_12m` is null for the live release |
 | `default_rate` | `defaults_next_12m` / `active_loans` |
-| `pd_p50`, `pd_p90`, `pd_p99` | Percentiles can't be added up, so they are computed again from the group's loans on the list (`watchlist.pd_calibrated`, with `quantile_cont` as the stored ones are); null when the group has no list loans or no model scored the release. On the S2 fixture this gives the stored values exactly for all 1,813 acquisition year × state × metro rows with list loans (checked 2026-12-14) |
+| `pd_p50`, `pd_p90`, `pd_p99` | Percentiles can't be added up, so they are computed again from the group's loans on the list (`watchlist.pd_calibrated`, with `quantile_cont` as the stored ones are); null when the group has no list loans or no model scored the release. On the S2 fixture this gives the stored values exactly for all 1,813 acquisition year × state × metro rows with list loans (checked 2026-12-14, before `servicer` joined the key; not rechecked since) |
 
 **`/fairness`** returns the release's `fairness_report` rows for one `group_type` (`hmda_minority` by default): the `list` rows, then the `queue` rows, states in code order and HMDA bands `low`, `middle`, `high`. `hmda_year` is the HMDA year of the release's band rows; it's left out if the release has none.
 

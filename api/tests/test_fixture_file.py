@@ -128,7 +128,7 @@ def test_fixture_reports(fixture_client, api_key):
     two HMDA groupings each cover the list and the queues in three bands."""
     h = {"X-API-Key": api_key}
     for r in fixture_client.get("/releases", headers=h).json():
-        for group_by in ("acq_year", "state", "msa"):
+        for group_by in ("acq_year", "state", "msa", "servicer"):
             body = fixture_client.get(
                 f"/portfolio/summary?release={r['release']}&group_by={group_by}", headers=h
             ).json()

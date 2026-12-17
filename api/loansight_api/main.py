@@ -441,7 +441,7 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
     def portfolio_summary(
         live: Annotated[ServingRelease, Depends(get_live)],
         release: Annotated[str, Depends(get_release)],
-        group_by: Literal["acq_year", "state", "msa"] = "acq_year",
+        group_by: Literal["acq_year", "state", "msa", "servicer"] = "acq_year",
         acq_year: Annotated[int | None, Query(ge=2019)] = None,
         state: Annotated[str | None, Query(pattern="^[A-Z]{2}$")] = None,
     ) -> PortfolioSummary:
