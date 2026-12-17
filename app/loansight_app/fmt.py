@@ -137,7 +137,9 @@ def odds_change_pct(contribution: float) -> int:
     return round((math.exp(contribution) - 1) * 100)
 
 
-BAR_CAP_PCT = 300  # a bar stops here so one very large change doesn't flatten the others; its label keeps the true value
+# A bar stops at this many percent, so one very large change doesn't flatten the others.
+# Its label keeps the true value.
+BAR_CAP_PCT = 300
 
 
 def driver_chart_rows(drivers: list[dict] | None) -> pd.DataFrame:

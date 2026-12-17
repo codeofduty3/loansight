@@ -105,7 +105,8 @@ with left:
             st.markdown("**Top drivers**")
             st.caption(
                 "How much each factor changes this loan's odds of default, compared with a typical loan "
-                "on the list. Red raises risk; blue lowers it. Bars stop at ±300%; the label gives the full change."
+                "on the list. Red raises risk; blue lowers it. "
+                "Bars stop at ±300%; the label gives the full change."
             )
             drivers = fmt.driver_chart_rows(score["top_drivers"])
             bars = alt.Chart(drivers).encode(
@@ -120,8 +121,9 @@ with left:
             )
             text = alt.Text("Change in odds:Q", format="+,.0f")
             # Labels sit past the end of each bar: right of a bar that raises risk, left of one that lowers it
-            up = bars.mark_text(align="left", dx=4).encode(text=text).transform_filter(alt.datum["Change in odds"] >= 0)
-            down = bars.mark_text(align="right", dx=-4).encode(text=text).transform_filter(alt.datum["Change in odds"] < 0)
+            rises = alt.datum["Change in odds"] >= 0
+            up = bars.mark_text(align="left", dx=4).encode(text=text).transform_filter(rises)
+            down = bars.mark_text(align="right", dx=-4).encode(text=text).transform_filter(~rises)
             st.altair_chart((bars.mark_bar() + up + down).properties(height=140), width="stretch")
         elif loan["on_list"]:
             st.caption("No model scored this release, so there is no probability.")
