@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from loansight_app.fmt import DASH, TIERS, release_label, signed_points
+from loansight_app.fmt import DASH, TIERS, msa_label, release_label, signed_points
 
 OUTCOME_BADGES = {
     "unknown": "Unknown (live release)",
@@ -109,10 +109,11 @@ def portfolio_help(group_label: str) -> dict[str, str]:
 # Fairness
 
 SCOPES = {"list": "Payment-trouble list", "queue": "Review queues (first 50 of each tier)"}
-# The metro-band groups report only the all-loans total: a third names no area or group, so no row can say
-# which metros or applicant groups it holds.
 FAIRNESS_GROUPS = {"state": "State", "hmda_minority": "Minority share", "hmda_age62": "Applicants 62+"}
+# The metro groups split each metro by its share against the median share of its year (the API's SIDES).
+SIDE_LABELS = {"above_median": "Above the median", "at_or_below_median": "At or below the median"}
 ALL_LOANS = "All loans"
+ALL_METROS = "All metros"
 NOT_YET = "not yet known"
 
 
@@ -143,8 +144,8 @@ def _rate_text(value: float | None) -> str:
 def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFrame:
     """One scope's rows for one group type as the fairness table, with an all-loans row last.
 
-    States get a row each, largest first. A metro band (minority share or applicants 62+) gets only the
-    all-loans row, rebuilt from all its band rows.
+    States get a row each, largest first. A metro group (minority share or applicants 62+) gets a row
+    for each side of the median, and the all-loans row is rebuilt from both.
 
     Precision and recall are text so "not yet known" can stand in for a release whose outcomes
     are not complete; the gap is the group's flag rate minus the all-loans rate, in points.
@@ -154,13 +155,17 @@ def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFram
     picked.sort(key=lambda r: -(r.get("active_loans") or 0))
     total = fairness_totals(picked)
     out = []
-    for r in picked if group_type == "state" else []:
+    for r in picked:
         gap = None
         if r.get("flag_rate") is not None and total["flag_rate"] is not None:
             gap = 100 * (r["flag_rate"] - total["flag_rate"])
+        # releases built before the median split still hold low/middle/high rows: shown as stored
+        name = (
+            r["group_value"] if group_type == "state" else SIDE_LABELS.get(r["group_value"], r["group_value"])
+        )
         out.append(
             {
-                label: r["group_value"],
+                label: name,
                 "Active loans": r.get("active_loans"),
                 "Flagged": r.get("flagged_loans"),
                 "Flag rate": r.get("flag_rate"),
@@ -184,6 +189,59 @@ def fairness_frame(rows: list[dict], group_type: str, scope: str) -> pd.DataFram
     return pd.DataFrame(out)
 
 
+METRO_RATES = ("Denial rate", "Minority denial rate", "62+ denial rate")
+
+
+def metro_frame(rows: list[dict]) -> pd.DataFrame:
+    """The metros' HMDA denial rates for one release, the busiest metro first, with an all-metros row last.
+
+    Each rate is denials over applications in the same group; the all-metros row adds the counts up
+    first, so it is the release's rate over every metro in the table.
+    """
+    picked = sorted(rows, key=lambda r: -(r.get("applications") or 0))
+    out = [
+        {
+            "Metro": msa_label(r["msa"]),
+            "Applications": r["applications"],
+            "Denial rate": r["denial_rate"],
+            "Minority applications": r["minority"],
+            "Minority denial rate": r["minority_denial_rate"],
+            "Applications 62+": r["age62"],
+            "62+ denial rate": r["age62_denial_rate"],
+        }
+        for r in picked
+    ]
+    if picked:
+
+        def total(key: str) -> int:
+            return sum(r[key] for r in picked)
+
+        out.append(
+            {
+                "Metro": ALL_METROS,
+                "Applications": total("applications"),
+                "Denial rate": share(total("denials"), total("applications")),
+                "Minority applications": total("minority"),
+                "Minority denial rate": share(total("minority_denials"), total("minority")),
+                "Applications 62+": total("age62"),
+                "62+ denial rate": share(total("age62_denials"), total("age62")),
+            }
+        )
+    return pd.DataFrame(out)
+
+
+def metro_help() -> dict[str, str]:
+    return {
+        "Metro": "The metro's name and HMDA code. A code with no name on file is shown alone.",
+        "Applications": "HMDA conventional applications in the metro for the release's HMDA year.",
+        "Denial rate": "Applications denied ÷ applications.",
+        "Minority applications": "Applications from minority applicants whose race is known.",
+        "Minority denial rate": "Minority applications denied ÷ minority applications.",
+        "Applications 62+": "Applications from applicants 62 or older.",
+        "62+ denial rate": "Applications from applicants 62 or older that were denied ÷ those applications.",
+    }
+
+
 def fairness_help(scope: str, group_type: str = "state") -> dict[str, str]:
     flagged = (
         "on the payment-trouble list" if scope == "list" else "in a review queue (first 50 of each tier)"
@@ -192,7 +250,8 @@ def fairness_help(scope: str, group_type: str = "state") -> dict[str, str]:
         FAIRNESS_GROUPS[group_type]: (
             "The state the loans are in, or all loans."
             if group_type == "state"
-            else "All loans: the total over every metro in the band data. Thirds are not shown."
+            else "Above or at/below the median share of the metro's year (the metros' own median, not a "
+            "third), or all loans: the total of both sides."
         ),
         "Active loans": "Loans in the group still being paid at this release.",
         "Flagged": f"The group's active loans {flagged}.",

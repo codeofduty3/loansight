@@ -193,7 +193,9 @@ Both read one release, with the same `release` rule, 404 and 422 as the list. `o
 | `default_rate` | `defaults_next_12m` / `active_loans` |
 | `pd_p50`, `pd_p90`, `pd_p99` | Percentiles can't be added up, so they are computed again from the group's loans on the list (`watchlist.pd_calibrated`, with `quantile_cont` as the stored ones are); null when the group has no list loans or no model scored the release. On the S2 fixture this gives the stored values exactly for all 1,813 acquisition year × state × metro rows with list loans (checked 2026-12-14, before `servicer` joined the key; not rechecked since) |
 
-**`/fairness`** returns the release's `fairness_report` rows for one `group_type` (`hmda_minority` by default): the `list` rows, then the `queue` rows, states in code order and HMDA bands `low`, `middle`, `high`. `hmda_year` is the HMDA year of the release's band rows; it's left out if the release has none.
+**`/fairness/metros`** returns the release's `metro_denials` rows: one per HMDA metro, by code, with the applications and denials behind each rate (overall, minority applicants and applicants 62+). Rates are null where the metro has no application in that group.
+
+**`/fairness`** returns the release's `fairness_report` rows for one `group_type` (`hmda_minority` by default): the `list` rows, then the `queue` rows, states in code order, and for the HMDA groups `above_median` then `at_or_below_median` (each metro's share against the median share of its HMDA year). `hmda_year` is the HMDA year of the release's band rows; it's left out if the release has none.
 
 ## `/loans/{loan_id}`
 

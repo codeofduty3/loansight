@@ -1,36 +1,32 @@
+import pandas as pd
+import pytest
 from conftest import open_app
 
 PAGE = "app_pages/fairness.py"
 
 
-def test_states_with_an_all_loans_row_last_and_unknown_precision(fake):
+def test_page_shows_only_the_metro_table(fake):
     at = open_app(fake, page=PAGE)
     assert not at.exception
-    table = at.dataframe[0].value
-    assert list(table["State"])[-1] == "All loans"  # the total is the last row
-    assert set(table["State"]) - {"All loans"} == {"TX", "FL", "CA"}
-    assert set(table["Precision"]) == {"not yet known"}  # live release
-    assert fake.last("fairness") == {"release": "2026-06", "group_type": "state"}
-    assert "thirds" in at.markdown[0].value  # says what the page does not show
+    assert len(at.dataframe) == 1  # no state table
+    assert len(at.selectbox) == 2  # release and servicer in the sidebar; no "Flagged by" or group choice
+    assert fake.last("fairness_metros") == {"release": "2026-06"}
+    assert "Minority share" not in str(at.markdown[0].value)
 
 
-def test_queue_scope_and_complete_outcomes(fake):
+def test_metro_denial_rates_busiest_first_with_an_all_metros_row(fake):
     at = open_app(fake, page=PAGE)
-    at.selectbox(key="release").select("2025-06").run()
-    at.selectbox(key="fr_scope").select("queue").run()
     assert not at.exception
-    table = at.dataframe[0].value
-    assert table.iloc[0]["Flagged"] == 10
-    assert table.iloc[0]["Precision"] == "20.0%"
-    assert table.iloc[-1]["Recall"] == "50.0%"
-
-
-def test_minority_and_age_groups_report_only_the_overall_figure(fake):
-    at = open_app(fake, page=PAGE)
-    assert at.selectbox(key="fr_group").options == ["State", "Minority share", "Applicants 62+"]
-    at.selectbox(key="fr_group").select("hmda_minority").run()
-    assert not at.exception
-    assert fake.last("fairness") == {"release": "2026-06", "group_type": "hmda_minority"}
-    table = at.dataframe[0].value
-    assert list(table["Minority share"]) == ["All loans"]  # no thirds, only the total
-    assert at.metric[0].label == "Flag rate, all loans"
+    metro = at.dataframe[0].value
+    assert list(metro["Metro"]) == [
+        "Los Angeles-Long Beach-Anaheim, CA (31080)",
+        "Dallas-Fort Worth-Arlington, TX (19100)",
+        "New York-Newark-Jersey City, NY-NJ (35620)",
+        "All metros",
+    ]  # busiest first: 200, 100, 50 applications, with each metro's name
+    total = metro.iloc[-1]
+    assert total["Applications"] == 350
+    assert total["Denial rate"] == pytest.approx(45 / 350)  # 20 + 20 + 5 denied
+    assert total["Minority denial rate"] == pytest.approx(17 / 90)  # 5 + 12 of 40 + 50 minority
+    assert total["62+ denial rate"] == pytest.approx(16 / 85)  # 6 + 10 of 60 + 25 applicants 62+
+    assert pd.isna(metro.iloc[2]["Minority denial rate"])  # no minority application: left empty

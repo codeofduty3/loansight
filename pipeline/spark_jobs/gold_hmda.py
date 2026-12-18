@@ -94,10 +94,16 @@ def main(argv: list[str] | None = None) -> int:
             count_if(minority).alias("minority"),
             count_if(age_known).alias("age_known"),
             count_if(c("applicant_age_above_62") == "Yes").alias("age62"),
+            count_if((c("action_taken") == "3") & minority).alias("minority_denials"),
+            count_if((c("action_taken") == "3") & (c("applicant_age_above_62") == "Yes")).alias(
+                "age62_denials"
+            ),
         )
         .withColumn("denial_rate", c("denials") / c("applications"))
         .withColumn("minority_share", F.when(c("race_known") > 0, c("minority") / c("race_known")))
         .withColumn("age62_share", F.when(c("age_known") > 0, c("age62") / c("age_known")))
+        .withColumn("minority_denial_rate", F.when(c("minority") > 0, c("minority_denials") / c("minority")))
+        .withColumn("age62_denial_rate", F.when(c("age62") > 0, c("age62_denials") / c("age62")))
     )
     counts.persist()
 
@@ -141,7 +147,18 @@ def main(argv: list[str] | None = None) -> int:
         r["msa"]
         for r in rows
         if r["originations"] + r["denials"] > r["applications"]
-        or not all(r[s] is None or 0 <= r[s] <= 1 for s in ("denial_rate", "minority_share", "age62_share"))
+        or r["minority_denials"] > r["minority"]
+        or r["age62_denials"] > r["age62"]
+        or not all(
+            r[s] is None or 0 <= r[s] <= 1
+            for s in (
+                "denial_rate",
+                "minority_share",
+                "age62_share",
+                "minority_denial_rate",
+                "age62_denial_rate",
+            )
+        )
     ]
     if bad:
         problems.append(f"impossible counts or shares for metros {sorted(bad)[:5]}")
