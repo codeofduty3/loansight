@@ -260,11 +260,12 @@ RULES
    contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver. The typical
    values describe the loans on the list at this release: never call them thresholds, limits or guideline
    values. A driver with a null typical gets its value and odds change only.
-6. Cite guidance wherever a passage is relevant, not only for the tier. Passages on the payment rules and
-   payment record behind the tier go in the "tier" item. A passage on a driver (for example credit score,
-   DTI, LTV, loan age, interest rate or mortgage insurance) goes in that driver's item, when it bears on that
-   driver's value. Put every passage id you used in citation_ids, and never cite an id that is not in the
-   input. Leave citation_ids empty only when no passage bears on that item.
+6. Cite guidance wherever a passage is relevant, not only for the tier. Each passage has "for": the searches
+   that found it, "tier" or "driver:<feature>". Cite a passage in a driver's item only when its "for" names
+   that driver, and only when it bears on that driver's value. The "tier" item may cite any passage that
+   bears on the payment rules or the payment record behind the tier. Put every passage id you used in
+   citation_ids, and never cite an id that is not in the input. Leave citation_ids empty when no passage
+   bears on that item.
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
@@ -292,6 +293,7 @@ def explain_user(
         "passages": [
             {
                 "id": p["chunk_id"],
+                "for": p.get("for", []),
                 "section": p["section_id"],
                 "title": p["title"],
                 "text": " ".join(p["text"].split()[:140]),

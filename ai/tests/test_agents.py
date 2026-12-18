@@ -9,7 +9,7 @@ import pytest
 
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
-from loansight_ai.agents.graph import LoanSightAgents, citations, flag_explanation
+from loansight_ai.agents.graph import LoanSightAgents, _citation_problems, citations, flag_explanation
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.schemas import RouteDecision, SQLPlan
@@ -317,7 +317,8 @@ def test_analyst_prompt_asks_instead_of_guessing_and_keeps_the_release_last():
 def citing_explanation(system: str, user: str) -> dict:
     p = json.loads(user.split("\n\nYour previous")[0])
     d0 = p["drivers"][0]
-    cite = [p["passages"][0]["id"]] if p["passages"] else []
+    # a driver's item cites only a passage its own search found (see graph._citation_problems)
+    cite = [x["id"] for x in p["passages"] if f"driver:{d0['feature']}" in x.get("for", [])][:1]
     return {
         "narrative": f"Estimated default probability is {100 * p['flag']['pd_calibrated']:.1f}%, "
         f"number {p['flag']['rank_in_tier']} in tier {p['flag']['tier']}, which the model orders.",
@@ -574,3 +575,27 @@ def test_planner_knows_the_serving_history_limit_and_the_gold_tables():
         assert gold.name in system
     assert "run only after the user confirms" in system
     assert "Never say the data does not" in prompts.NARRATE_SYSTEM
+
+
+def test_a_driver_cites_only_guidance_its_own_search_found():
+    from types import SimpleNamespace as NS
+
+    found = {
+        "B3-5.3-02#0": ["tier", "driver:late_months_12m"],  # found by the tier search and a driver's
+        "B3-5.1-01#2": ["driver:credit_score"],  # found only for credit score
+        "D2-3.2-01#7": ["tier"],  # found only by the tier search
+    }
+
+    def item(feature, *cites):
+        return NS(feature=feature, citation_ids=list(cites))
+
+    # its own search found it: no problem
+    assert _citation_problems([item("late_months_12m", "B3-5.3-02#0")], found) == []
+    # a driver citing a passage that only another search found is a problem
+    assert _citation_problems([item("late_months_12m", "D2-3.2-01#7")], found) == [
+        "late_months_12m cites D2-3.2-01#7, which is not guidance for that driver"
+    ]
+    # the tier item may cite any retrieved passage
+    assert _citation_problems([item("tier", "D2-3.2-01#7", "B3-5.1-01#2")], found) == []
+    # a driver with no search of its own cannot cite anything
+    assert _citation_problems([item("dti", "B3-5.1-01#2")], found) != []

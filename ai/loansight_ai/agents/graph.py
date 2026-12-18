@@ -97,7 +97,6 @@ TIER_TOPICS: dict[int, tuple[list[str], str]] = {
 
 # Driver -> (retrieval topics, query phrase). Value-specific phrases for categorical drivers.
 DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
-    "credit_score": (["credit_score"], "minimum credit score requirements"),
     "dti": (["dti"], "maximum debt-to-income ratio requirements"),
     "orig_ltv": (
         ["ltv", "mortgage_insurance"],
@@ -180,12 +179,27 @@ class AgentState(TypedDict, total=False):
     loan_id: str | None
     loan: dict | None
     flag: dict | None
-    passages: list[dict]
+    passages: list[dict]  # each with "for": the searches that found it ("tier" or "driver:<feature>")
+    passage_sources: dict[str, list[str]]  # chunk_id -> the searches that found it
     explanation: dict | None  # RiskExplanation fields: narrative, driver_explanations, caveats
     template: bool
     confidence: str | None  # the answering LLM's own grade; low sets needs_review (openapi.yaml)
     explain_problems: list[str]
     explain_rewrites: int
+
+
+def _citation_problems(driver_explanations: list, passage_sources: dict[str, list[str]]) -> list[str]:
+    """A driver's item may cite only a passage that the search for that driver returned. The tier item may
+    cite any passage the explanation retrieved. Stops a citation that is about another driver, or about
+    origination, from supporting a claim it does not bear on."""
+    problems = []
+    for d in driver_explanations:
+        if d.feature == "tier":
+            continue
+        for cid in d.citation_ids:
+            if f"driver:{d.feature}" not in passage_sources.get(cid, []):
+                problems.append(f"{d.feature} cites {cid}, which is not guidance for that driver")
+    return problems
 
 
 def _log_retrieval(state: AgentState, searches: list[tuple[str, list[str] | None]], sent: list[dict]) -> None:
@@ -586,6 +600,7 @@ class LoanSightAgents:
             return {"next": "explain", "passages": []}
         results = await asyncio.gather(*calls)
         passages, seen, warnings = [], set(), state.get("warnings", [])
+        found: dict[str, list[str]] = {}  # chunk_id -> the searches that returned it
         searches = []
         for source, r in zip(sources, results, strict=True):
             if not r.get("ok"):
@@ -597,11 +612,18 @@ class LoanSightAgents:
                 continue
             searches.append((source, [c["chunk_id"] for c in r["chunks"]]))
             for c in r["chunks"]:
+                found.setdefault(c["chunk_id"], []).append(source)
                 if c["chunk_id"] not in seen:
                     seen.add(c["chunk_id"])
                     passages.append(c)
-        _log_retrieval(state, searches, passages[:6])
-        return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
+        passages = [{**c, "for": found[c["chunk_id"]]} for c in passages[:6]]
+        _log_retrieval(state, searches, passages)
+        return {
+            "next": "explain",
+            "passages": passages,
+            "passage_sources": {p["chunk_id"]: p["for"] for p in passages},
+            "warnings": list(dict.fromkeys(warnings)),
+        }
 
     async def explain_node(self, state: AgentState) -> AgentState:
         fl = state["flag"]
@@ -640,7 +662,11 @@ class LoanSightAgents:
         ]
         cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
-        problems = [*chk.problems, *_multi_sentence_problems(ex.driver_explanations)]
+        problems = [
+            *chk.problems,
+            *_multi_sentence_problems(ex.driver_explanations),
+            *_citation_problems(ex.driver_explanations, state.get("passage_sources", {})),
+        ]
         if not problems:
             return {
                 "next": END,
