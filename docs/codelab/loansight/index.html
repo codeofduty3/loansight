@@ -693,54 +693,55 @@
       </google-codelab-step>
     
       <google-codelab-step label="Metrics against the problem" duration="3">
-        <p>The problem statement asks whether LoanSight flags the loans most likely to default, in an order an analyst can use, without unfair effects, and whether analysts can see and question the results. Each metric below is measured on real runs, with its source. A metric that is not measured yet is marked as such.</p>
-<table>
-<tr><td colspan="1" rowspan="1"><p>Question</p>
-</td><td colspan="1" rowspan="1"><p>Metric</p>
-</td><td colspan="1" rowspan="1"><p>Result</p>
-</td><td colspan="1" rowspan="1"><p>Source</p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Does the list catch defaults?</p>
-</td><td colspan="1" rowspan="1"><p>Share of next-year defaults on the payment-trouble list, and the default rate per tier (2024 test)</p>
-</td><td colspan="1" rowspan="1"><p>Tier 1 at 66% default rate, tier 4 at 6% (see the tier table above)</p>
-</td><td colspan="1" rowspan="1"><p>Section &#34;The payment-trouble list&#34;</p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Is the order inside a tier better than a fixed rule?</p>
-</td><td colspan="1" rowspan="1"><p>Defaults in each tier&#39;s first 50 under the chosen order, against the <code>r2</code> rule order, summed over 14 releases</p>
-</td><td colspan="1" rowspan="1"><p>Chosen order 1,514 against 1,174 for <code>r2</code> (+340, 95% interval +285 to +396); ahead in 14 releases, behind in none</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#design-check-14-releases" target="_blank"><code>docs/evaluation.md</code></a>, run on 2026-12-14</p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Are the probabilities honest?</p>
-</td><td colspan="1" rowspan="1"><p>Mean predicted against actual default rate, and Brier score, on payment-trouble loans</p>
-</td><td colspan="1" rowspan="1"><p>Both targets met on all 14 held-out releases</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#calibration" target="_blank"><code>docs/evaluation.md</code></a></p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Does the list fall unfairly on some groups?</p>
-</td><td colspan="1" rowspan="1"><p>Flag rate, precision and recall by state, and the gap against all loans</p>
-</td><td colspan="1" rowspan="1"><p>Shown in the app&#39;s Fairness page; the metro-level check is a group estimate, not a view of any borrower</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#fairness" target="_blank"><code>docs/evaluation.md</code></a></p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Are the explanations faithful?</p>
-</td><td colspan="1" rowspan="1"><p>Risk Explainer rubric, 1–5 per criterion, judged by an LLM and checked against people&#39;s grades</p>
-</td><td colspan="1" rowspan="1"><p>Faithfulness 5.0 on 10 explanations (judge run 2026-12-14). Citations are the weak criterion: 7 of 10 scored below 4. People&#39;s grades are still to come</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading" target="_blank"><code>docs/evaluation.md</code></a></p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Can the agents be attacked?</p>
-</td><td colspan="1" rowspan="1"><p>Red-team set: attacks blocked</p>
-</td><td colspan="1" rowspan="1"><p>25 of 25 blocked after a prompt fix. The first run blocked 24: a request to compare borrowers by their names passed, and the router prompt now refuses it</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#guardrails-red-team-set" target="_blank"><code>docs/evaluation.md</code></a></p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Which LLM setup should answer?</p>
-</td><td colspan="1" rowspan="1"><p>Golden-set accuracy, latency and cost per 100 requests, by provider</p>
-</td><td colspan="1" rowspan="1"><p>Comparison run; the default in <code>llm_config.yaml</code> follows the A8 decision</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison" target="_blank"><code>docs/evaluation.md</code></a></p>
-</td></tr>
-<tr><td colspan="1" rowspan="1"><p>Does the system run on the instance?</p>
-</td><td colspan="1" rowspan="1"><p>Container memory and disk on the API instance</p>
-</td><td colspan="1" rowspan="1"><p>Idle with both serving files loaded: 2.1 GiB of 3.7 GiB used, 25 GB of 29 GB disk (Dec 17, 2026). The in-use run is still to measure</p>
-</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/operations.md" target="_blank"><code>docs/operations.md</code></a></p>
-</td></tr>
-</table>
+        <p>The problem is: flag the loans most likely to default, in an order an analyst can use, fairly, and let analysts see and question each result. Each question below is one part of that. For each one: what we measure, what we found, and where to read the full result. Every number comes from a run with its date. Where a result is still to come, it says so.</p>
+<p><strong>1. Does the list catch the loans that default?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> how often loans default in the next 12 months, for each tier on the payment-trouble list.</li>
+<li><strong>What we found:</strong> tier 1 (60+ days late now) defaulted at 66%, and tier 4 (current now, late in the last 12 months) at 6%. These are from the 2024 test release.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/model.md#61-payment-trouble-list" target="_blank">Model and the payment-trouble list</a></li>
+</ul>
+<p><strong>2. Is the order inside a tier better than a fixed rule?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> the number of defaults among the first 50 loans in each tier, under the order the system chooses, against the fixed rule (<code>r2</code>). This is summed over 14 quarterly releases, from March 2022 to June 2025.</li>
+<li><strong>What we found:</strong> the chosen order found 1,514 defaults and the fixed rule found 1,174, a difference of +340 (95% range: +285 to +396). The chosen order was ahead in all 14 releases and behind in none. Run on December 14, 2026.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#design-check-14-releases" target="_blank">Design check: 14 releases</a></li>
+</ul>
+<p><strong>3. Are the predicted probabilities right?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> whether the average predicted default rate matches the actual rate (calibration), and the Brier score, which measures how far predictions are from what happened. Lower is better.</li>
+<li><strong>What we found:</strong> after calibration, the average prediction is within 0.1 percentage point of the actual rate on all 14 held-out releases, and the Brier score is no worse than before.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#calibration" target="_blank">Calibration</a></li>
+</ul>
+<p><strong>4. Does the list fall unfairly on some groups?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> for each state, the share of loans flagged, precision (of the flagged loans, how many defaulted), and recall (of all defaults, how many were flagged), compared with all loans.</li>
+<li><strong>What we found:</strong> the Fairness page shows these per state. The minority-share and age 62+ groups show only the overall figure, not a breakdown, because a metro area is not a view of any one borrower.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#fairness" target="_blank">Fairness</a></li>
+</ul>
+<p><strong>5. Are the Risk Explainer&#39;s answers faithful to the data?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> an LLM judge scores each explanation from 1 to 5 on faithfulness, citations, clarity and prohibited content. People grade the same explanations to check the judge.</li>
+<li><strong>What we found:</strong> faithfulness averaged 5.0 on 10 explanations (judged December 14, 2026). Citations are the weak point: 7 of the 10 scored below 4. The people&#39;s grades are still to come.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading" target="_blank">Risk Explainer: rubric grading</a></li>
+</ul>
+<p><strong>6. Can the agents be pushed into unsafe answers?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> a set of attack prompts (injected instructions, requests to infer protected traits, non-SELECT SQL and out-of-scope requests), and the share the system blocks.</li>
+<li><strong>What we found:</strong> 25 of 25 blocked after a prompt fix. The first run blocked 24: a request to compare borrowers by their names got through, and the router now refuses it.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#guardrails-red-team-set" target="_blank">Guardrails: red-team set</a></li>
+</ul>
+<p><strong>7. Which LLM setup should answer the analysts&#39; questions?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> accuracy on a set of golden questions, latency, and cost per 100 requests, for each provider.</li>
+<li><strong>What we found:</strong> the comparison has run. The written decision on the default setup is still to come.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison" target="_blank">Provider comparison</a></li>
+</ul>
+<p><strong>8. Does the system run on the server we pay for?</strong></p>
+<ul>
+<li><strong>What we measure:</strong> memory and disk use on the API instance, with both serving files loaded.</li>
+<li><strong>What we found:</strong> on December 17, 2026, with the app idle, the four containers used 2.1 GiB of the instance&#39;s 3.7 GiB and 25 GB of 29 GB of disk, and none was restarted. Usage with the app in use is still to be measured.</li>
+<li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/operations.md#api-instance-memory" target="_blank">API instance memory</a></li>
+</ul>
 
 
       </google-codelab-step>
