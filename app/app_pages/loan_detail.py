@@ -349,13 +349,15 @@ with right:
                 st.write(explanation.get("narrative") or answer.get("answer", ""))
                 drivers = explanation.get("driver_explanations") or []
                 by_chunk = {c["chunk_id"]: c for c in answer.get("citations") or []}
+                shown: set[str] = set()  # each passage appears once on the page: under its first driver
                 if drivers:
                     st.markdown("**Drivers**")
                     for d in drivers:
                         st.markdown(f"- {d['explanation']}")
                         # Only the guidance that search found for this driver (see citation scoping).
                         for cid in d.get("citation_ids") or []:
-                            if cid in by_chunk:
+                            if cid in by_chunk and cid not in shown:
+                                shown.add(cid)
                                 c = by_chunk[cid]
                                 st.caption(f"Guidance for this driver: [{c['section_id']} · {c['title']}]({c['url']})")
                                 if c.get("excerpt"):
@@ -364,6 +366,8 @@ with right:
                     st.markdown("**Caveats**")
                     st.markdown(explanation["caveats"])
                 for cite in answer.get("citations") or []:
+                    if cite["chunk_id"] in shown:
+                        continue  # already shown under a driver
                     st.caption(f"[{cite['doc']} · {cite['section_id']}]({cite['url']}) {cite['title']}")
                     if cite.get("excerpt"):
                         st.caption(f"“{cite['excerpt']}”")
