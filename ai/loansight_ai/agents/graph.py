@@ -129,6 +129,21 @@ def _multi_sentence_problems(explanations: list[DriverExplanation]) -> list[str]
     return out
 
 
+def _uncited_problems(explanations: list[DriverExplanation], passages: list[dict]) -> list[str]:
+    """An item whose own search found passages (the tier's, or its driver's) must cite at least one, so
+    every explanation that has guidance shows where it comes from."""
+    own: dict[str, list[str]] = {}
+    for p in passages:
+        for owner in p.get("for", []):
+            own.setdefault(owner, []).append(p["chunk_id"])
+    return [
+        f"the {item.feature} item cites no passage; cite one of {own[item.feature]} and say, in the same "
+        "sentence, what it says that bears on this loan"
+        for item in explanations
+        if own.get(item.feature) and not item.citation_ids
+    ]
+
+
 class AgentState(TypedDict, total=False):
     trace_id: str
     entry: Literal["ask", "explain"]
@@ -516,7 +531,7 @@ class LoanSightAgents:
 
     async def retrieve(self, state: AgentState) -> AgentState:
         drivers = state["flag"]["drivers"][:4]
-        calls = []
+        calls, owners = [], []  # owners: the item each search is for, "tier" or a driver's feature
         if tier := TIER_TOPICS.get(state["flag"]["tier"]):
             topics, phrase = tier
             calls.append(
@@ -524,6 +539,7 @@ class LoanSightAgents:
                     "search_guidance", query=phrase, k=3, topics=topics, trace_id=state["trace_id"]
                 )
             )
+            owners.append("tier")
         for d in drivers:
             spec = DRIVER_TOPICS.get(d["feature"])
             if not spec:
@@ -537,11 +553,12 @@ class LoanSightAgents:
                         "search_guidance", query=phrase, k=2, topics=topics, trace_id=state["trace_id"]
                     )
                 )
+                owners.append(d["feature"])
         if not calls:
             return {"next": "explain", "passages": []}
         results = await asyncio.gather(*calls)
-        passages, seen, warnings = [], set(), state.get("warnings", [])
-        for r in results:
+        passages, by_id, warnings = [], {}, state.get("warnings", [])
+        for owner, r in zip(owners, results, strict=True):
             if not r.get("ok"):
                 warnings = [
                     *warnings,
@@ -549,9 +566,11 @@ class LoanSightAgents:
                 ]
                 continue
             for c in r["chunks"]:
-                if c["chunk_id"] not in seen:
-                    seen.add(c["chunk_id"])
-                    passages.append(c)
+                if (seen := by_id.get(c["chunk_id"])) is not None:
+                    seen["for"].append(owner)  # found by two searches: it backs both items
+                else:
+                    by_id[c["chunk_id"]] = {**c, "for": [owner]}
+                    passages.append(by_id[c["chunk_id"]])
         return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
 
     async def explain_node(self, state: AgentState) -> AgentState:
@@ -591,7 +610,11 @@ class LoanSightAgents:
         ]
         cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
-        problems = [*chk.problems, *_multi_sentence_problems(ex.driver_explanations)]
+        problems = [
+            *chk.problems,
+            *_multi_sentence_problems(ex.driver_explanations),
+            *_uncited_problems(ex.driver_explanations, passages),
+        ]
         if not problems:
             return {
                 "next": END,

@@ -1,6 +1,9 @@
 import json
 import re
 
+import pytest
+
+from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
 from loansight_ai.api.service import AIService
 from loansight_ai.eval import rubric
@@ -50,6 +53,7 @@ async def test_the_judge_sees_the_explainers_input_and_its_explanation():
     assert call["alias"] == "llm-judge"
     assert all(name in call["system"] for name in CRITERIA)
     sent = json.loads(call["user"])
+    assert sent["explainer_instructions"] == prompts.EXPLAIN_SYSTEM  # facts it was told, e.g. the tier rules
     assert sent["explanation"] == STATE["explanation"]
     assert sent["input"]["flag"]["tier_reason"] == "60 days late now"
     assert sent["input"]["passages"][0]["id"] == "c1"
@@ -83,6 +87,7 @@ def test_the_grading_sheet_names_no_loan(tmp_path):
     sheet, scores = rubric.write_sheet([entry], tmp_path, "t")
     assert "<loan>" in sheet.read_text()
     assert LOAN not in sheet.read_text()
+    assert prompts.EXPLAIN_SYSTEM in sheet.read_text()  # people see what the explainer was told
     assert scores.read_text().splitlines() == [
         "item,grader,faithfulness,citations,clarity,prohibited,notes",
         "x01,,,,,,",
@@ -111,3 +116,23 @@ async def test_a_judge_that_fails_twice_leaves_the_explanation_on_the_sheet(tmp_
     sheet = next((settings.var_dir / "eval").glob("rubric_sheet_*.md")).read_text()
     assert "## x01" in sheet
     assert "## x02" in sheet
+
+
+def test_peoples_score_files_are_checked_and_added_without_notes(tmp_path):
+    path = tmp_path / "grades.csv"
+    rubric.write_judge_grades({"x01": dict(zip(CRITERIA, (5, 1, 5, 5), strict=True))}, path)
+    head = "item,grader,faithfulness,citations,clarity,prohibited,notes\n"
+    dany = tmp_path / "dany.csv"
+    dany.write_text(head + "x01,Dany,4,2,5,5,credit score 640 looks low\n")
+    assert rubric.add_human_grades([dany], path) == ["dany"]
+    assert "credit score" not in path.read_text()
+    assert [(r["grader"], r["citations"]) for r in rubric.read_grades(path)] == [("judge", 1), ("dany", 2)]
+
+    dany.write_text(head + "x01,dany,4,3,5,5,\n")  # graded again: replaces, doesn't add
+    rubric.add_human_grades([dany], path)
+    assert [(r["grader"], r["citations"]) for r in rubric.read_grades(path)] == [("judge", 1), ("dany", 3)]
+
+    for bad in ("x01,,4,3,5,5,", "x09,julio,4,3,5,5,", "x01,julio,4,6,5,5,", "x01,julio,4,,5,5,"):
+        (tmp_path / "bad.csv").write_text(head + bad + "\n")
+        with pytest.raises(ValueError, match=r"bad\.csv line 2"):
+            rubric.add_human_grades([tmp_path / "bad.csv"], path)

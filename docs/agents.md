@@ -54,10 +54,10 @@ to it. It reads the stored facts and never scores or flags a loan.
    ([Typical values](#typical-values-for-the-drivers)).
 2. `retrieve`: one `search_guidance` call for the tier and one per driver
    ([How the Risk Explainer searches it](#guidance-index-rag)); at most 6 distinct passages.
-3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages; it returns
+3. `explain`: `llm-large` with `EXPLAIN_SYSTEM` and the loan's facts, flag, drivers and passages (each whole, with `for`: the item it was found for, `tier` or a driver's feature); it returns
    `RiskExplanation{narrative, driver_explanations[{feature, explanation, citation_ids}], caveats,
    confidence}`. The tier is explained in an item with `feature` `tier`. Each fact appears once: the narrative gives the tier, rank and probability; the `tier` item gives the payment record; each driver item gives a fact no other item states (rules 2 and 5 of `EXPLAIN_SYSTEM`). Each driver gets one sentence that
-   compares its value with the typical value on the list and says what its weight does to the odds of default, in percent. The LLM writes each sentence in its own words and copies the numbers exactly (rule 5 of `EXPLAIN_SYSTEM`).
+   compares its value with the typical value on the list and says what its weight does to the odds of default, in percent. The LLM writes each sentence in its own words and copies the numbers exactly (rule 5 of `EXPLAIN_SYSTEM`). An item whose own search found passages cites at least one of them and says, in the same sentence, what it says that bears on the loan (rule 2); `check_explanation` sends an item that cites none back for a rewrite.
 4. `check_explanation`: the output checks ([Guardrails](#guardrails)). Pass: `status: answered`,
    `grounded: true`. Fail: one rewrite with the problems listed, then the template explanation.
 
@@ -69,9 +69,9 @@ from the serving file, never from the LLM.
 
 | Setting | Value | Why |
 |---|---|---|
-| Model alias | `llm-large` | The explanation has to use the loan's numbers exactly and cite passages |
+| Model alias | `llm-large` (`gpt-6.1-sol`) | Moved from `llm-small` (`gpt-6-luna`) in #219 (Dec 18). #164 (Dec 15) had chosen `gpt-6-luna` because one `/explain` took 11.9 s warm on `gpt-6.1-sol`; that time has not been measured again |
 | Loan facts sent to the LLM | `LOAN_FACTS` in `graph.py`: ID, acquisition quarter, state, credit score, LTV, DTI, original and current rate and balance, purpose, occupancy, property type, loan age, months behind now, late months in the last 12, months since the last late payment, forbearance now and in the last 6 months, modified, outcome | What the narrative may talk about; the same facts are the grounding evidence |
-| Passages | Tier search 3, each driver 2, at most 4 drivers, at most 6 in all | Enough guidance for 3–5 sentences without crowding the prompt |
+| Passages | Tier search 3, each driver 2, at most 4 drivers, at most 6 in all, each sent whole (up to 220 words) with the item it was found for | Enough guidance for 3–5 sentences without crowding the prompt. Whole, because the search matched the whole chunk: until Dec 18 only the first 140 words were sent, so the part that matched could be missing |
 | `max_tokens` | 8,000, the gateway's `MAX_TOKENS` for every agent call | Reasoning models count their hidden reasoning in it: at 2,000, Gemini 4 Hydrogen used it all in 26 calls of its 60-question run in the provider comparison and returned no text |
 | Rewrites | 1 (`MAX_REWRITES`) | Then the template, which is always safe |
 | Response cache | Scoped by the serving file's SHA-256 | A repeated `/explain` at the same data costs no tokens ([Model configuration](#model-configuration-litellm)) |
@@ -343,8 +343,9 @@ as it was.
 **How the Risk Explainer searches it.** The search queries are built in code from the loan's flag, never by
 the LLM ([`graph.py`](../ai/loansight_ai/agents/graph.py), `retrieve`). Every loan gets one search for its
 tier (`TIER_TOPICS`, 3 passages). A loan in a tier ordered by the model also gets one search per driver
-(`DRIVER_TOPICS`, 2 passages each), at most 4 drivers. The explanation gets at most 6 distinct passages and
-cites the tier passages in a `driver_explanations` item with `feature` `tier`. The top 3 passages below are from
+(`DRIVER_TOPICS`, 2 passages each), at most 4 drivers. The explanation gets at most 6 distinct passages, each
+marked with the item it was found for (`for`), and every item with passages of its own cites at least one: the
+tier passages in a `driver_explanations` item with `feature` `tier`, a driver's in that driver's item. The top 3 passages below are from
 the index of 2026-12-12 (`c7eecde6b767`).
 
 | Tier | Topics | Query | Top 3 passages |
@@ -400,6 +401,7 @@ they cost nothing and give the same result every time. Code:
 | Groq rejects the reply's JSON | The rejected reply (`failed_generation`) is validated and repaired like any reply; with none, the same call is retried once | The agent's fallback after a second rejection | `test_gateway.py::test_a_reply_groq_rejects_is_recovered_from_failed_generation`, `test_an_unrecoverable_rejection_is_retried_once` |
 | Number grounding | Every number in the text matches a value in the evidence (result rows and the SQL that produced them, the loan's facts, flag and drivers, the passages, the question) at the precision shown, as a percent, or in K or M. Whole numbers 0–10 are exempt | Rewrite once, then fallback | `test_guardrails.py::test_grounding_*`; `test_agents.py::test_ungrounded_narrative_falls_back_to_table` |
 | Citation allowlist (Risk Explainer) | Every `citation_ids` entry is a passage that was retrieved for this loan | Rewrite once, then the template | `test_guardrails.py::test_output_guard_decision_language_and_citations`; `test_agents.py::test_invented_citation_falls_back_to_template` |
+| Every item backed by the guide (Risk Explainer) | An item whose own search found passages (the tier's, or its driver's) cites at least one of them (`_uncited_problems`) | Rewrite once, naming the passages to cite; then the template | `test_agents.py::test_an_item_that_cites_none_of_its_passages_is_rewritten` |
 | Credit-decision language | "approve / deny / reject / decline the loan", "should (not) lend / approve / deny / fund", "creditworthy", "the loan is approved / denied" | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_decision_language_and_citations` |
 | Protected characteristics in the answer | The same terms as the input refusal | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_rejects_protected_and_judgmental_language` |
 | Judgmental language (tone) | Words that blame or judge borrowers: irresponsible, reckless, careless, lazy, deadbeat, untrustworthy, dishonest, greedy, bad borrower. Both agents' prompts also ask for neutral words | Rewrite once, then fallback | `test_guardrails.py::test_output_guard_rejects_protected_and_judgmental_language` |
@@ -469,7 +471,7 @@ provider SDK; a test checks this.
 |---|---|---|---|
 | `llm-small` | Router | `openai/gpt-6-luna`, `reasoning_effort: medium` | `groq/openai/gpt-oss-20b`, then `openrouter/google/gemma-4-26b-a4b-it:free` |
 | `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `openai/gpt-6.1-sol`, `reasoning_effort: medium` | `groq/openai/gpt-oss-120b`, then `openrouter/google/gemma-4-31b-it:free` |
-| `llm-judge` | The Risk Explainer's rubric judge, in the eval only ([evaluation](evaluation.md#risk-explainer-rubric-grading)); no agent calls it | `groq/qwen/qwen3.8-27b` | None: a judge that changed model mid-run would grade on another scale |
+| `llm-judge` | The Risk Explainer's rubric judge, in the eval only ([evaluation](evaluation.md#risk-explainer-rubric-grading)); no agent calls it | `openai/gpt-6.1-sol`, `reasoning_effort: medium` | None: a judge that changed model mid-run would grade on another scale |
 
 - **Timeout, retries, fallback:** 30 s per call, 2 retries with backoff, then the alias's fallback
   (`router_settings` in the file). A call refused at a rate limit is not retried
@@ -497,7 +499,7 @@ provider SDK; a test checks this.
   | `llm-large` (OpenAI `gpt-6.1-sol`) | 5,000 | 1,000,000 | Read 2026-12-15 from the same page: 5,000 RPM, 1,000,000 TPM, 1,350,000 TPD (issue #160) |
   | `llm-small`, `llm-large` (Groq `gpt-oss-20b`, `gpt-oss-120b`, the alternative) | 30 each | 8,000 each | [Groq rate limits](https://console.groq.com/docs/rate-limits): 30 requests, 8,000 tokens per minute per model |
   | `llm-small-fallback`, `llm-large-fallback` (OpenRouter `:free`) | 10 each | none | [OpenRouter limits](https://openrouter.ai/docs/api-reference/limits): 20 requests per minute for all free models on an account, so half each |
-  | `llm-judge` (Groq `qwen3.8-27b`) | 10 | 8,000 | Read 2026-12-14: [Groq rate limits](https://console.groq.com/docs/rate-limits) lists 10 requests a minute, 100 a day and 8,000 tokens a minute; our key's response headers showed the 100 a day and 8,000 tokens a minute |
+  | `llm-judge` (OpenAI `gpt-6.1-sol`) | 5,000 | 1,000,000 | The limits of `gpt-6.1-sol` above, shared with `llm-large` |
 - **Response cache:** the `cache` table, in the API's SQLite file (`LOANSIGHT_SQLITE_PATH`) beside
   `llm_calls`; in `ai/`'s own service, `var/logs/llm.sqlite`. A reply is keyed by the alias, the models
   behind it (its deployment, then its fallbacks), the system and user prompts, the output schema, and the
