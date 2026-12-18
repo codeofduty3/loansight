@@ -63,8 +63,9 @@ to it. It reads the stored facts and never scores or flags a loan.
 
 The API returns it as `FlagExplanation` with its `citations` ([`responses.py`](../ai/loansight_ai/responses.py),
 `openapi.yaml`): each cited passage's `doc`, `section_id` (a guide section such as `B3-5.1-01`, or a glossary
-field such as `Field 23`), `title`, `url`, and `page`, the glossary page it is on (null for the guides, which are
-web pages). The loan's facts in it (`tier`, `reason`, `order_source`, `pd_calibrated`, `top_drivers`) come
+field such as `Field 23`), `title`, `url`, `page` (the glossary page it is on; null for the guides, which are
+web pages), and `excerpt`: the passage's first two sentences in the guide's own words, cut to 400 characters
+(the section id and title are dropped), so a reader sees what the link says without opening it. The loan's facts in it (`tier`, `reason`, `order_source`, `pd_calibrated`, `top_drivers`) come
 from the serving file, never from the LLM.
 
 | Setting | Value | Why |

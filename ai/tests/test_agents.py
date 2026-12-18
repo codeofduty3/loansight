@@ -13,6 +13,7 @@ from loansight_ai.agents.graph import (
     LoanSightAgents,
     _citation_problems,
     _caveat_problems,
+    citation_excerpt,
     _direction_problems,
     _passage_applies,
     citations,
@@ -658,3 +659,13 @@ def test_a_caveat_names_a_section_once_and_links_it_once():
     url = "https://example.test/guide/b3-5-3-02"
     twice = f"[Payment History]({url}) says a. [Payment History]({url}) says b."
     assert _caveat_problems(twice, {url}) != []
+
+
+def test_a_citation_excerpt_is_the_first_two_sentences_without_the_section_prefix():
+    text = ("B3-5.3-02 Payment History - Payment History: The servicer must review the borrower's payment record. "
+            "Late payments are considered in context. A third sentence is not shown.")
+    assert citation_excerpt(text, "B3-5.3-02") == (
+        "The servicer must review the borrower's payment record. Late payments are considered in context."
+    )
+    assert citation_excerpt("", "B3-5.3-02") is None
+    assert len(citation_excerpt("x " * 500 + ".", "B3-5.3-02")) <= 400

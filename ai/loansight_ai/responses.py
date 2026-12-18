@@ -119,6 +119,12 @@ class Citation(SpecModel):
         description="Page of the glossary PDF the passage is on; null for the Selling and Servicing Guides, "
         "which are web pages",
     )
+    excerpt: str | None = Field(
+        default=None,
+        max_length=400,
+        description="The first two sentences of the passage, in the guide's own words; null when the passage "
+        "has no text",
+    )
 
 
 # ======================================================================================

@@ -919,6 +919,19 @@ def _driver_sentence(rank: int, d: dict) -> str:
     return f"{sentence} {d['note']}" if d.get("note") else sentence
 
 
+def citation_excerpt(text: str | None, section_id: str) -> str | None:
+    """The first two sentences of a passage, in the guide's words. A passage text starts with its section
+    id and title ("B3-5.3-02 Payment History - Payment History: The ..."); that prefix is dropped."""
+    body = (text or "").strip()
+    if body.startswith(section_id) and ": " in body:
+        body = body.split(": ", 1)[1]
+    sentences = re.split(r"(?<=[.!?])\s+", body)
+    out = " ".join(sentences[:2]).strip()
+    if not out:
+        return None
+    return out if len(out) <= 400 else out[:397].rstrip() + "..."
+
+
 def citations(state: AgentState) -> list[Citation]:
     """The retrieved passages the explanation cites, in retrieval order."""
     cited = {c for d in state["explanation"]["driver_explanations"] for c in d.get("citation_ids", [])}
@@ -930,6 +943,7 @@ def citations(state: AgentState) -> list[Citation]:
             title=p["title"],
             url=p["url"],
             page=p.get("page"),
+            excerpt=citation_excerpt(p.get("text"), p["section_id"]),
         )
         for p in state.get("passages", [])
         if p["chunk_id"] in cited
