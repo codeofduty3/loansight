@@ -342,15 +342,17 @@ Duration: 3:00
 4. **Loan detail:** why it was flagged (or where it stands if it isn't on the list), details, 36 months of payments, history across releases and the Risk Explainer.
 5. **Portfolio dashboard**, 6. **Fairness view**, 7. **Ask LoanSight** (chat that shows the SQL behind each answer), 8. **Releases and model**.
 
-![Payment-trouble list wireframe](images/wireframes/payment-trouble.png)
+![Payment-trouble list in the live app](images/screenshots/app/payment-trouble-list.png)
 
-The review-queue wireframe below was drawn for the proposal's hidden-risk list; the app uses its layout for each tier's queue.
+![Review queues in the live app](images/screenshots/app/review-queues.png)
 
-![Review queue wireframe](images/wireframes/hidden-risk.png)
+![Loan detail in the live app](images/screenshots/app/loan-detail.png)
 
-![Loan detail wireframe](images/wireframes/loan-detail.png)
+![Portfolio in the live app](images/screenshots/app/portfolio.png)
 
-Wireframes for every page are in [`docs/images/wireframes/`](https://github.com/codeofduty3/loansight/tree/staging/docs/images/wireframes).
+![Releases and model in the live app](images/screenshots/app/releases-and-model.png)
+
+Screenshots of the production app at [app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io), taken on December 18, 2026, with the live June 2026 release.
 
 ## Services used
 Duration: 2:00
