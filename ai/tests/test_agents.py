@@ -12,13 +12,15 @@ from loansight_ai.agents.data_client import LocalDataClient
 from loansight_ai.agents.graph import (
     LoanSightAgents,
     _citation_problems,
+    _caveat_problems,
+    _direction_problems,
     _passage_applies,
     citations,
     flag_explanation,
 )
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
-from loansight_ai.schemas import RouteDecision, SQLPlan
+from loansight_ai.schemas import RiskExplanation, RouteDecision, SQLPlan
 from loansight_common.schemas import SERVING_TABLES
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
 from tests.serving_fake import LIVE, MODEL_1, RELEASES, TROUBLE_1, TROUBLE_2, UNLISTED
@@ -349,7 +351,7 @@ async def test_explain_loan_with_citations(env):
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
-    assert llm.calls["explain"][0]["alias"] == "llm-small"  # gpt-6-luna: /explain was 11-12 s on gpt-6.1-sol
+    assert llm.calls["explain"][0]["alias"] == "llm-large"  # gpt-6.1-sol: the Risk Explainer model
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
     assert llm.calls["explain"][0]["cache_scope"] == s["data_version"]  # cached replies end with the data
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
@@ -464,7 +466,7 @@ def test_one_sentence_per_driver_counts_sentences_not_decimals():
 
 def test_explain_rules_ask_for_one_comparison_sentence_per_driver():
     rules = prompts.EXPLAIN_SYSTEM
-    assert "5. Each driver in drivers gets one plain sentence" in rules
+    assert "5. Drivers are compared with the list. Each driver in drivers gets one plain sentence" in rules
     assert "one plain sentence" in rules
     assert "typical" in rules
     assert "Do not invent thresholds" in rules  # rule 1 is unchanged
@@ -619,3 +621,32 @@ def test_a_guidance_condition_drops_a_passage_the_loan_does_not_meet():
     assert not _passage_applies("D2-3.1-01#1", no_mi)
     assert _passage_applies("D2-3.1-01#1", no_forb)
     assert _passage_applies("B3-5.3-02#0", in_forb)  # no condition: kept
+
+
+def test_a_driver_sentence_matches_the_direction_and_leaves_guide_disagreement_to_caveats():
+    """odds_change_pct sets the direction a driver sentence may state; a guide disagreement goes in caveats."""
+    drivers = [{"feature": "late_months_12m", "odds_change_pct": 130}, {"feature": "credit_score", "odds_change_pct": -20}]
+
+    def item(feature, text):
+        return RiskExplanation.model_validate(
+            {"narrative": "n", "driver_explanations": [{"feature": feature, "explanation": text, "citation_ids": []}],
+             "confidence": "high"}
+        ).driver_explanations[0]
+
+    assert _direction_problems([item("late_months_12m", "The loan was late in 2 months; the model raises its estimate.")], drivers) == []
+    assert _direction_problems([item("late_months_12m", "Late in 2 months; the model lowers its estimate.")], drivers) != []
+    assert _direction_problems([item("credit_score", "Score 646; the model raises its estimate.")], drivers) != []
+    assert _direction_problems([item("credit_score", "Score 646; the model lowers its estimate.")], drivers) == []
+    assert _direction_problems(
+        [item("late_months_12m", "Late in 2 months; the model raises its estimate, although the cited guidance says otherwise.")],
+        drivers,
+    ) != []
+
+
+def test_a_caveat_links_only_to_passage_urls():
+    urls = {"https://example.test/guide/b3-5-3-02"}
+    ok = "[Payment history](https://example.test/guide/b3-5-3-02) says recent late payments are riskier."
+    bad = "[Payment history](https://made-up.example/guide) says the same."
+    assert _caveat_problems(ok, urls) == []
+    assert _caveat_problems(bad, urls) != []
+    assert _caveat_problems(None, urls) == []

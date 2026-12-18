@@ -195,6 +195,41 @@ def _passage_applies(chunk_id: str, loan: dict) -> bool:
     return condition is None or condition(loan)
 
 
+_UP_WORDS = re.compile(r"\b(raises?|raised|increases?|increased|higher|rises?|risen)\b", re.I)
+_DOWN_WORDS = re.compile(r"\b(lowers?|lowered|reduces?|reduced|decreases?|decreased|falls?|fallen)\b", re.I)
+_ARGUES_WITH_GUIDE = re.compile(r"\balthough\b[^.;]*\b(guid\w*|passage|policy|guide)\b", re.I)
+
+
+def _direction_problems(driver_explanations: list, drivers: list[dict]) -> list[str]:
+    """A driver's sentence must say the odds move the way odds_change_pct does: up when it is positive,
+    down when negative. A sentence that argues with a guide passage belongs in caveats, not the driver."""
+    by_feature = {d["feature"]: d for d in drivers}
+    problems = []
+    for d in driver_explanations:
+        if d.feature == "tier":
+            continue
+        text = d.explanation or ""
+        if _ARGUES_WITH_GUIDE.search(text):
+            problems.append(f"{d.feature}: a guide disagreement belongs in caveats, not the driver sentence")
+        change = (by_feature.get(d.feature) or {}).get("odds_change_pct")
+        if not change:
+            continue
+        if change > 0 and _DOWN_WORDS.search(text):
+            problems.append(f"{d.feature}: says the odds go down, but odds_change_pct is {change}")
+        if change < 0 and _UP_WORDS.search(text):
+            problems.append(f"{d.feature}: says the odds go up, but odds_change_pct is {change}")
+    return problems
+
+
+_MD_LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
+
+
+def _caveat_problems(caveats: str | None, passage_urls: set[str]) -> list[str]:
+    """A caveat may link a guide section only to the url of a passage the model was given."""
+    unknown = [u for u in _MD_LINK_URL.findall(caveats or "") if u not in passage_urls]
+    return [f"caveat links to a url not in the passages: {u}" for u in unknown]
+
+
 def _citation_problems(driver_explanations: list, passage_sources: dict[str, list[str]]) -> list[str]:
     """A driver's item may cite only a passage that the search for that driver returned. The tier item may
     cite any passage the explanation retrieved. Stops a citation that is about another driver, or about
@@ -638,7 +673,7 @@ class LoanSightAgents:
         fl = state["flag"]
         try:
             ex = await self.llm.complete_json(
-                "llm-small",
+                "llm-large",
                 prompts.EXPLAIN_SYSTEM,
                 prompts.explain_user(
                     state["facts"],
@@ -675,6 +710,8 @@ class LoanSightAgents:
             *chk.problems,
             *_multi_sentence_problems(ex.driver_explanations),
             *_citation_problems(ex.driver_explanations, state.get("passage_sources", {})),
+            *_direction_problems(ex.driver_explanations, fl["drivers"]),
+            *_caveat_problems(ex.caveats, {p.get("url", "") for p in passages}),
         ]
         if not problems:
             return {
@@ -711,7 +748,7 @@ class LoanSightAgents:
                 f"{_pct(fl['pd_calibrated'])}."
             )
             for i, d in enumerate(fl["drivers"][:3]):
-                drivers.append({"feature": d["feature"], "explanation": _driver_sentence(i, d)})
+                drivers.append({"feature": d["feature"], "explanation": _driver_sentence(i, d), "citation_ids": []})
         return {
             "next": END,
             "status": "fallback",

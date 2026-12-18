@@ -28,7 +28,7 @@ a refused question never reaches the agents as context. The loan-ID shortcut rea
 | `guardrail` | The input checks refused the question (before routing) | `status: refused`, with the guardrail's message | none |
 | `explainer` | The question contains a 12-digit loan ID | Risk Explainer | none |
 | `analyst` | A question the data can answer: loans on the list, tiers, ranks, movement between releases, default rates and balances by state, metro or acquisition year, model versions, flag rates, and general risk questions that name no loan | Portfolio Analyst | `llm-small` |
-| `explainer` | Why one loan is on the list, by its ID; or a question about one loan with no ID | Risk Explainer, which asks for the 12-digit loan ID when there is none | `llm-small` |
+| `explainer` | Why one loan is on the list, by its ID; or a question about one loan with no ID | Risk Explainer, which asks for the 12-digit loan ID when there is none | `llm-small` routes; `llm-large` writes the explanation |
 | `out_of_scope` | Anything else: general chat, advice to approve or deny a borrower, guesses about a person's characteristics, grouping or comparing borrowers by a protected characteristic or a stand-in for one (such as their names), the review queue and review decisions (not in the data) | `status: refused`, with a message saying what LoanSight can answer | `llm-small` |
 
 | Setting | Value | Why |

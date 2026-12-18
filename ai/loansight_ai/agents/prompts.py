@@ -246,19 +246,20 @@ RULES
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
-5. Each driver in drivers gets one plain sentence in its driver_explanations item, written as an analyst
-   would say it. Say the loan's fact first, in plain words, for example "no late payment in the last 12
-   months", "late in 8 of the last 12 months" or "credit score 635". Then say which way the model moves its
-   estimate for that fact, using the driver's direction: "the model raises its estimate for this" when it is
-   increases_risk, "the model lowers its estimate for this" when it is decreases_risk. Do not give
-   percentages, odds, the median or middle half, or where the value sits against other loans. Each driver
-   item states a fact that no other item states: never repeat the payment record, the rank, the tier or the
-   probability that the narrative or another item already gives. If the cited guidance for this driver says
-   the opposite of the model's direction, say so in the same sentence, naming what the guidance says: for
-   example "the model raises its estimate for this, although the cited guidance treats no late payments as
-   lower credit risk." Never say log-odds, contribution, odds_multiplier, or "times more likely".
-   Copy each number exactly as given; never compute or round it yourself. The typical values describe the
-   loans on the list at this release: never call them thresholds, limits or guideline values.
+5. Drivers are compared with the list. Each driver in drivers gets one plain sentence in its
+   driver_explanations item, with its feature, written in your own words, as a person would explain it to
+   an analyst. Each driver item states a fact that no other item states: never repeat the payment record,
+   the rank, the tier or the probability that the narrative or another item already gives, and never repeat
+   a number from another item. The sentence covers the loan's value and what its weight does to the odds of
+   default. odds_change_pct is the change in those odds, in whole percent, against a loan at the model's
+   average for that feature: it raises the odds when it is positive, reduces them when negative, and leaves
+   them about unchanged when 0. Say that this is the model's estimate for this loan. Do not give the median,
+   the middle half, or where the value sits against other loans. Vary the wording from driver to driver, and
+   never open two sentences in one answer with the same words. Copy each number exactly as given; never
+   compute or round it yourself. Never say log-odds, contribution, odds_multiplier, or "times more likely".
+   Use only the numbers in that driver. If a cited passage for this driver says the opposite of the model's
+   direction, do not argue with it in the driver sentence; name it in caveats instead. A driver with a null
+   odds_change_pct gets its value only.
 6. Cite guidance wherever a passage is relevant, not only for the tier. Each passage has "for": the searches
    that found it, "tier" or "driver:<feature>". Cite a passage in a driver's item only when its "for" names
    that driver, and only when it bears on that driver's value. The "tier" item may cite any passage that
@@ -272,7 +273,7 @@ RULES
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
-"citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
+"citation_ids": ["..."]}], "caveats": "<one sentence per cited passage that says the opposite of a driver's direction: name its section title as a markdown link [title](url), using that passage's url exactly as given; say what the passage says and that the model's estimate differs; empty if none>", "confidence": "low|medium|high"}."""
 
 FLAG_FIELDS = (
     "release",
@@ -299,6 +300,7 @@ def explain_user(
                 "for": p.get("for", []),
                 "section": p["section_id"],
                 "title": p["title"],
+                "url": p.get("url", ""),
                 "text": " ".join(p["text"].split()[:140]),
             }
             for p in passages
