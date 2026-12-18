@@ -97,16 +97,6 @@ TIER_TOPICS: dict[int, tuple[list[str], str]] = {
 
 # Driver -> (retrieval topics, query phrase). Value-specific phrases for categorical drivers.
 DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
-    "dti": (["dti"], "maximum debt-to-income ratio requirements"),
-    "orig_ltv": (
-        ["ltv", "mortgage_insurance"],
-        "maximum loan-to-value ratio and mortgage insurance above 80% LTV",
-    ),
-    "mi_pct": (["mortgage_insurance"], "mortgage insurance coverage requirements"),
-    "orig_cltv": (
-        ["ltv", "mortgage_insurance"],
-        "maximum combined loan-to-value ratio and mortgage insurance above 80% LTV",
-    ),
     "months_delinquent_now": (["delinquency"], "determining imminent default and managing delinquencies"),
     "worst_dq_12m": (["delinquency"], "delinquency history and imminent default"),
     "late_months_12m": (["delinquency"], "payment history and delinquent months"),
