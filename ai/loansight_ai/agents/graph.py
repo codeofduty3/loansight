@@ -925,6 +925,8 @@ def citation_excerpt(text: str | None, section_id: str) -> str | None:
     body = (text or "").strip()
     if body.startswith(section_id) and ": " in body:
         body = body.split(": ", 1)[1]
+    if body[:1].islower() and ". " in body:  # the chunk starts mid-sentence: drop the fragment
+        body = body.split(". ", 1)[1]
     sentences = re.split(r"(?<=[.!?])\s+", body)
     out = " ".join(sentences[:2]).strip()
     if not out:

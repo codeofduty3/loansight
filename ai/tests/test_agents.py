@@ -669,3 +669,10 @@ def test_a_citation_excerpt_is_the_first_two_sentences_without_the_section_prefi
     )
     assert citation_excerpt("", "B3-5.3-02") is None
     assert len(citation_excerpt("x " * 500 + ".", "B3-5.3-02")) <= 400
+
+
+def test_a_citation_excerpt_skips_a_fragment_at_the_start_of_a_chunk():
+    text = "represent a higher credit risk. The greater the number of such incidences, the higher the credit risk."
+    assert citation_excerpt(text, "B3-5.3-02") == (
+        "The greater the number of such incidences, the higher the credit risk."
+    )
