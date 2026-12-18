@@ -1,6 +1,6 @@
 # Model and the payment-trouble list
 
-**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the confirmation (rule 0) ran on Dec 14 and confirmed the design, with `L43` as the model, now the default in `fit` and `retrain` (Sections 4.2.2 and 8, issue #23); the list as stored (`gold/watchlist`, `gold/list_movement`) and the fairness report are built (Section 6.2.1, [`evaluation.md`](evaluation.md#fairness), issue #24, Dec 14); the review queue is **planned** in the API (Section 6.3). The pipeline does not call the model yet (D7). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 5: 4 added `watchlist.rule_rank_in_tier`, 5 rule 0's `design_check` rows). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
+**Owner:** Dany · **Written in issues:** R1–R5 · **Status:** design changed on Dec 11, 2026: one list ordered by tier, with the rule or a model ordering each tier, and no hidden-risk list (Section 1). The rules, tiers and r2 order are built (Section 6.1); the model, its retraining, the champion check, the order check and scoring are built (Sections 6.2 and 7, issue #21, Dec 13); the confirmation (rule 0) ran on Dec 14 and confirmed the design, with `L43` as the model, now the default in `fit` and `retrain` (Sections 4.2.2 and 8, issue #23); the list as stored (`gold/watchlist`, `gold/list_movement`) and the fairness report are built (Section 6.2.1, [`evaluation.md`](evaluation.md#fairness), issue #24, Dec 14); the review queue is built in the API (`/review-queue`, issue P2, #130, Dec 14) and on the app's Review queues and Confirmed loans pages (U1, #118, Dec 14) (Section 6.3). The pipeline runs the risk steps, model included, in each `fannie_release` run and in `risk_backfill` (D7, #133, Dec 14; Section 9). The serving contract describes the one list: [`data.md`](data.md#serving-file), [`docs/api/openapi.yaml`](api/openapi.yaml) and `schemas.py` (`SCHEMA_VERSION` 9; each version's change is listed under [Serving pointers](data.md#serving-pointers)). Update it as built. "README" and "Finding" references point to the [proposal at the `proposal-submission` tag](https://github.com/codeofduty3/loansight/tree/proposal-submission).
 
 This version replaces the earlier draft, which had one watchlist, a training window that kept growing, a replay starting in December 2020, and eight open questions. Notebooks 07–09 settled those points; Section 10 records each decision.
 
@@ -28,7 +28,7 @@ Loans with a clean payment record are not listed.
 
 | Term | Definition |
 |---|---|
-| **Release and data-as-of month _t_** | Fannie Mae publishes quarterly. Each release has monthly records up to some month _t_ (the 2026 Q3 release runs through June 2026). In training and replay, the quarter-end month (March, June, September, December) stands in for a past release. |
+| **Release and data-as-of month _t_** | Fannie Mae publishes quarterly. Each release has monthly records up to some month _t_ (release `r-2026Q2` runs through June 2026). In training and replay, the quarter-end month (March, June, September, December) stands in for a past release. |
 | **Eligible loan** | Has a record in month _t_, has not exited (field 44 blank in _t_), and is **not in default** in _t_. |
 | **Default** | 90+ days delinquent (field 40 ≥ 3) in a month **not** in forbearance (field 102 ≠ `F`), **or** a default zero-balance code (field 44 ∈ 02, 03, 09, 15). Same definition as notebook 03. |
 | **Target `y`** (`default_next_12m`) | 1 if a default occurs in months _t_+1 to _t_+12, else 0. A loan that prepays inside the window without defaulting is 0. |
@@ -328,7 +328,9 @@ Source: [`risk/analysis/queue_v2_r2/`](../risk/analysis/queue_v2_r2/README.md); 
 | One rank within the list | `rank_in_tier` in the tier's order, and `rule_rank_in_tier` in every tier | A model-ordered tier's rule queue can't be rebuilt from the served data otherwise (R4, Dec 14) |
 | `list_movement` from list membership only | `to_status` tells `defaulted` from `exited` and `off_list` | The movement table shows where loans that left the list went |
 
-### 6.3 Review queue (planned)
+### 6.3 Review queue
+
+**Where it lives:** [`api/loansight_api/reviews.py`](../api/loansight_api/reviews.py) (`GET /review-queue`, reviews in the API's SQLite file; P2, #130) and the app's Review queues and Confirmed loans pages (U1, #118). The queue is not stored: the API builds it on each request from the serving file's `watchlist` and the reviews.
 
 In each tier, the **50 highest-ranked loans with no review yet**, in the tier's order at that release (lowest `watchlist.rank_in_tier`). An analyst confirms or dismisses each one; a reviewed loan leaves the queue and the next one takes its place. Confirmed loans are tracked on their own page with their tier, rank and probability at the time. A queue of 50 is the size the order check and rule 0 judge.
 
@@ -440,7 +442,9 @@ Correlated inputs split their weight (`orig_ltv` and `orig_cltv`; `has_co_borrow
 
 **Limits.** The sample is the one `L_trouble_v2` and r2 were chosen on; the confirmation on loans outside it is rule 0 (R4). The order check here judges 10 loans a tier, so a tier's order rests on few defaults.
 
-## 8. Evaluation and decision rules (planned)
+<a id="8-evaluation-and-decision-rules-planned"></a>
+
+## 8. Evaluation and decision rules
 
 Every comparison gives the model and the rule the **same number of loans** from the same tier and reports defaults among them per 100 loans, alongside the tier's own default rate (a random pick).
 
@@ -463,12 +467,12 @@ Every comparison gives the model and the rule the **same number of loans** from 
 
 ## 9. Pipeline and notebooks
 
-**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"): `build_snapshot` → `update_outcomes` → `dq_gold` → `rules_and_tiers` and `retrain_model` → `champion_check` → `score_trouble_loans` → `order_check` → `build_watchlist` → `fairness_report` → `export_serving`. Each task calls a function in `risk/loansight_risk/`, so the task names can be wired before the functions are finished. D7 wires them; the functions built so far:
+**Pipeline.** Each step above is an Airflow task in the `fannie_release` DAG (README Section 5.3, "Pipeline orchestration"), after silver on a detected release: `build_gold_auto` (the Spark gold job: snapshot, outcomes and `dq_gold`) → `record_gold_auto` → `rules_and_tiers` → `retrain_model` (the refit, the champion check and the order check in one task) → `score_trouble_loans` → `build_watchlist` → `fairness_report` → `export_serving`. `risk_backfill` runs the same risk steps over past releases, oldest first. Each risk task calls a function in `risk/loansight_risk/` through [`pipeline/src/loansight/risk_tasks.py`](../pipeline/src/loansight/risk_tasks.py) (D7, #133, Dec 14 2026):
 
 | Task | Function | Writes |
 |---|---|---|
 | `rules_and_tiers` | `rules.loan_flags` | `gold/loan_flags` |
-| `retrain_model`, `champion_check`, `order_check` | `retrain.retrain`: one call, because the three share the held-out release's rows and the models; then `Model.save` for the refit | `gold/model_registry` (one row), `models/{model_version}/model.json` |
+| `retrain_model` (the champion check and the order check run inside it) | `retrain.retrain`: one call, because the three share the held-out release's rows and the models; then `Model.save` for the refit | `gold/model_registry` (one row), `models/{model_version}/model.json` |
 | `score_trouble_loans` | `retrain.score_trouble_loans` with the model in use (`Model.load`) | `gold/loan_scores/release={R}` |
 | `build_watchlist` | `watchlist.build_watchlist` with `retrain.order_sources` for each tier's order, the release's `loan_scores` and the previous release's `watchlist`; then `watchlist.build_list_movement` | `gold/watchlist`, `gold/list_movement` |
 | `fairness_report` | `fairness.build_fairness_report` with `gold/hmda_context` bands ([`evaluation.md`](evaluation.md#fairness)), for R and again for the four releases before it: gold has just refreshed their `loan_outcomes`, so `precision`, `recall` and `actual_rate` fill in as each window completes (`risk_tasks.refresh_previous_fairness`; `risk_backfill` builds each release once, after gold is complete) | `gold/fairness_report` |
@@ -482,7 +486,7 @@ Every comparison gives the model and the rule the **same number of loans** from 
 | 07 | Simple payment rules and loan-detail rules, 2019–2021 |
 | 08 | Model vs rules, train 2019 → test 2021 (the unusual-period failure) |
 | 09 | Model vs rules, train 2021–2022 → test 2024; loans with clean payment records; risk points; calibration (the earlier two-list design) |
-| 10 (planned) | The confirmation (rule 0) and replay, March 2022 – June 2025, and the live June 2026 list |
+| 10 (not written) | Planned for the confirmation (rule 0) and the live June 2026 list. The confirmation ran as `design_check.replay` instead ([`risk/analysis/design_check_full/`](../risk/analysis/design_check_full/), R4, Dec 14 2026), and `risk_backfill` built the live list (Dec 15 2026) |
 
 ## 10. Decisions taken (formerly open questions)
 

@@ -1,0 +1,22 @@
+[LoanSight report](../../README.md) › [Contents](README.md) › 5.1 Data sources
+
+# 5.1 Data sources
+
+| # | Source | Access | Content | Why we need it | Volume |
+|---|---|---|---|---|---|
+| 1 | **Fannie Mae Single-Family Loan Performance Data** (primary dataset) | Developer Portal API: an OAuth client-credentials token, then one endpoint per acquisition quarter that returns a signed S3 link (links expire in about an hour, so each try asks for a fresh one). The `fannie_release` DAG checks for a new release daily. A drop folder stands in when there are no API credentials | One zip per acquisition quarter, 2019 Q1 to the newest: origination attributes and monthly performance, pipe-delimited, no header row, 114 fields per row | Everything the payment-trouble list, its tiers and the model use | Release `r-2026Q2`: 30 acquisition quarters (2019Q1 to 2026Q2), 16.7 GB of zips, 752,361,905 loan-month rows. The largest quarter, 2020Q4, is 1.9 GB zipped, 25.8 GB unzipped and 86.8 million rows. About 15 million loans in all (`loan_index`). Every release rewrites every quarter's file and adds a new one |
+| 2 | **HMDA** (CFPB Data Browser API) | CSV endpoint, one file per state and year, no key. The `hmda_bronze` DAG checks hourly for a revised year (2019–2025, `HMDA_YEARS`) or a newly published one, and downloads 4 files at a time | Loan application records, filtered to conventional loans at download, then to home-purchase and refinance applications with an outcome in silver, and summarized to metro × year in `gold/hmda_context` | The fairness check: Fannie Mae's files have no demographics, so HMDA is the only way to see whether the list falls more heavily on metros with more minority applicants or more applicants aged 62 or older | The 50 states and DC (`HMDA_STATES`) for 2019–2025. Not measured on its own: the whole `bronze/` prefix, Fannie Mae and HMDA together, was 57.5 GB on Dec 13, 2026 |
+| 3 | **Fannie Mae Selling Guide, Servicing Guide and loan performance glossary** (RAG corpus) | The guides' public web pages, downloaded again by `rag_refresh` each day. The glossary PDF is saved by hand, because its site answers scripts with HTTP 403 | Underwriting guidance for each model driver (credit score, DTI, LTV, mortgage insurance and others), servicing guidance for the tiers (delinquency, forbearance, workouts), and the file layout, one passage per field | Grounding for the Risk Explainer's explanations, cited by section or glossary field | 307 passages on 2026-12-12 (`corpus_version` `c7eecde6b767`): 94 from 11 Selling Guide sections, 90 from 8 Servicing Guide sections and 123 from the glossary's 118 fields |
+
+Economic indicators (FHFA house prices, BLS unemployment, FRED mortgage rates) were a stretch goal. They are not loaded, and the model does not use them ([model.md 4.6](../model.md#46-not-used-now-economic-features-stretch-goal)). Detail for each source: [data.md, Sources](../data.md#sources) and [agents.md, Guidance index](../agents.md#guidance-index-rag).
+
+**Why this is big data**
+
+- **Volume:** one Fannie Mae release holds 752,361,905 loan-month rows, and a single quarter is up to 25.8 GB unzipped. Turning them into one row per active loan per release (11,682,161 `loan_snapshots` rows for June 2026 alone) needs distributed compute. On the processing instance the silver load took 4 h 27 min for 30 quarters and the gold build 5 h 41 min for 30 releases (Dec 13, 2026, [backfill run report](../backfill-aws-report.md)).
+- **Variety:** headerless pipe-delimited files inside zips, JSON API responses, HMDA CSVs per state, HTML guide pages and a PDF glossary.
+- **Velocity:** Fannie Mae publishes quarterly and HMDA annually, with revisions. The pipeline checks Fannie Mae daily and HMDA hourly, and appends only the months that are new.
+- **Veracity:** the files have 114 fields while the glossary has 118 positions; the delinquency field reads `XX` in a loan's exit month; the forbearance field is blank in 2019 and early 2020; Fannie Mae withholds the borrower credit score for the newest acquisitions (in release `r-2026Q2`, missing for 100% of 2026Q2 loans and 38% of 2026Q1 loans); metro codes moved to the 2023 OMB delineations during 2025; and each release can restate past months. Each of these is handled and checked ([5.4](05-4-data-processing.md)).
+
+---
+
+← [4. Problem statement](04-problem-statement.md) · [Contents](README.md) · [5.2 Technology stack](05-2-technology-stack.md) →
