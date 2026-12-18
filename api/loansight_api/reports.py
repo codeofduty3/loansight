@@ -10,21 +10,12 @@ from __future__ import annotations
 from typing import Any
 
 from loansight_api.lists import GROUPS, LIST_FROM, records
-from loansight_api.models import (
-    FairnessReport,
-    FairnessRow,
-    MetroDenialRow,
-    MetroDenialsReport,
-    OutcomeStatus,
-    PortfolioRow,
-    PortfolioSummary,
-)
+from loansight_api.models import FairnessReport, FairnessRow, OutcomeStatus, PortfolioRow, PortfolioSummary
 from loansight_common.releases import parse_release
-from loansight_common.schemas import SCOPES, SERVING_TABLES, SIDES, TIERS
+from loansight_common.schemas import BANDS, SCOPES, SERVING_TABLES, TIERS
 
 PORTFOLIO = SERVING_TABLES["portfolio_summary"].name
 FAIRNESS = SERVING_TABLES["fairness_report"].name
-METRO = SERVING_TABLES["metro_denials"].name
 PERCENTILES = (0.5, 0.9, 0.99)  # pd_p50, pd_p90, pd_p99
 TOTALS = "All"  # PortfolioSummary.totals.group
 
@@ -134,21 +125,9 @@ def read_portfolio(
     return PortfolioSummary(release=release, totals=totals[0], groups=rows(portfolio_expr))
 
 
-def read_metro_denials(cur: Any, release: str) -> MetroDenialsReport:
-    """The release's ``metro_denials`` rows: one per HMDA metro, by code."""
-    found = records(
-        cur,
-        f"""SELECT hmda_year, msa, applications, denials, denial_rate, minority, minority_denials,
-                   minority_denial_rate, age62, age62_denials, age62_denial_rate
-            FROM {METRO} WHERE release_month = ? ORDER BY msa""",  # noqa: S608
-        [parse_release(release)],
-    )
-    return MetroDenialsReport(release=release, rows=[MetroDenialRow(**r) for r in found])
-
-
 def read_fairness(cur: Any, release: str, live_release: str, group_type: str) -> FairnessReport:
     """The release's ``fairness_report`` rows for one grouping: the list's rows, then the queues';
-    states in code order, HMDA groups above_median then at_or_below_median."""
+    states in code order, HMDA bands low, middle, high."""
     month = parse_release(release)
     found = records(
         cur,
@@ -159,7 +138,7 @@ def read_fairness(cur: Any, release: str, live_release: str, group_type: str) ->
     found.sort(
         key=lambda r: (
             SCOPES.index(r["scope"]),
-            SIDES.index(r["group_value"]) if r["group_value"] in SIDES else len(SIDES),
+            BANDS.index(r["group_value"]) if r["group_value"] in BANDS else len(BANDS),
             r["group_value"],
         )
     )

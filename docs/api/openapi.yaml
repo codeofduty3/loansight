@@ -414,23 +414,6 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/ReleaseNotFound'}
 
-  /fairness/metros:
-    get:
-      tags: [Portfolio and fairness]
-      operationId: fairnessMetros
-      summary: HMDA denial rates per metro for the release's HMDA year, with the counts behind them
-      description: Aggregates only. Metro codes are HMDA's 2023 codes; a code a release still uses from before the change is not mapped. Never joined to a loan.
-      parameters:
-        - $ref: '#/components/parameters/Release'
-      responses:
-        '200':
-          description: One row per metro (`metro_denials`), by code
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/MetroDenialsReport'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/ReleaseNotFound'}
-
   /releases:
     get:
       tags: [Releases and model]
@@ -1121,7 +1104,7 @@ components:
             properties:
               scope: {type: string, enum: [list, queue], description: '`list`: every payment-trouble loan; `queue`: the first 50 of each tier, before any review'}
               group_type: {type: string, enum: [state, hmda_minority, hmda_age62]}
-              group_value: {type: string, description: "State code for `state`; `above_median` or `at_or_below_median` for the HMDA groups: the metro's share against the median share of its HMDA year"}
+              group_value: {type: string, description: "State code for `state`; `low`, `middle` or `high` (thirds of metros) for the HMDA bands"}
               active_loans: {type: integer}
               flagged_loans: {type: integer}
               flag_rate: {type: number}
@@ -1130,27 +1113,6 @@ components:
               mean_pd: {type: [number, 'null']}
               actual_rate: {type: [number, 'null']}
               outcome_status: {$ref: '#/components/schemas/OutcomeStatus'}
-
-    MetroDenialsReport:
-      type: object
-      properties:
-        release: {$ref: '#/components/schemas/ReleaseMonth'}
-        rows:
-          type: array
-          items:
-            type: object
-            properties:
-              hmda_year: {type: integer}
-              msa: {type: string, description: HMDA metro code}
-              applications: {type: integer}
-              denials: {type: integer}
-              denial_rate: {type: number, description: denials / applications}
-              minority: {type: integer, description: Applications from minority applicants (of known race)}
-              minority_denials: {type: integer}
-              minority_denial_rate: {type: [number, 'null'], description: Null when the metro has no minority application}
-              age62: {type: integer, description: Applications from applicants 62 or older}
-              age62_denials: {type: integer}
-              age62_denial_rate: {type: [number, 'null'], description: Null when the metro has no application from an applicant 62 or older}
 
     Release:
       type: object

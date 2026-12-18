@@ -106,4 +106,4 @@ def test_fixture_has_hmda_bands_for_every_release(con):
     assert len(rows) == 6
     for release, _, lo, hi, bands in rows:
         assert lo == hi == years[release]
-        assert bands == 2  # above_median and at_or_below_median
+        assert bands == 3

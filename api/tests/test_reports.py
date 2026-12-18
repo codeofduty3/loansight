@@ -38,7 +38,7 @@ def _details(con) -> None:
     con.execute("UPDATE watchlist SET pd_calibrated = (10 * tier + rank_in_tier - 1) / 100")
     for release, status in (("2025-06", "complete"), ("2025-12", "so_far")):
         for scope in ("queue", "list"):
-            for value in ("above_median", "at_or_below_median"):
+            for value in ("high", "low", "middle"):
                 insert(
                     con,
                     "fairness_report",
@@ -63,25 +63,6 @@ def _details(con) -> None:
                     group_value=value,
                     outcome_status=status,
                 )
-
-    for release in ("2025-06", "2025-12"):
-        for msa, apps, denials, minority, mdenials in (("19100", 100, 20, 40, 12), ("17410", 50, 5, 0, 0)):
-            insert(
-                con,
-                "metro_denials",
-                release_month=parse_release(release),
-                hmda_year=2024,
-                msa=msa,
-                applications=apps,
-                denials=denials,
-                denial_rate=denials / apps,
-                minority=minority,
-                minority_denials=mdenials,
-                minority_denial_rate=mdenials / minority if minority else None,
-                age62=0,
-                age62_denials=0,
-                age62_denial_rate=None,
-            )
 
 
 @pytest.fixture
@@ -195,7 +176,7 @@ def test_fairness_rows_in_order(reports):
     body = reports.get("/fairness?release=2025-06").json()
     assert (body["release"], body["hmda_year"]) == ("2025-06", 2024)
     assert [(r["scope"], r["group_value"]) for r in body["rows"]] == [
-        (scope, value) for scope in ("list", "queue") for value in ("above_median", "at_or_below_median")
+        (scope, value) for scope in ("list", "queue") for value in ("low", "middle", "high")
     ]
     assert {(r["group_type"], r["precision"], r["outcome_status"]) for r in body["rows"]} == {
         ("hmda_minority", 0.5, "complete")
@@ -207,13 +188,3 @@ def test_fairness_rows_in_order(reports):
 def test_fairness_live_release_is_unknown(reports):
     rows = reports.get("/fairness").json()["rows"]
     assert {(r["precision"], r["outcome_status"]) for r in rows} == {(None, "unknown")}
-
-
-def test_metro_denials_by_release(reports):
-    body = reports.get("/fairness/metros?release=2025-06").json()
-    assert (body["release"], [r["msa"] for r in body["rows"]]) == ("2025-06", ["17410", "19100"])
-    by_metro = {r["msa"]: r for r in body["rows"]}
-    assert by_metro["19100"]["denial_rate"] == pytest.approx(0.2)
-    assert by_metro["19100"]["minority_denial_rate"] == pytest.approx(0.3)
-    assert by_metro["17410"]["minority_denial_rate"] is None  # no minority application
-    assert by_metro["19100"]["hmda_year"] == 2024

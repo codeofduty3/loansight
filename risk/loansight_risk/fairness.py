@@ -5,13 +5,12 @@
 - **Loans counted:** every active loan of the release (``gold.loan_snapshots``).
 - **Scope:** ``list``, the loans on the payment-trouble list; ``queue``, the first
   ``queue_size`` (50) of each tier by ``rank_in_tier``: the review queues before any review.
-- **Groups:** ``state`` (``property_state``); ``hmda_minority`` and ``hmda_age62``. For these, the
-  loan's metro is ``above_median`` when its share (minority applicants, or applicants 62+) is above
-  the median share of the year's metros, else ``at_or_below_median``. The shares come from
-  ``gold.hmda_context``. The HMDA year is the latest the bands table holds up to the year before the
-  release's year (:func:`hmda_year_for`), so a year HMDA hasn't published or ``hmda_bronze`` hasn't
-  loaded yet falls back to the one before, and each row records the year it used. A loan whose metro
-  has no share (``00000``, or a code HMDA doesn't use) is left out of the band groups, not of ``state``.
+- **Groups:** ``state`` (``property_state``); ``hmda_minority`` and ``hmda_age62``, the band
+  (``low``, ``middle``, ``high``: thirds of metros) of the loan's metro in ``gold.hmda_context``.
+  The HMDA year is the latest the bands table holds up to the year before the release's year
+  (:func:`hmda_year_for`), so a year HMDA hasn't published or ``hmda_bronze`` hasn't loaded yet
+  falls back to the one before, and each row records the year it used. A loan whose metro has no
+  band (``00000``, or a code HMDA doesn't use) is left out of the band groups, not of ``state``.
 - **Measures:** ``flag_rate`` = flagged / active; ``precision`` = flagged loans that defaulted
   within 12 months / flagged; ``recall`` = flagged defaults / the group's defaults; ``mean_pd`` and
   ``actual_rate`` of the flagged loans. ``actual_rate`` equals ``precision``; it is kept to sit
@@ -64,10 +63,9 @@ def fairness_report_sql(
 ) -> str:
     """SELECT of ``gold.fairness_report`` rows for ``releases``.
 
-    ``bands`` has ``msa``, ``hmda_year``, ``minority_share`` and ``age62_share``: ``gold.hmda_context``,
+    ``bands`` has ``msa``, ``hmda_year``, ``minority_band`` and ``age62_band``: ``gold.hmda_context``,
     plus a row for each old metro code a release still uses (Fannie Mae moved to the 2023 metro
-    codes in late 2025; docs/data.md, HMDA context). The median of each share is taken over the
-    ``bands`` rows of that HMDA year, so an old code's row counts as a metro too.
+    codes in late 2025; docs/data.md, HMDA context).
     """
     rel = ", ".join(f"DATE '{parse_release(r).isoformat()}'" for r in releases)
     return f"""
@@ -77,15 +75,9 @@ def fairness_report_sql(
                      WHERE hmda_year <= year(r.release_month) - {HMDA_LAG_YEARS}) AS hmda_year
             FROM (SELECT unnest([{rel}]) AS release_month) r
         ),
-        cuts AS (
-            SELECT hmda_year,
-                   median(minority_share) AS minority_median,
-                   median(age62_share) AS age62_median
-            FROM {bands} GROUP BY hmda_year
-        ),
         base AS (
             SELECT s.release_month, s.property_state, yr.hmda_year,
-                   b.minority_share, b.age62_share, c.minority_median, c.age62_median,
+                   b.minority_band, b.age62_band,
                    w.loan_id IS NOT NULL AS in_list,
                    coalesce(w.rank_in_tier <= {int(queue_size)}, false) AS in_queue,
                    w.pd_calibrated,
@@ -96,7 +88,6 @@ def fairness_report_sql(
             LEFT JOIN {watchlist} w USING (loan_id, release_month)
             JOIN yr USING (release_month)
             LEFT JOIN {bands} b ON b.msa = s.msa AND b.hmda_year = yr.hmda_year
-            LEFT JOIN cuts c ON c.hmda_year = yr.hmda_year
             WHERE s.release_month IN ({rel})
         ),
         grouped AS (
@@ -104,17 +95,13 @@ def fairness_report_sql(
                    NULL::BIGINT AS hmda_year, in_list, in_queue, pd_calibrated, defaulted, complete
             FROM base
             UNION ALL
-            SELECT release_month, 'hmda_minority',
-                   CASE WHEN minority_share > minority_median THEN 'above_median'
-                        ELSE 'at_or_below_median' END, hmda_year,
+            SELECT release_month, 'hmda_minority', minority_band, hmda_year,
                    in_list, in_queue, pd_calibrated, defaulted, complete
-            FROM base WHERE minority_share IS NOT NULL
+            FROM base WHERE minority_band IS NOT NULL
             UNION ALL
-            SELECT release_month, 'hmda_age62',
-                   CASE WHEN age62_share > age62_median THEN 'above_median'
-                        ELSE 'at_or_below_median' END, hmda_year,
+            SELECT release_month, 'hmda_age62', age62_band, hmda_year,
                    in_list, in_queue, pd_calibrated, defaulted, complete
-            FROM base WHERE age62_share IS NOT NULL
+            FROM base WHERE age62_band IS NOT NULL
         ),
         scoped AS (
             SELECT *, 'list' AS scope, in_list AS flagged FROM grouped
