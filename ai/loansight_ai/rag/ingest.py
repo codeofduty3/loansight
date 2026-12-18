@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 CHUNK_WORDS = 220
 OVERLAP_WORDS = 40
 USER_AGENT = "loansight-rag-ingest/0.1 (academic project)"
-TITLE_RE = re.compile(r"^(?P<id>[A-Z]-?\d[\w.\-]*),?\s+(?P<title>.*?)\s*(\((?P<date>\d{2}/\d{2}/\d{4})\))?$")
+TITLE_RE = re.compile(r"^(?P<id>[A-Z]\d[\w.\-]*),?\s+(?P<title>.*?)\s*(\((?P<date>\d{2}/\d{2}/\d{4})\))?$")
 # Glossary PDF: each page repeats the table header (ending in these words) and a footer with the edition date.
 GLOSSARY_HEADER_END = "Type Max Length"
 GLOSSARY_FOOTER_RE = re.compile(r"©\s*\d{4} Fannie Mae\s+Page \d+ of \d+\s+(?P<date>\d{1,2}/\d{1,2}/\d{4})")

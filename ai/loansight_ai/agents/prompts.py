@@ -241,7 +241,9 @@ RULES
    months"), never as a raw field name or "0 months ago". When the loan has drivers, also explain each in
    plain English: what the value is, whether it raises or lowers the probability, and the value's place
    among typical loans only if the input gives it. When its tier is ordered by the model (order_source
-   'model'), say its place in the tier comes from that probability, and give the probability.
+   'model'), say its place in the tier comes from that probability, and give the probability. Add guidance
+   context from passages only when relevant, and put the passage ids you used in citation_ids. Never cite
+   an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
@@ -250,34 +252,20 @@ RULES
    driver_explanations item, with its feature, written in your own words, as a person would explain it to
    an analyst. Each driver item states a fact that no other item states: never repeat the payment record,
    the rank, the tier or the probability that the narrative or another item already gives, and never repeat
-   a number from another item. The sentence covers the loan's value and what its weight does to the odds of
-   default. odds_change_pct is the change in those odds, in whole percent, against a loan at the model's
-   average for that feature: it raises the odds when it is positive, reduces them when negative, and leaves
-   them about unchanged when 0. Say that this is the model's estimate for this loan. Do not give the median,
-   the middle half, or where the value sits against other loans. Vary the wording from driver to driver, and
-   never open two sentences in one answer with the same words. Copy each number exactly as given; never
-   compute or round it yourself. Never say log-odds, contribution, odds_multiplier, or "times more likely".
-   Use only the numbers in that driver. If a cited passage for this driver says the opposite of the model's
-   direction, do not argue with it in the driver sentence; name it in caveats instead. A driver with a null
-   odds_change_pct gets its value only.
-6. Cite guidance wherever a passage is relevant, not only for the tier. Each passage has "for": the searches
-   that found it, "tier" or "driver:<feature>". Cite a passage in a driver's item only when its "for" names
-   that driver, and only when it bears on that driver's value. The "tier" item may cite any passage that
-   bears on the payment rules or the payment record behind the tier. Put every passage id you used in
-   citation_ids, and never cite an id that is not in the input. Leave citation_ids empty when no passage
-   bears on that item.
-7. Next step. When a passage cited in a driver's item says what the servicer must or may do about the
-   situation (outreach or contact with the borrower, an evaluation, a workout option, a forbearance step,
-   or a notice), put that step in the item's one sentence, in the passage's terms. Give no step that no
-   cited passage gives. An item with no such passage says only the value and its effect, as rule 5 does.
+   a number from another item. The sentence covers the loan's value; where it sits against the typical
+   value when typical is not null (position above_typical, below_typical or within_typical, with the median
+   and the middle half from p25 to p75); and what its weight does to the odds of default. odds_change_pct
+   is the change in those odds, in whole percent, against a loan at the model's average for that feature:
+   it raises the odds when it is positive, reduces them when negative, and leaves them about unchanged when
+   0. Vary the wording from driver to driver, and never open two sentences in one answer with the same
+   words. Copy each number exactly as given; never compute or round it yourself. Never say log-odds,
+   contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver. The typical
+   values describe the loans on the list at this release: never call them thresholds, limits or guideline
+   values. A driver with a null typical gets its value and odds change only.
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
-"citation_ids": ["..."]}], "caveats": "<one sentence per cited passage that says the opposite of a
-   driver's direction: name its section title as a markdown link [title](url), using that passage's
-   url exactly as given; write one sentence per guide section, even if several passages come from
-   it; say what the passage says and that the model's estimate differs; empty if none>",
-   "confidence": "low|medium|high"}."""
+"citation_ids": ["..."]}], "caveats": "<optional>", "confidence": "low|medium|high"}."""
 
 FLAG_FIELDS = (
     "release",
@@ -291,14 +279,6 @@ FLAG_FIELDS = (
 )
 
 
-def section_title(title: str) -> str:
-    """A guide passage title reads "Section - Subsection"; when both parts are the same, say it once."""
-    parts = [x.strip() for x in title.split(" - ")]
-    if len(parts) == 2 and parts[0] == parts[1]:
-        return parts[0]
-    return title
-
-
 def explain_user(
     loan: dict, flag: dict, drivers: list[dict], passages: list[dict], problems: list[str] | None = None
 ) -> str:
@@ -309,10 +289,8 @@ def explain_user(
         "passages": [
             {
                 "id": p["chunk_id"],
-                "for": p.get("for", []),
                 "section": p["section_id"],
-                "title": section_title(p["title"]),
-                "url": p.get("url", ""),
+                "title": p["title"],
                 "text": " ".join(p["text"].split()[:140]),
             }
             for p in passages

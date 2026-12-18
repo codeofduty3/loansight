@@ -27,9 +27,7 @@ from the pipeline's serving file; the agents never score or flag a loan. Every f
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
 import re
 from typing import Any, Literal, TypedDict
 
@@ -97,24 +95,13 @@ TIER_TOPICS: dict[int, tuple[list[str], str]] = {
 
 # Driver -> (retrieval topics, query phrase). Value-specific phrases for categorical drivers.
 DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
-    "months_delinquent_now": (["delinquency"], "determining imminent default and managing delinquencies"),
-    "worst_dq_12m": (["delinquency"], "delinquency history and imminent default"),
-    "late_months_12m": (["delinquency"], "payment history and delinquent months"),
-    "late_months_6m": (["delinquency"], "payment history and delinquent months"),
-    "cures_36m": (["delinquency", "workout"], "curing a delinquency and alternative workout options"),
-    "in_forbearance_now": (["forbearance", "workout"], "forbearance plan eligibility and workout options"),
-    "forb_months_12m": (["forbearance"], "forbearance plan duration and repayment after forbearance"),
-    "orig_interest_rate": (
-        ["orig_interest_rate"],
-        "adjustable-rate mortgage requirements and temporary interest rate buydowns",
+    "credit_score": (["credit_score"], "minimum credit score requirements"),
+    "dti": (["dti"], "maximum debt-to-income ratio requirements"),
+    "orig_ltv": (
+        ["ltv", "mortgage_insurance"],
+        "maximum loan-to-value ratio and mortgage insurance above 80% LTV",
     ),
-    "orig_loan_term": (["orig_loan_term"], "acceptable loan terms"),
-    "loan_age": (["loan_age"], "seasoned loans and age of the loan"),
-    "rate_change": (["rate_change"], "notifying the borrower of interest rate and payment changes"),
-    "months_since_last_late": (["delinquency"], "payment history and time since the last late payment"),
-    "num_borrowers": (["borrower"], "borrower eligibility requirements"),
-    "has_co_borrower": (["borrower"], "co-signer and non-occupant co-borrower requirements"),
-    "orig_upb": (["loan_limit"], "loan limits and maximum loan amount"),
+    "mi_pct": (["mortgage_insurance"], "mortgage insurance coverage requirements"),
     "loan_purpose": (
         ["cash_out", "loan_purpose"],
         {"C": "cash-out refinance eligibility requirements", "R": "limited cash-out refinance requirements"},
@@ -169,102 +156,12 @@ class AgentState(TypedDict, total=False):
     loan_id: str | None
     loan: dict | None
     flag: dict | None
-    passages: list[dict]  # each with "for": the searches that found it ("tier" or "driver:<feature>")
-    passage_sources: dict[str, list[str]]  # chunk_id -> the searches that found it
+    passages: list[dict]
     explanation: dict | None  # RiskExplanation fields: narrative, driver_explanations, caveats
     template: bool
     confidence: str | None  # the answering LLM's own grade; low sets needs_review (openapi.yaml)
     explain_problems: list[str]
     explain_rewrites: int
-
-
-# Guidance passages that describe a condition on the loan. A passage is kept only when the loan meets its
-# condition, so the model never cites a rule for a loan the rule does not cover.
-#   D2-3.2-01#0, #1: eligibility to START a forbearance plan; a loan already in forbearance is not a new case.
-#   D2-3.1-01#1: the workout options a mortgage insurer or guarantor makes available; the loan's mortgage
-#   insurance (mi_pct > 0) is the proxy for an insurer. Government guarantees are not in the serving data.
-PASSAGE_CONDITIONS = {
-    "D2-3.2-01#0": lambda loan: not loan.get("in_forbearance_now"),
-    "D2-3.2-01#1": lambda loan: not loan.get("in_forbearance_now"),
-    "D2-3.1-01#1": lambda loan: bool(loan.get("mi_pct")),
-}
-
-
-def _passage_applies(chunk_id: str, loan: dict) -> bool:
-    condition = PASSAGE_CONDITIONS.get(chunk_id)
-    return condition is None or condition(loan)
-
-
-_UP_WORDS = re.compile(r"\b(raises?|raised|increases?|increased|higher|rises?|risen)\b", re.I)
-_DOWN_WORDS = re.compile(r"\b(lowers?|lowered|reduces?|reduced|decreases?|decreased|falls?|fallen)\b", re.I)
-_ARGUES_WITH_GUIDE = re.compile(r"\balthough\b[^.;]*\b(guid\w*|passage|policy|guide)\b", re.I)
-
-
-def _direction_problems(driver_explanations: list, drivers: list[dict]) -> list[str]:
-    """A driver's sentence must say the odds move the way odds_change_pct does: up when it is positive,
-    down when negative. A sentence that argues with a guide passage belongs in caveats, not the driver."""
-    by_feature = {d["feature"]: d for d in drivers}
-    problems = []
-    for d in driver_explanations:
-        if d.feature == "tier":
-            continue
-        text = d.explanation or ""
-        if _ARGUES_WITH_GUIDE.search(text):
-            problems.append(f"{d.feature}: a guide disagreement belongs in caveats, not the driver sentence")
-        change = (by_feature.get(d.feature) or {}).get("odds_change_pct")
-        if not change:
-            continue
-        if change > 0 and _DOWN_WORDS.search(text):
-            problems.append(f"{d.feature}: says the odds go down, but odds_change_pct is {change}")
-        if change < 0 and _UP_WORDS.search(text):
-            problems.append(f"{d.feature}: says the odds go up, but odds_change_pct is {change}")
-    return problems
-
-
-_MD_LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
-
-
-def _caveat_problems(caveats: str | None, passage_urls: set[str]) -> list[str]:
-    """A caveat may link a guide section only to the url of a passage the model was given."""
-    links = _MD_LINK_URL.findall(caveats or "")
-    unknown = [u for u in links if u not in passage_urls]
-    repeated = sorted({u for u in links if links.count(u) > 1})
-    return [f"caveat links to a url not in the passages: {u}" for u in unknown] + [
-        f"caveat repeats a link; write one sentence per guide section: {u}" for u in repeated
-    ]
-
-
-def _citation_problems(driver_explanations: list, passage_sources: dict[str, list[str]]) -> list[str]:
-    """A driver's item may cite only a passage that the search for that driver returned. The tier item may
-    cite any passage the explanation retrieved. Stops a citation that is about another driver, or about
-    origination, from supporting a claim it does not bear on."""
-    problems = []
-    for d in driver_explanations:
-        if d.feature == "tier":
-            continue
-        for cid in d.citation_ids:
-            if f"driver:{d.feature}" not in passage_sources.get(cid, []):
-                problems.append(f"{d.feature} cites {cid}, which is not guidance for that driver")
-    return problems
-
-
-def _log_retrieval(state: AgentState, searches: list[tuple[str, list[str] | None]], sent: list[dict]) -> None:
-    """Dev aid, off unless LOANSIGHT_RETRIEVE_LOG names a file. Appends one JSON line per explanation: the
-    passages each search returned, labelled "tier" or "driver:<feature>", and the passages sent to the model.
-    Used to tell whether a citation came from the tier's search or a driver's."""
-    path = os.environ.get("LOANSIGHT_RETRIEVE_LOG")
-    if not path:
-        return
-    flag = state["flag"]
-    line = {
-        "loan_id": state.get("loan_id"),
-        "tier": flag.get("tier"),
-        "rank_in_tier": flag.get("rank_in_tier"),
-        "searches": [{"source": source, "ids": ids} for source, ids in searches],
-        "sent": [c["chunk_id"] for c in sent],
-    }
-    with open(path, "a") as f:
-        f.write(json.dumps(line) + "\n")
 
 
 def _warn(state: AgentState, msg: str) -> list[str]:
@@ -619,10 +516,9 @@ class LoanSightAgents:
 
     async def retrieve(self, state: AgentState) -> AgentState:
         drivers = state["flag"]["drivers"][:4]
-        calls, sources = [], []
+        calls = []
         if tier := TIER_TOPICS.get(state["flag"]["tier"]):
             topics, phrase = tier
-            sources.append("tier")
             calls.append(
                 self.data.call(
                     "search_guidance", query=phrase, k=3, topics=topics, trace_id=state["trace_id"]
@@ -636,7 +532,6 @@ class LoanSightAgents:
             if isinstance(phrase, dict):
                 phrase = phrase.get(str(d.get("value")))
             if phrase:
-                sources.append(f"driver:{d['feature']}")
                 calls.append(
                     self.data.call(
                         "search_guidance", query=phrase, k=2, topics=topics, trace_id=state["trace_id"]
@@ -646,38 +541,24 @@ class LoanSightAgents:
             return {"next": "explain", "passages": []}
         results = await asyncio.gather(*calls)
         passages, seen, warnings = [], set(), state.get("warnings", [])
-        found: dict[str, list[str]] = {}  # chunk_id -> the searches that returned it
-        searches = []
-        for source, r in zip(sources, results, strict=True):
+        for r in results:
             if not r.get("ok"):
-                searches.append((source, None))
                 warnings = [
                     *warnings,
                     f"guidance retrieval unavailable ({r.get('error_code')}); explanation has no citations",
                 ]
                 continue
-            searches.append((source, [c["chunk_id"] for c in r["chunks"]]))
             for c in r["chunks"]:
-                if not _passage_applies(c["chunk_id"], state.get("loan") or {}):
-                    continue
-                found.setdefault(c["chunk_id"], []).append(source)
                 if c["chunk_id"] not in seen:
                     seen.add(c["chunk_id"])
                     passages.append(c)
-        passages = [{**c, "for": found[c["chunk_id"]]} for c in passages[:6]]
-        _log_retrieval(state, searches, passages)
-        return {
-            "next": "explain",
-            "passages": passages,
-            "passage_sources": {p["chunk_id"]: p["for"] for p in passages},
-            "warnings": list(dict.fromkeys(warnings)),
-        }
+        return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
 
     async def explain_node(self, state: AgentState) -> AgentState:
         fl = state["flag"]
         try:
             ex = await self.llm.complete_json(
-                "llm-large",
+                "llm-small",
                 prompts.EXPLAIN_SYSTEM,
                 prompts.explain_user(
                     state["facts"],
@@ -710,13 +591,7 @@ class LoanSightAgents:
         ]
         cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
-        problems = [
-            *chk.problems,
-            *_multi_sentence_problems(ex.driver_explanations),
-            *_citation_problems(ex.driver_explanations, state.get("passage_sources", {})),
-            *_direction_problems(ex.driver_explanations, fl["drivers"]),
-            *_caveat_problems(ex.caveats, {p.get("url", "") for p in passages}),
-        ]
+        problems = [*chk.problems, *_multi_sentence_problems(ex.driver_explanations)]
         if not problems:
             return {
                 "next": END,
@@ -752,9 +627,7 @@ class LoanSightAgents:
                 f"{_pct(fl['pd_calibrated'])}."
             )
             for i, d in enumerate(fl["drivers"][:3]):
-                drivers.append(
-                    {"feature": d["feature"], "explanation": _driver_sentence(i, d), "citation_ids": []}
-                )
+                drivers.append({"feature": d["feature"], "explanation": _driver_sentence(i, d)})
         return {
             "next": END,
             "status": "fallback",
@@ -921,56 +794,18 @@ def _driver_sentence(rank: int, d: dict) -> str:
     return f"{sentence} {d['note']}" if d.get("note") else sentence
 
 
-EXCERPT_MAX = 400
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-_REPEATED_LABEL = re.compile(r"\b([A-Za-z0-9][^.!?;]{4,120}?)\s+\1(?=\s|[.,;]|$)")
-
-
-def citation_excerpt(text: str | None, section_id: str, used: set[str] | None = None) -> str | None:
-    """Up to two complete sentences of a passage, in the guide's words. Never cut mid-sentence: if the
-    next sentence would go over EXCERPT_MAX, the excerpt stops before it. A passage text starts with its
-    section id and title ("B3-5.3-02 Payment History - Payment History: The ..."), which is dropped; a
-    chunk that starts mid-sentence loses its first fragment; a sentence already in ``used`` (shown for
-    another citation in the same answer) is skipped; repeated link labels are collapsed."""
-    body = (text or "").strip()
-    if body.startswith(section_id) and ": " in body:
-        body = body.split(": ", 1)[1]
-    if body[:1].islower() and ". " in body:
-        body = body.split(". ", 1)[1]
-    body = _REPEATED_LABEL.sub(r"\1", body)
-    skip = used or set()
-    sentences = [
-        x.strip() for x in _SENTENCE_END.split(body) if x.strip()[-1:] in ".!?" and x.strip() not in skip
-    ]
-    out: list[str] = []
-    for sentence in sentences[:2]:
-        candidate = " ".join([*out, sentence])
-        if len(candidate) > EXCERPT_MAX:
-            break
-        out.append(sentence)
-    return " ".join(out) or None
-
-
 def citations(state: AgentState) -> list[Citation]:
     """The retrieved passages the explanation cites, in retrieval order."""
     cited = {c for d in state["explanation"]["driver_explanations"] for c in d.get("citation_ids", [])}
-    shown: set[str] = set()  # sentences already shown in this answer, so two citations do not repeat one
-    out = []
-    for p in state.get("passages", []):
-        if p["chunk_id"] not in cited:
-            continue
-        excerpt = citation_excerpt(p.get("text"), p["section_id"], shown)
-        if excerpt:
-            shown.update(_SENTENCE_END.split(excerpt))
-        out.append(
-            Citation(
-                chunk_id=p["chunk_id"],
-                doc=p["doc"],
-                section_id=p["section_id"],
-                title=p["title"],
-                url=p["url"],
-                page=p.get("page"),
-                excerpt=excerpt,
-            )
+    return [
+        Citation(
+            chunk_id=p["chunk_id"],
+            doc=p["doc"],
+            section_id=p["section_id"],
+            title=p["title"],
+            url=p["url"],
+            page=p.get("page"),
         )
-    return out
+        for p in state.get("passages", [])
+        if p["chunk_id"] in cited
+    ]
