@@ -650,3 +650,11 @@ def test_a_caveat_links_only_to_passage_urls():
     assert _caveat_problems(ok, urls) == []
     assert _caveat_problems(bad, urls) != []
     assert _caveat_problems(None, urls) == []
+
+
+def test_a_caveat_names_a_section_once_and_links_it_once():
+    assert prompts.section_title("Payment History - Payment History") == "Payment History"
+    assert prompts.section_title("Forbearance Plan - Determining Eligibility") == "Forbearance Plan - Determining Eligibility"
+    url = "https://example.test/guide/b3-5-3-02"
+    twice = f"[Payment History]({url}) says a. [Payment History]({url}) says b."
+    assert _caveat_problems(twice, {url}) != []

@@ -226,8 +226,12 @@ _MD_LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 
 def _caveat_problems(caveats: str | None, passage_urls: set[str]) -> list[str]:
     """A caveat may link a guide section only to the url of a passage the model was given."""
-    unknown = [u for u in _MD_LINK_URL.findall(caveats or "") if u not in passage_urls]
-    return [f"caveat links to a url not in the passages: {u}" for u in unknown]
+    links = _MD_LINK_URL.findall(caveats or "")
+    unknown = [u for u in links if u not in passage_urls]
+    repeated = sorted({u for u in links if links.count(u) > 1})
+    return [f"caveat links to a url not in the passages: {u}" for u in unknown] + [
+        f"caveat repeats a link; write one sentence per guide section: {u}" for u in repeated
+    ]
 
 
 def _citation_problems(driver_explanations: list, passage_sources: dict[str, list[str]]) -> list[str]:

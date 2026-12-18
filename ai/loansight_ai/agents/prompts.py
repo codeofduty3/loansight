@@ -273,7 +273,7 @@ RULES
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
-"citation_ids": ["..."]}], "caveats": "<one sentence per cited passage that says the opposite of a driver's direction: name its section title as a markdown link [title](url), using that passage's url exactly as given; say what the passage says and that the model's estimate differs; empty if none>", "confidence": "low|medium|high"}."""
+"citation_ids": ["..."]}], "caveats": "<one sentence per cited passage that says the opposite of a driver's direction: name its section title as a markdown link [title](url), using that passage's url exactly as given; write one sentence per guide section, even if several passages come from it; say what the passage says and that the model's estimate differs; empty if none>", "confidence": "low|medium|high"}."""
 
 FLAG_FIELDS = (
     "release",
@@ -285,6 +285,14 @@ FLAG_FIELDS = (
     "tier_reason",
     "pd_calibrated",
 )
+
+
+def section_title(title: str) -> str:
+    """A guide passage title reads "Section - Subsection"; when both parts are the same, say it once."""
+    parts = [x.strip() for x in title.split(" - ")]
+    if len(parts) == 2 and parts[0] == parts[1]:
+        return parts[0]
+    return title
 
 
 def explain_user(
@@ -299,7 +307,7 @@ def explain_user(
                 "id": p["chunk_id"],
                 "for": p.get("for", []),
                 "section": p["section_id"],
-                "title": p["title"],
+                "title": section_title(p["title"]),
                 "url": p.get("url", ""),
                 "text": " ".join(p["text"].split()[:140]),
             }
