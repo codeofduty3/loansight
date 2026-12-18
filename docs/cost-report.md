@@ -1,6 +1,6 @@
 # Token and cost report
 
-**Owner:** Kahan · **Written in issues:** A1, Z1 · **Status:** written (Z1, 2026-12-18) from the `llm_calls` log of the evaluation runs, 2026-12-15 to 2026-12-18; staging and production call totals and the AWS bill are not in it (see [AWS costs](#aws-costs))
+**Owner:** Kahan · **Written in issues:** A1, Z1 · **Status:** written (Z1, 2026-12-18) from the `llm_calls` log of the evaluation runs, 2026-12-15 to 2026-12-18; staging and production call totals are not in it; the AWS billed total for Dec 1–18 is added from Cost Explorer (see [AWS costs](#aws-costs))
 
 Tokens and money spent: LLM calls by agent and model, caching, and AWS costs.
 
