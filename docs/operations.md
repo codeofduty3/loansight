@@ -1,6 +1,6 @@
 # Operations
 
-**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, first complete run Dec 15 2026 with its durations); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle, then on Dec 15 2026 with the first real serving file loaded, and DuckDB's memory capped in the API); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
+**Owner:** Dany, Julio · **Written in issues:** D5, D7, I1–I4, P2 · **Status:** Backfill as built (D5), with timings from the dev stack and the processing instance; processing instance written (D2 numbers, with Spark memory, serving-file size and lookup times from the measured runs added to Sizing on Dec 18 2026; first run on AWS, start, connect, settings, logs and disk from I1, rewritten as one list per task on Dec 13 2026; daily schedule and Airflow task logs from I2); a new release, rerunning a failed task and the backfill's risk steps as built (D7, Dec 14 2026: `daily_run`, then gold, the risk tasks and `export_serving` chained after silver; `risk_backfill` for the replay, first complete run Dec 15 2026 with its durations); the backfill runs from one trigger of `fannie_backfill` (D7, Dec 14 2026; tested on a local Airflow 3.1.7 with a stub `fannie_release`, not yet run on AWS); environments, deploy, rollback and secrets as built (I3, Dec 13 2026), with the Streamlit app moved onto the API instance (I4, Dec 14 2026; memory measured on the instance for staging only, idle, then on Dec 15 2026 with the first real serving file loaded, and DuckDB's memory capped in the API); backups and restore as built (P2, Dec 14 2026; tested with an in-memory S3, not yet on the instance); the other sections are filled in as their issues land
 
 How to run LoanSight: deploys, a new release, the backfill, rollback, secrets and costs.
 
@@ -459,14 +459,26 @@ the live API, MinIO standing in for S3 on a local machine):**
 - The live API's quarter endpoints expose no version field, so a release is identified by
   the newest acquisition quarter it offers (label `r-{yyyyQq}`); a new release is detected
   when a new quarter appears.
-- r6i.2xlarge stands, with the margin above; the disk is 150 GB gp3 (see As built below). Spark memory, the serving-file
-  size (5 GB limit) and loan lookup time are measured when D3/D4/D7 build those steps;
-  the numbers land here and in issue #14.
+- r6i.2xlarge stands, with the margin above; the disk is 150 GB gp3 (see As built below).
+  Measured since:
+  - **Spark memory:** with a 48 GB worker and 20 GB executors (Parameter Store
+    `/loansight/pipeline/SPARK_*`), every silver quarter passed first time, two at a time, and
+    gold's narrowed cache held 4.27 GB in memory with nothing spilled (Dec 13 and 14 2026,
+    [backfill run report](backfill-aws-report.md)).
+  - **Serving file (5 GB limit):** 1.52 GB for 18 releases (2022-03 to 2026-06), written by
+    `risk-backfill-4` on Dec 15 2026, growing about 85 MB a release
+    ([data.md: Serving file](data.md#serving-file)).
+  - **Loan lookup:** a loan on the list p50 9 ms, p95 10 ms from the serving file (S2 fixture,
+    laptop, Dec 15 2026); a loan off the list 1.6–2.6 s, read from gold and silver in S3
+    (7 loans, laptop, Dec 14 2026). Neither is measured on the API instance yet
+    ([api/README.md](../api/README.md)).
 - **As built (I1, Dec 12 2026):** the disk starts at 150 GB, not 200, because a disk can grow
   but never shrink. Estimated peak is about 75 GB before Spark's temporary files: the OS and
   image (about 8 GB), all 30 zips while silver runs (16.7 GB) and the two largest quarters
-  unzipped (about 50 GB). Spark's temporary files aren't measured yet; grow the disk as below
-  if a run comes close to filling it (`df -h /` on the instance).
+  unzipped (about 50 GB). Measured since: 71 GB of 145 GB used at 04:25 UTC, during the
+  Dec 13 2026 silver load, and gold's shuffle writes about 6 GB to the disk (Dec 14 2026;
+  [backfill run report](backfill-aws-report.md)). Grow the disk as below if a run comes close
+  to filling it (`df -h /` on the instance).
 
 ## Backfill
 
@@ -482,7 +494,9 @@ Since Dec 14 2026 one trigger of
 one `fannie_release` run after another, then `risk_backfill`, and stops the
 instance at the end.
 The two runs timed below were triggered by hand, one run at a time, before
-that DAG existed; `fannie_backfill` has not run on AWS yet.
+that DAG existed; `fannie_backfill` has not run on AWS yet. On AWS, steps 1 and 2 ran by hand on
+Dec 13 2026 ([run report](backfill-aws-report.md)), and steps 3 and 4 as a `risk_backfill`
+run triggered by hand, `risk-backfill-4`, on Dec 15 2026 ([below](#steps-3-and-4-the-risk-tables-and-the-serving-file)).
 Release r-2026Q2 has been backfilled twice: on the dev stack (Dec 10–11
 2026: Docker on WSL2, 12 GB RAM, MinIO standing in for S3) and on the
 processing instance (Dec 13 2026: r6i.2xlarge, 8 vCPU, 64 GB, S3, Spark
@@ -550,7 +564,7 @@ at the 2026-06 times, plus the export.
    PYTHONPATH=pipeline/src:common:risk python scripts/rehearse_risk.py run --fresh
    ```
 
-   Use a Python with `pipeline/requirements.txt` installed under the image's Airflow constraints (the image's package versions). On Dec 15 2026 the sample was 107 files, 132 MB. The 18 releases took about 14 minutes and the export 27 s. To check the API against the result, point `LOANSIGHT_SERVING_POINTER` at `s3://damg7245-codeofduty3/loansight/_rehearsal/serving/current.json`.
+   Use a Python with `pipeline/requirements.txt` installed under the image's Airflow constraints (the image's package versions). On Dec 15 2026 the sample was 107 files, 132 MB. The 18 releases took about 14 minutes and the export 27 s. To check the API against the result, point `LOANSIGHT_SERVING_POINTER` at `s3://damg7245-codeofduty3/loansight/_rehearsal/serving/staging.json` (`export_serving` writes that pointer, [`risk_tasks.py`](../pipeline/src/loansight/risk_tasks.py)).
 
 1. **Instance.** By hand only (a `fannie_backfill` run does this for you). With `af` set up ([First run on AWS](#first-run-on-aws), step 9):
 
@@ -806,7 +820,7 @@ A merge deploys its environment with no manual steps: the [`Deploy`](../.github/
 
 1. **GitHub.** Merge the PR into `staging`, or the release PR into `main`.
 2. **GitHub.** For `main`: open the `Deploy` run and approve the `production` deployment (**Review deployments**).
-3. **Check.** The `Deploy` run is green. Its summary shows the image tag and the `/health` answer: `ok`, or `degraded` when S3, SQLite or the LLM keys have a problem. A warning that the API is `down` means it runs but has no serving file in S3 yet: the deploy worked, and the API serves data once the pipeline's `export_serving` writes `serving/current.json`. From a laptop:
+3. **Check.** The `Deploy` run is green. Its summary shows the image tag and the `/health` answer: `ok`, or `degraded` when S3, SQLite or the LLM keys have a problem. A warning that the API is `down` means it runs but has no serving file in S3 yet: the deploy worked, and the API serves data once its pointer exists: `export_serving` writes staging's `serving/staging.json`, and `promote_serving` writes production's `serving/production.json`. From a laptop:
 
    ```bash
    curl -s https://staging-api.98-91-144-139.sslip.io/health
@@ -1047,8 +1061,13 @@ How it works:
 
 ## Costs
 
-_TODO (Z1, #43): A short summary of what LoanSight costs to run; details in [cost-report.md](cost-report.md). Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
+What LoanSight costs to run, from measured runs at list prices; the detail is in the [token and cost report](cost-report.md). Cost Explorer was not read (the report's author has no `ce:GetCostAndUsage` permission), so there is no billed AWS total here.
 
 | Item | Cost ($) | Period | Source |
 |---|---|---|---|
-| _[AWS total]_ | _[58.40]_ | _[2026-12-01 to 2026-12-14]_ | _[Cost Explorer]_ |
+| A full backfill on the processing instance (r6i.2xlarge) | About 7.70 | One run: 15.2 instance-hours, 2026-12-13 | [Backfill run report](backfill-aws-report.md) |
+| The processing instance's 150 GB gp3 disk | About 12 | A month | [Backfill run report](backfill-aws-report.md) |
+| S3, about 71 GB | About 1.60 | A month, measured 2026-12-13 | [Backfill run report](backfill-aws-report.md) |
+| An answered `/ask` on OpenAI | 0.0075 | A request, 2026-12-16 | [Cost per request type](cost-report.md#cost-per-request-type) |
+| An `/explain` on `gpt-6-luna` | 0.0013 | A request, 2026-12-18 (not measured on `gpt-6.1-sol`) | [Cost per request type](cost-report.md#cost-per-request-type) |
+| Budget alert | 60 | A month; email at 80% ($48) | [`infra/budget.tf`](../infra/budget.tf) |
