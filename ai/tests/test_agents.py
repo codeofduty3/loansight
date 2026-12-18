@@ -668,7 +668,9 @@ def test_a_citation_excerpt_is_the_first_two_sentences_without_the_section_prefi
         "The servicer must review the borrower's payment record. Late payments are considered in context."
     )
     assert citation_excerpt("", "B3-5.3-02") is None
-    assert len(citation_excerpt("x " * 500 + ".", "B3-5.3-02")) <= 400
+    long_words = " ".join(f"Word{i}" for i in range(120))  # over the limit, no repeats to collapse
+    long_first = f"B3-5.3-02 Payment History - Payment History: {long_words}. Short one."
+    assert citation_excerpt(long_first, "B3-5.3-02") is None  # never a cut-off sentence
 
 
 def test_a_citation_excerpt_skips_a_fragment_at_the_start_of_a_chunk():
@@ -681,3 +683,17 @@ def test_a_citation_excerpt_skips_a_fragment_at_the_start_of_a_chunk():
 def test_a_citation_excerpt_drops_a_cut_off_tail():
     text = "B3-5.3-02 Payment History - Payment History: The greater the risk. For information"
     assert citation_excerpt(text, "B3-5.3-02") == "The greater the risk."
+
+
+def test_two_citations_in_one_answer_do_not_repeat_a_sentence():
+    shown: set[str] = set()
+    first = citation_excerpt("S1 Title: First point. Second point. Third point.", "S1", shown)
+    shown.update(re.split(r"(?<=[.!?])\s+", first) if first else [])
+    second = citation_excerpt("S1 Title: First point. Second point. Third point.", "S1", shown)
+    assert first == "First point. Second point."
+    assert second == "Third point."
+
+
+def test_a_repeated_link_label_is_shown_once():
+    text = "D2 Title: The servicer must see the F-2-02, Incentive Fees F-2-02, Incentive Fees for information."
+    assert citation_excerpt(text, "D2") == "The servicer must see the F-2-02, Incentive Fees for information."

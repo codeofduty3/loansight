@@ -919,35 +919,54 @@ def _driver_sentence(rank: int, d: dict) -> str:
     return f"{sentence} {d['note']}" if d.get("note") else sentence
 
 
-def citation_excerpt(text: str | None, section_id: str) -> str | None:
-    """The first two sentences of a passage, in the guide's words. A passage text starts with its section
-    id and title ("B3-5.3-02 Payment History - Payment History: The ..."); that prefix is dropped."""
+EXCERPT_MAX = 400
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_REPEATED_LABEL = re.compile(r"\b([A-Za-z0-9][^.!?;]{4,120}?)\s+\1(?=\s|[.,;]|$)")
+
+
+def citation_excerpt(text: str | None, section_id: str, used: set[str] | None = None) -> str | None:
+    """Up to two complete sentences of a passage, in the guide's words. Never cut mid-sentence: if the
+    next sentence would go over EXCERPT_MAX, the excerpt stops before it. A passage text starts with its
+    section id and title ("B3-5.3-02 Payment History - Payment History: The ..."), which is dropped; a
+    chunk that starts mid-sentence loses its first fragment; a sentence already in ``used`` (shown for
+    another citation in the same answer) is skipped; repeated link labels are collapsed."""
     body = (text or "").strip()
     if body.startswith(section_id) and ": " in body:
         body = body.split(": ", 1)[1]
-    if body[:1].islower() and ". " in body:  # the chunk starts mid-sentence: drop the fragment
+    if body[:1].islower() and ". " in body:
         body = body.split(". ", 1)[1]
-    sentences = re.split(r"(?<=[.!?])\s+", body)
-    complete = [x for x in sentences if x[-1:] in ".!?"]  # a cut-off tail is not a sentence
-    out = " ".join((complete or sentences)[:2]).strip()
-    if not out:
-        return None
-    return out if len(out) <= 400 else out[:397].rstrip() + "..."
+    body = _REPEATED_LABEL.sub(r"\1", body)
+    skip = used or set()
+    sentences = [x.strip() for x in _SENTENCE_END.split(body) if x.strip()[-1:] in ".!?" and x.strip() not in skip]
+    out: list[str] = []
+    for sentence in sentences[:2]:
+        candidate = " ".join([*out, sentence])
+        if len(candidate) > EXCERPT_MAX:
+            break
+        out.append(sentence)
+    return " ".join(out) or None
 
 
 def citations(state: AgentState) -> list[Citation]:
     """The retrieved passages the explanation cites, in retrieval order."""
     cited = {c for d in state["explanation"]["driver_explanations"] for c in d.get("citation_ids", [])}
-    return [
-        Citation(
-            chunk_id=p["chunk_id"],
-            doc=p["doc"],
-            section_id=p["section_id"],
-            title=p["title"],
-            url=p["url"],
-            page=p.get("page"),
-            excerpt=citation_excerpt(p.get("text"), p["section_id"]),
+    shown: set[str] = set()  # sentences already shown in this answer, so two citations do not repeat one
+    out = []
+    for p in state.get("passages", []):
+        if p["chunk_id"] not in cited:
+            continue
+        excerpt = citation_excerpt(p.get("text"), p["section_id"], shown)
+        if excerpt:
+            shown.update(_SENTENCE_END.split(excerpt))
+        out.append(
+            Citation(
+                chunk_id=p["chunk_id"],
+                doc=p["doc"],
+                section_id=p["section_id"],
+                title=p["title"],
+                url=p["url"],
+                page=p.get("page"),
+                excerpt=excerpt,
+            )
         )
-        for p in state.get("passages", [])
-        if p["chunk_id"] in cited
-    ]
+    return out
