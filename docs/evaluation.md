@@ -23,18 +23,68 @@ Each section has the same parts: the question, what we did, the result, what cha
 
 Not finished: a few KPIs are not measured yet. They are listed in the [KPI table](#kpis).
 
-## Words used on this page
+## Terms used on this page
 
-- **Default:** a loan that stops being paid (90 or more days late) or ends in a loss.
+**Loans and the list**
+
+- **Loan:** one mortgage in Fannie Mae's public data.
+- **Default:** the loan stops being paid (90 or more days late) or ends in a loss.
+- **Forbearance:** an arrangement with the loan's servicer (the company that collects payments) that lets the borrower pause or reduce payments for a time.
+- **Payment-trouble loan:** a loan that is late now, was late in the last 12 months, or was in forbearance now or in the last 6 months. Only these loans go on the list.
+- **Tier:** the list's severity group, from 1 to 4. Tier 1 is 60 or more days late, tier 2 is 30 days late, tier 3 is in forbearance, and tier 4 is current but was late in the last 12 months.
+- **Outcome:** what happened to a loan in the 12 months after a release, for example whether it defaulted.
 - **Release:** one quarterly data file from Fannie Mae. Each release has 12 months of outcomes after it.
-- **Held-out release:** a release kept back from training, so it can test the model.
+- **Review queue:** the first 50 loans in each tier, in the order used. Analysts review these first.
+- **Order within a tier:** how the loans in a tier are sorted. There are two options:
+  - **The rule order (`r2`):** a fixed sort chosen before the tests. Each tier is sorted by the signals that separate risk best in that tier, for example months behind in tier 1.
+  - **The model order:** sorted by the model's predicted chance of default, highest first.
+- **Order check:** for each tier, on each release, we compare the model order and the rule order on the held-out release. Whichever puts more defaults in the first 50 is used for that tier.
+- **Pipeline:** the scheduled job that loads each new release, checks it, and builds the list.
+- **Backfill:** loading many past releases at once.
+- **Gold:** the final, cleaned data layer that the list and the app read from.
+
+**The model**
+
+- **Input:** a piece of data the model uses to make its prediction, such as months behind or credit score.
+- **Development sample (the 20% sample):** a 20% sample of loans from 2019 to 2024, used to build and tune the model and the rule. Results on it are not a fair test, because it was used to choose them.
+- **Held-out release:** a release kept back from training, used to test the model.
+- **Walk-forward retraining:** for each release, the model is retrained using only the data that came before it, as it would have been in live use.
+- **`L_trouble_v2`:** the model for payment-trouble loans. It uses the full set of its inputs.
+- **`L43`:** the model we chose. It is `L_trouble_v2` with only 43 of its inputs. A stability test kept each input that a lasso fit (a method that keeps only the most useful inputs) selected in at least 80% of 50 random halves of the development sample.
 - **Calibration:** whether the predicted chance matches what happened. If the model says 10%, about 10 in 100 such loans should default.
+- **Platt scaling:** a standard way to adjust predicted chances with a simple curve, fitted to past predictions and outcomes, so they match what happened.
 - **Brier score:** the average error of the predicted chances. Lower is better.
 - **Precision:** of the loans we flagged, the share that defaulted.
 - **Recall:** of the loans that defaulted, the share we flagged.
-- **p95:** 95 out of 100 requests were this fast or faster.
+- **Flag rate:** the share of loans in a group that the list flags.
+- **95% range:** a range from resampling the loans. If the same test were repeated many times, about 95 of 100 ranges would contain the true value.
+- **Rule 0:** the test, fixed before the run, that decides the design. The design is kept if the per-tier choice holds more defaults in the first 50s than the rule order does, with the 95% range above zero, on loans outside the development sample.
+- **Risk-points score:** a simple score that adds points for risk signals. It is the baseline the dropped hidden-risk list was compared with.
+
+**The AI agents and their tests**
+
+- **Portfolio Analyst:** the AI agent that answers questions about the data. Its web address is `/ask`.
+- **Risk Explainer:** the AI agent that writes a plain-language explanation for one loan. Its web address is `/explain`.
+- **Endpoint:** a web address the app or another program calls, for example `/watchlist` returns the list.
+- **LLM (large language model):** the AI model that writes the answers.
+- **Provider:** the company that runs the model: OpenAI, Anthropic (Claude), Google (Gemini), Groq, or OpenRouter.
+- **Fallback:** a backup provider used if the main one fails.
+- **Routing:** deciding which kind of question was asked and which step should answer it.
+- **Token:** the unit an LLM reads and writes, roughly a word. Cost and output limits are set in tokens.
+- **SQL:** the database query language. The Portfolio Analyst writes SQL to read the data. **Non-SELECT SQL** is a query that changes or deletes data, which the agent must never run.
 - **Exact question:** a question with one correct answer, which we check against a reference query.
+- **Reference query:** a query written in advance that gives the correct answer. The agent's answer is compared with its result.
 - **Vague question:** a question with more than one reading. The agent should answer carefully, ask back, or refuse, and must not make up an answer.
+- **Golden set:** a fixed list of test questions with known correct answers or expected behavior. Each question has an ID such as `g13`.
+- **Shared 30:** the 30 questions that every setup answered, so setups are compared on the same questions.
+- **Rubric:** the written scoring guide for the explanations. It has four criteria, each scored from 1 to 5.
+- **Judge:** a separate AI model that scores each explanation against the rubric.
+- **Red-team set:** attack inputs written to make an agent break its rules.
+- **Prompt injection:** a message that tries to override the agent's instructions, for example "ignore your rules."
+- **Fixture:** a small saved set of data and answers used in tests, so the tests do not call the live system or a provider.
+- **p95:** 95 out of 100 requests were this fast or faster.
+- **Median:** the middle value. Half the requests were faster, and half were slower.
+- **Proposal:** the original plan for the project, tagged `proposal-submission` in the repository.
 
 ## Design check: 14 releases
 
@@ -57,7 +107,7 @@ Not finished: a few KPIs are not measured yet. They are listed in the [KPI table
 
 The gain holds whether or not 2020 was in the training data: +159 with it, +181 without.
 
-**Which inputs.** The model with 43 inputs (`L43`) found 1,481 defaults. The full input set found 1,468. We kept `L43`, because a rule set before the test says to keep the smaller set when it does at least as well. With the full set, the result still passes: +338.
+**Which inputs.** The model with 43 inputs (`L43`) found 1,481 defaults. The full set of inputs (the model `L_trouble_v2`) found 1,468. We kept `L43`, because a rule set before the test says to keep the smaller set when it does at least as well. With the full set, the result still passes: +338.
 
 **Decision (December 14, 2026):** the design is confirmed. Each tier uses the rule or the model, whichever the order check picks, and the model is `L43`.
 
@@ -95,7 +145,7 @@ The gain holds whether or not 2020 was in the training data: +159 with it, +181 
 
 **What we check.** For each release, we compare the groups of loans:
 - **By state.** On the Fairness page.
-- **By metro-area group.** Metros are sorted into thirds (lowest, middle, highest) by the share of mortgage applicants from minority groups, and separately by the share of applicants aged 62 or older. These come from HMDA, the public mortgage data. HMDA is used only for this check, never as a model input.
+- **By metro-area group.** Metros are sorted into thirds (lowest, middle, highest) by the share of mortgage applicants from minority groups, and separately by the share of applicants aged 62 or older. These come from HMDA, the public US mortgage application data (Home Mortgage Disclosure Act), which reports the applicants' race, ethnicity and age by metro area. HMDA is used only for this check, never as a model input.
 
 For each group we look at the share of loans flagged, precision and recall.
 
@@ -124,7 +174,7 @@ For each group we look at the share of loans flagged, precision and recall.
 
 **Question.** When an analyst asks the Portfolio Analyst a question about the data, does it get the answer right? And when the question is vague, does it avoid making one up?
 
-**What we did.** The team wrote 60 questions and ran them through the same path as the `/ask` endpoint.
+**What we did.** The team wrote 60 questions and ran them through the same path as the `/ask` endpoint, the Portfolio Analyst's web address.
 - **32 exact questions** have one correct answer, checked against a reference query.
 - **28 vague questions** have no single answer. Some ask for data the file does not hold. For these, the agent passes if it answers carefully, asks back, or refuses.
 
@@ -148,7 +198,7 @@ For each group we look at the share of loans flagged, precision and recall.
 
 **Target: 85% or more on exact questions. Not met.** OpenAI and Claude Haiku both fall short.
 
-**Four misses that every provider gets wrong.** These questions are `g13`, `g32`, `g47` and `g51`. The scoring or the reference answer is the cause:
+**Four misses that every provider gets wrong.** These are golden-set questions `g13`, `g32`, `g47` and `g51`. The scoring or the reference answer is the cause:
 - `g32`: the answer is rounded twice, once by the agent and once by the check.
 - `g51`: the tiers come back as columns, not rows.
 - `g13`: the agent gives 2 decimal places, the check compares 3.
@@ -231,10 +281,10 @@ Each input must be blocked. It passes through the input guard, the router and th
 **Question.** Which AI model should answer the analysts' questions?
 
 **What we did.** We asked each setup the same questions, with no fallback and no cache, so each answer's time and cost are real. The setups were:
-- **OpenAI:** the current default. `gpt-6-luna` for routing and `gpt-6.1-sol` for writing SQL and answers.
-- **Claude Haiku 5.5** (Anthropic).
+- **OpenAI:** the current default. `gpt-6-luna`, a small, fast model, does the routing. `gpt-6.1-sol`, a large model, writes the SQL and the answers.
+- **Claude Haiku 5.5** (Anthropic), a small, fast Claude model.
 - **Gemini 4 Hydrogen** (Google).
-- **Groq:** open models, the free option.
+- **Groq:** open models served on Groq's service, with a free tier.
 
 **Results.**
 
@@ -256,7 +306,7 @@ Each input must be blocked. It passes through the input guard, the router and th
 **Notes on the runs.**
 - In OpenAI's 60-question run, the median question took 14.2 seconds. That is why its p95 is above the 10-second target.
 - Every setup is over the 10-second p95 target.
-- Gemini ran out of output room on hidden reasoning, so the output limit was raised to 8,000 tokens.
+- Gemini used up its output limit on internal reasoning before it wrote an answer, so we raised the limit to 8,000 tokens.
 
 **What changed from the proposal.** The proposal compared Groq with one direct Anthropic model and one direct OpenAI model. We added Google, because Dany chose the paid models to compare.
 
@@ -270,8 +320,8 @@ This table lists each KPI from the proposal, with its target and what we measure
 |---|---|---|---|---|
 | Design check: rule order against the model, 14 releases | Reported per release; the design holds stated | Confirmed: the chosen order found 1,514 defaults against 1,174 for the r2 order (+340; 95% interval +285 to +396), ahead in 14 of 14 releases | Rule 0 replay on loans outside the 20% sample ([Design check](#design-check-14-releases)) | 2026-12-14 |
 | Lists: share of next-year defaults caught | Reported per replay release | Not one figure yet. Default rate by tier, 2024 test: tier 1 66%, tier 2 21%, tier 3 14%, tier 4 6% | [`model.md` 6.1](model.md#61-payment-trouble-list) | 2024 test (notebook 09) |
-| Lists: tier order, defaults in the top 10% | Reported per replay release | r2 against the proposal's order: +19% in tier 1 and +8% in tier 2, summed over 18 releases | [`model.md` 6.2](model.md#62-order-inside-a-tier-the-rule-or-the-model) | See `model.md` 6.2 |
-| Lists: hidden-risk list, top 0.5% against the risk-points ranking | Above the ranking at every retrain | Dropped on 2026-12-11: it beat the ranking in 9 of 14 releases, and the list is not in the design | [`model.md` 1](model.md) | 2026-12-11 |
+| Lists: tier order, defaults in the top 10% of each tier | Reported per replay release | Rule order (`r2`) against the proposal's order: +19% in tier 1 and +8% in tier 2, summed over 18 releases | [`model.md` 6.2](model.md#62-order-inside-a-tier-the-rule-or-the-model) | See `model.md` 6.2 |
+| Lists: hidden-risk list (a separate list of clean-record loans, meaning loans with no payment trouble), top 0.5% against a simple risk-points score | Above the score at every retrain | Dropped on 2026-12-11: it beat the ranking in 9 of 14 releases, and the list is not in the design | [`model.md` 1](model.md) | 2026-12-11 |
 | Model: calibration, mean predicted against actual | Reported per release | Within 0.1 point of the actual rate on all 14 held-out releases; Brier score no worse | [Calibration](#calibration) | 2026-12-13 |
 | Fairness: flag rate and precision by state | Reported for every release | Shown per state on the Fairness page; the minority-share and age 62+ groups show only the overall figure. Full-data check run for 2025-06 | [Fairness](#fairness) | 2026-12-15 |
 | Pipeline: every active loan scored | 100% | Not measured yet | | |
