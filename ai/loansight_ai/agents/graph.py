@@ -27,7 +27,9 @@ from the pipeline's serving file; the agents never score or flag a loan. Every f
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 from typing import Any, Literal, TypedDict
 
@@ -184,6 +186,25 @@ class AgentState(TypedDict, total=False):
     confidence: str | None  # the answering LLM's own grade; low sets needs_review (openapi.yaml)
     explain_problems: list[str]
     explain_rewrites: int
+
+
+def _log_retrieval(state: AgentState, searches: list[tuple[str, list[str] | None]], sent: list[dict]) -> None:
+    """Dev aid, off unless LOANSIGHT_RETRIEVE_LOG names a file. Appends one JSON line per explanation: the
+    passages each search returned, labelled "tier" or "driver:<feature>", and the passages sent to the model.
+    Used to tell whether a citation came from the tier's search or a driver's."""
+    path = os.environ.get("LOANSIGHT_RETRIEVE_LOG")
+    if not path:
+        return
+    flag = state["flag"]
+    line = {
+        "loan_id": state.get("loan_id"),
+        "tier": flag.get("tier"),
+        "rank_in_tier": flag.get("rank_in_tier"),
+        "searches": [{"source": source, "ids": ids} for source, ids in searches],
+        "sent": [c["chunk_id"] for c in sent],
+    }
+    with open(path, "a") as f:
+        f.write(json.dumps(line) + "\n")
 
 
 def _warn(state: AgentState, msg: str) -> list[str]:
@@ -538,9 +559,10 @@ class LoanSightAgents:
 
     async def retrieve(self, state: AgentState) -> AgentState:
         drivers = state["flag"]["drivers"][:4]
-        calls = []
+        calls, sources = [], []
         if tier := TIER_TOPICS.get(state["flag"]["tier"]):
             topics, phrase = tier
+            sources.append("tier")
             calls.append(
                 self.data.call(
                     "search_guidance", query=phrase, k=3, topics=topics, trace_id=state["trace_id"]
@@ -554,6 +576,7 @@ class LoanSightAgents:
             if isinstance(phrase, dict):
                 phrase = phrase.get(str(d.get("value")))
             if phrase:
+                sources.append(f"driver:{d['feature']}")
                 calls.append(
                     self.data.call(
                         "search_guidance", query=phrase, k=2, topics=topics, trace_id=state["trace_id"]
@@ -563,17 +586,21 @@ class LoanSightAgents:
             return {"next": "explain", "passages": []}
         results = await asyncio.gather(*calls)
         passages, seen, warnings = [], set(), state.get("warnings", [])
-        for r in results:
+        searches = []
+        for source, r in zip(sources, results, strict=True):
             if not r.get("ok"):
+                searches.append((source, None))
                 warnings = [
                     *warnings,
                     f"guidance retrieval unavailable ({r.get('error_code')}); explanation has no citations",
                 ]
                 continue
+            searches.append((source, [c["chunk_id"] for c in r["chunks"]]))
             for c in r["chunks"]:
                 if c["chunk_id"] not in seen:
                     seen.add(c["chunk_id"])
                     passages.append(c)
+        _log_retrieval(state, searches, passages[:6])
         return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
 
     async def explain_node(self, state: AgentState) -> AgentState:
