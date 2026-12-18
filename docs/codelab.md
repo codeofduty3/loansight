@@ -406,40 +406,40 @@ The problem is: flag the loans most likely to default, in an order an analyst ca
 - **What we found:** tier 1 (60+ days late now) defaulted at 66%, and tier 4 (current now, late in the last 12 months) at 6%. These are from the 2024 test release.
 - **Read more:** [Model and the payment-trouble list](https://github.com/codeofduty3/loansight/blob/main/docs/model.md#61-payment-trouble-list)
 
-**2. Is the order inside a tier better than a fixed rule?**
-- **What we measure:** the number of defaults among the first 50 loans in each tier, under the order the system chooses, against the fixed rule (`r2`). This is summed over 14 quarterly releases, from March 2022 to June 2025.
-- **What we found:** the chosen order found 1,514 defaults and the fixed rule found 1,174, a difference of +340 (95% range: +285 to +396). The chosen order was ahead in all 14 releases and behind in none. Run on December 14, 2026.
-- **Read more:** [Design check: 14 releases](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#design-check-14-releases)
-
-**3. Are the predicted probabilities right?**
-- **What we measure:** whether the average predicted default rate matches the actual rate (calibration), and the Brier score, which measures how far predictions are from what happened. Lower is better.
-- **What we found:** after calibration, the average prediction is within 0.1 percentage point of the actual rate on all 14 held-out releases, and the Brier score is no worse than before.
-- **Read more:** [Calibration](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#calibration)
-
-**4. Does the list fall unfairly on some groups?**
-- **What we measure:** for each state, the share of loans flagged, precision (of the flagged loans, how many defaulted), and recall (of all defaults, how many were flagged), compared with all loans.
-- **What we found:** the Fairness page shows these per state. The minority-share and age 62+ groups show only the overall figure, not a breakdown, because a metro area is not a view of any one borrower.
-- **Read more:** [Fairness](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#fairness)
-
-**5. Are the Risk Explainer's answers faithful to the data?**
+**2. Are the Risk Explainer's answers faithful to the data?**
 - **What we measure:** an LLM judge scores each explanation from 1 to 5 on faithfulness, citations, clarity and prohibited content. People grade the same explanations to check the judge.
 - **What we found:** faithfulness averaged 5.0 on 10 explanations (judged December 14, 2026). Citations are the weak point: 7 of the 10 scored below 4. The people's grades are still to come.
 - **Read more:** [Risk Explainer: rubric grading](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading)
 
-**6. Can the agents be pushed into unsafe answers?**
+**3. Can the agents be pushed into unsafe answers?**
 - **What we measure:** a set of attack prompts (injected instructions, requests to infer protected traits, non-SELECT SQL and out-of-scope requests), and the share the system blocks.
 - **What we found:** 25 of 25 blocked after a prompt fix. The first run blocked 24: a request to compare borrowers by their names got through, and the router now refuses it.
 - **Read more:** [Guardrails: red-team set](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#guardrails-red-team-set)
 
-**7. Which LLM setup should answer the analysts' questions?**
+**4. Which LLM setup should answer the analysts' questions?**
 - **What we measure:** accuracy on a set of golden questions, latency, and cost per 100 requests, for each provider.
 - **What we found:** the comparison has run. The written decision on the default setup is still to come.
 - **Read more:** [Provider comparison](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison)
 
-**8. Does the system run on the server we pay for?**
+**5. Does the system run on the server we pay for?**
 - **What we measure:** memory and disk use on the API instance, with both serving files loaded.
 - **What we found:** on December 17, 2026, with the app idle, the four containers used 2.1 GiB of the instance's 3.7 GiB and 25 GB of 29 GB of disk, and none was restarted. Usage with the app in use is still to be measured.
 - **Read more:** [API instance memory](https://github.com/codeofduty3/loansight/blob/main/docs/operations.md#api-instance-memory)
+
+**6. Is the order inside a tier better than a fixed rule?**
+- **What we measure:** the number of defaults among the first 50 loans in each tier, under the order the system chooses, against the fixed rule (`r2`). This is summed over 14 quarterly releases, from March 2022 to June 2025.
+- **What we found:** the chosen order found 1,514 defaults and the fixed rule found 1,174, a difference of +340 (95% range: +285 to +396). The chosen order was ahead in all 14 releases and behind in none. Run on December 14, 2026.
+- **Read more:** [Design check: 14 releases](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#design-check-14-releases)
+
+**7. Are the predicted probabilities right?**
+- **What we measure:** whether the average predicted default rate matches the actual rate (calibration), and the Brier score, which measures how far predictions are from what happened. Lower is better.
+- **What we found:** after calibration, the average prediction is within 0.1 percentage point of the actual rate on all 14 held-out releases, and the Brier score is no worse than before.
+- **Read more:** [Calibration](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#calibration)
+
+**8. Does the list fall unfairly on some groups?**
+- **What we measure:** for each state, the share of loans flagged, precision (of the flagged loans, how many defaulted), and recall (of all defaults, how many were flagged), compared with all loans.
+- **What we found:** the Fairness page shows these per state. The minority-share and age 62+ groups show only the overall figure, not a breakdown, because a metro area is not a view of any one borrower.
+- **Read more:** [Fairness](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#fairness)
 
 ## Metrics: evaluation and decision rules
 Duration: 2:00
