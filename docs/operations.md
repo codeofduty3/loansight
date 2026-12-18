@@ -705,49 +705,69 @@ Two environments, staging and production, each with its own API container, Strea
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
-| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), app `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` and `app-staging` on the API instance; Vercel |
-| Production | API `https://api.98-91-144-139.sslip.io`, app `https://app.98-91-144-139.sslip.io`, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` and `app-production` on the API instance; Vercel |
+| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), app `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-2-staging.vercel.app) | Every merge to `staging` | `api-staging` and `app-staging` on the API instance; Vercel |
+| Production | API `https://api.98-91-144-139.sslip.io`, app `https://app.98-91-144-139.sslip.io`, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab-2.vercel.app) | Every merge to `main`, after an approval | `api-production` and `app-production` on the API instance; Vercel |
 
 The app URLs are what Terraform computes from the Elastic IP; they answer once the instance has been rebuilt with the app ([Set up deploys](#set-up-deploys-once), step 1). Until the new staging app is confirmed working, the Streamlit Community Cloud apps `loansight-staging` and `loansight` keep running; turning them off is Dany's call.
 
 ### API instance memory
 
-The API instance is a t3.medium with 4 GiB. Each container has a Compose memory limit, set in Terraform (`api_container_memory`, `app_container_memory` in [`infra/variables.tf`](../infra/variables.tf)): a container that passes it is killed and restarted, and the others keep running. The limits add up to 4 GiB (2 × 1536 MiB + 2 × 512 MiB), more than the instance has left after the OS, Docker and Caddy, so what matters is what the containers really use.
+**What this is.** The API instance is one server with 4 GiB of memory (a t3.medium). It runs four containers: the API and the app for staging, the API and the app for production, and Caddy, which serves the web traffic. Each container has a memory limit. A container that goes over its limit is killed and restarted. The other containers keep running.
 
-| Container | Limit | Measured use | Measured on | Date |
-|---|---|---|---|---|
-| One app container, idle | 512 MiB | 53 MiB | Local Docker Desktop: the app image built from the U2 working copy of `app/`, calling an API on the serving fixture | Dec 14 2026 |
-| One app container, after one session on each of the 8 pages in turn | 512 MiB | 145 MiB | The same | Dec 14 2026 |
-| One app container, 10 sessions at once (headless Chrome on 8 pages), peak | 512 MiB | 166 MiB, not killed | The same | Dec 14 2026 |
-| On the instance, staging only and idle: `app-staging`, `api-staging`, `caddy`; the instance | 512 MiB / 1536 MiB / none; 3,832 MiB total | 52 MiB / 404 MiB / 18 MiB; 1,130 MiB used, 2,701 MiB available; nothing killed | `loansight-api` (`i-0586651d0bee8982f`), `docker stats` and `free -m` through SSM. No production containers yet (no production images), and the API had no serving file loaded (`/health` `down`) | Dec 14 2026 |
-| On the instance, staging only and idle, with the first real serving file loaded (1.52 GB, 18 releases, from `risk-backfill-4`): `api-staging`, `app-staging`, `caddy`; the instance; its disk | 1536 MiB / 512 MiB / none; 3,832 MiB total; 29 GB | 561 MiB / 52 MiB / 54 MiB; 1,208 MiB used, 2,623 MiB available; 12 GB used (43%) | `loansight-api`, the same commands plus `df -h /`, after `/health` turned `ok` for 2026-06 at 05:57 UTC. Before the DuckDB caps below: opening the file added about 160 MiB, because DuckDB reads the file's pages from disk as queries need them, not all at once | Dec 15 2026 |
-| All four containers with a serving file loaded and the app in use | 1536 / 1536 / 512 / 512 MiB | _Not measured yet: measure as below once production is deployed (the pipeline has written the serving pointers since Dec 15 2026)_ | `loansight-api` | _[pending]_ |
+**Short answer.** On December 18, 2026, with both serving files loaded and the app idle, every container was within its limit, nothing was killed, and nothing restarted. The two API containers used 82% and 84% of their limits, and 331 MiB of the host's memory was free.
 
-The app took about 170 MiB at most in these runs, so its 512 MiB limit leaves room for more sessions. On the instance, staging alone used 1.2 GiB of 3.7 GiB with the API idle and the real serving file loaded, leaving 2.6 GiB; whether all four fit once production runs too and the app is in use is still to be measured.
+**The limits.** Set in [`infra/variables.tf`](../infra/variables.tf):
 
-**The serving file doesn't have to fit in memory.** The API downloads it to disk and opens it read-only, and DuckDB brings in only the pages a query reads. What has to fit is DuckDB's cache, which DuckDB sizes from the machine's memory, not the container's, unless it is told otherwise. So every DuckDB connection in the API container is capped (settings in [`api/README.md`](../api/README.md#settings)):
+| Container | Limit |
+|---|---|
+| `api-staging`, `api-production` | 1536 MiB each |
+| `app-staging`, `app-production` | 512 MiB each |
+| `caddy` | no limit |
 
-| Connection | Cap | Threads |
+The limits add up to more than the host has, which is normal. A limit is a ceiling. What matters is how much each container really uses.
+
+**What we measured.**
+
+| Date | Where | What was running | Result |
+|---|---|---|---|
+| Dec 14 2026 | Laptop | One app container, idle | 53 MiB |
+| Dec 14 2026 | Laptop | One app container, after one session on each of the 8 pages | 145 MiB |
+| Dec 14 2026 | Laptop | One app container, 10 sessions at once (peak) | 166 MiB, not killed |
+| Dec 14 2026 | Instance | Staging only, idle, no serving file loaded | App 52 MiB, API 404 MiB, Caddy 18 MiB. 1,130 MiB used, 2,701 MiB free |
+| Dec 15 2026 | Instance | Staging only, idle, with the first real serving file (1.52 GB, 18 releases) | App 52 MiB, API 561 MiB, Caddy 54 MiB. 1,208 MiB used, 2,623 MiB free. Disk 43% used |
+| Dec 18 2026 | Instance | Both environments, idle, both serving files loaded | API staging 1,267 MiB, API production 1,231 MiB, app staging 140 MiB, app production 152 MiB, Caddy 20 MiB. Host 3,500 MiB used, 331 MiB free. Disk 90% used (3.1 GB free). Nothing killed or restarted |
+
+The Dec 18 numbers come from `docker stats`, `free -m`, `df -h /` and each container's `OOMKilled` flag, run on the instance through AWS Systems Manager (command `71659b18-2efe-4de7-a174-2a291e2f32e6`).
+
+The app used about 170 MiB at most in the laptop runs, so its 512 MiB limit leaves room for more sessions.
+
+**The serving file doesn't have to fit in memory.** The API downloads the file to disk and opens it read-only. DuckDB reads only the parts a query needs. What has to fit is DuckDB's cache. DuckDB sizes that cache from the host's memory, not the container's, so each DuckDB connection in the API container has a cap (settings in [`api/README.md`](../api/README.md#settings)):
+
+| Connection | Memory cap | Threads |
 |---|---|---|
-| The serving file (`serving.py`) | `LOANSIGHT_DUCKDB_MEMORY_LIMIT`, 512 MB | `LOANSIGHT_DUCKDB_THREADS`, 2 |
-| Each read of gold or silver in S3, for a loan off the list (`gold.py`, `silver.py`) | `LOANSIGHT_LAKE_DUCKDB_MEMORY_LIMIT`, 256 MB | 2 |
-| The agents' MCP server (`ai/loansight_ai/mcp_server/engine.py`) | `duckdb_memory_limit` in `ai/`, 256 MB | 2 |
+| The serving file (`serving.py`) | 512 MB (`LOANSIGHT_DUCKDB_MEMORY_LIMIT`) | 2 (`LOANSIGHT_DUCKDB_THREADS`) |
+| One read of gold or silver in S3, for a loan not on the list (`gold.py`, `silver.py`) | 256 MB (`LOANSIGHT_LAKE_DUCKDB_MEMORY_LIMIT`) | 2 |
+| The agents' MCP server (`ai/loansight_ai/mcp_server/engine.py`) | 256 MB (`duckdb_memory_limit` in `ai/`) | 2 |
 
-With the 404 MiB the API used before any file was loaded, the caps add up to about 1.4 GiB, under the container's 1536 MiB. During a refresh the old and the new file are both open for a moment, but the new one runs only the small checks before the switch. The file grows by about 85 MB a release (1.52 GB over 18 releases); that takes disk, not memory, and the cache directory keeps only the live file and the one being loaded. If the instance's free memory falls under about 300 MiB, or a container is killed (`OOMKilled` is `true`), move to a t3.large (8 GiB, about twice the price) with `api_instance_type`, rather than lowering the API's limit.
+The caps plus the 404 MiB the API used before any file was loaded come to about 1.4 GiB, under the container's 1536 MiB.
 
-1. **Laptop.** After the rebuild and the first app deploy, open a few app pages and ask one question on Ask LoanSight, then read the use of each container and the instance's free memory.
+During a refresh, the old and the new file are open at the same time for a moment. The new file only runs its small checks before the switch.
 
-   ```bash
-   aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["docker stats --no-stream --format \"{{.Name}} {{.MemUsage}}\"; free -m; for c in $(docker ps -q); do docker inspect -f \"{{.Name}} OOMKilled={{.State.OOMKilled}} restarts={{.RestartCount}}\" $c; done"]' --query Command.CommandId --output text
-   ```
+The file grows by about 85 MB per release (1.52 GB over 18 releases). That uses disk, not memory. The cache keeps only the live file and the one being loaded.
 
-2. **Laptop.** Print its output, with the ID the last command printed.
+**If memory runs short.** If the host's free memory falls below about 300 MiB, or a container is killed (`OOMKilled` is `true`), move the API to a t3.large (8 GiB, about twice the price) with `api_instance_type`. Do not lower the API's limit to make it fit.
 
-   ```bash
-   aws ssm get-command-invocation --instance-id "$(terraform -chdir=infra output -raw api_instance_id)" --command-id <command ID> --query StandardOutputContent --output text
-   ```
+**How to measure again.** Run the command below after opening a few app pages and asking one question on Ask LoanSight. Then add the numbers and the date to the table above.
 
-3. **Docs.** Put the numbers and the date in the last row of the table above.
+```bash
+aws ssm send-command --instance-ids "$(terraform -chdir=infra output -raw api_instance_id)" --document-name AWS-RunShellScript --parameters 'commands=["docker stats --no-stream --format \"{{.Name}} {{.MemUsage}}\"; free -m; for c in $(docker ps -q); do docker inspect -f \"{{.Name}} OOMKilled={{.State.OOMKilled}} restarts={{.RestartCount}}\" $c; done"]' --query Command.CommandId --output text
+```
+
+Then read the output, using the command ID the last command printed:
+
+```bash
+aws ssm get-command-invocation --instance-id "$(terraform -chdir=infra output -raw api_instance_id)" --command-id <command ID> --query StandardOutputContent --output text
+```
 
 ## Promote a release to production
 
@@ -1041,10 +1061,11 @@ How it works:
 
 ## Costs
 
-What LoanSight costs to run, from measured runs at list prices; the detail is in the [token and cost report](cost-report.md). Cost Explorer was not read (the report's author has no `ce:GetCostAndUsage` permission), so there is no billed AWS total here.
+What LoanSight costs to run, from measured runs at list prices; the detail is in the [token and cost report](cost-report.md).
 
 | Item | Cost ($) | Period | Source |
 |---|---|---|---|
+| **AWS billed total** (Cost Explorer, estimate) | 21.44 | Dec 1–18, 2026, queried 2026-12-18; EC2 compute is 17.17 of it | `aws ce get-cost-and-usage`, [AWS costs](cost-report.md#aws-costs) |
 | A full backfill on the processing instance (r6i.2xlarge) | About 7.70 | One run: 15.2 instance-hours, 2026-12-13 | [Backfill run report](backfill-aws-report.md) |
 | The processing instance's 150 GB gp3 disk | About 12 | A month | [Backfill run report](backfill-aws-report.md) |
 | S3, about 71 GB | About 1.60 | A month, measured 2026-12-13 | [Backfill run report](backfill-aws-report.md) |
