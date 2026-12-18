@@ -358,11 +358,15 @@ with right:
                             if cid in by_chunk:
                                 c = by_chunk[cid]
                                 st.caption(f"Guidance for this driver: [{c['section_id']} · {c['title']}]({c['url']})")
+                                if c.get("excerpt"):
+                                    st.caption(f"“{c['excerpt']}”")
                 if explanation.get("caveats") and not explanation.get("template"):
                     st.markdown("**Caveats**")
                     st.markdown(explanation["caveats"])
                 for cite in answer.get("citations") or []:
                     st.caption(f"[{cite['doc']} · {cite['section_id']}]({cite['url']}) {cite['title']}")
+                    if cite.get("excerpt"):
+                        st.caption(f"“{cite['excerpt']}”")
                 ui.tool_calls(answer.get("tool_calls"))
                 st.caption(reports.answer_footer(answer))
 
