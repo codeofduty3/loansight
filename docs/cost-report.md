@@ -70,7 +70,20 @@ The KPI "at least 40% fewer tokens from caching" was not measured as written: a 
 
 ## AWS costs
 
-What AWS costs, from the measured runs. Cost Explorer was not read: the IAM user that wrote this report has no `ce:GetCostAndUsage` permission (tried 2026-12-18), so the bill total needs someone with billing access. The figures are list prices in `us-east-1`.
+Billed AWS spend for December 1–18, 2026, from Cost Explorer (`aws ce get-cost-and-usage`, grouped by service, queried 2026-12-18). Cost Explorer marks it as an estimate, so it changes until the bill closes.
+
+| Service | Billed ($), Dec 1–18 |
+|---|---|
+| Amazon EC2, compute | 17.17 |
+| EC2, other | 2.18 |
+| Amazon S3 | 1.23 |
+| Amazon VPC | 0.75 |
+| Amazon ECR | 0.11 |
+| AWS Payment Cryptography | 0.00 |
+| CloudWatch, Glue, KMS, Events, tax | under 0.01 |
+| **Total** | **21.44** |
+
+The run costs below are measured runs, at list prices in `us-east-1`. They are not the bill.
 
 | Service | Cost ($) | Period | Notes |
 |---|---|---|---|
@@ -85,5 +98,5 @@ The always-on API instance (t3.medium), ECR, CloudWatch Logs and Parameter Store
 |---|---|---|
 | Totals by agent and model, cost per request type, cache hit rate, cost per 1,000 requests | Totals and cost per request type from the evaluation runs' `llm_calls`; cost per 100 requests from the provider comparison; no production hit rate | Production logs stay on the API instance and were not read |
 | Batch pre-generation of explanations after each release | Explanations are made on request and cached | A release lists hundreds of thousands of loans; most are never opened |
-| AWS costs from Cost Explorer | Measured run costs and list prices | The report's author has no Cost Explorer permission |
+| AWS costs from Cost Explorer | Billed total for Dec 1–18 from Cost Explorer (estimate); run costs are measured at list prices | The billed total is added, with its query date; it is not final until the bill closes |
 

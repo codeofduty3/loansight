@@ -1061,10 +1061,11 @@ How it works:
 
 ## Costs
 
-What LoanSight costs to run, from measured runs at list prices; the detail is in the [token and cost report](cost-report.md). Cost Explorer was not read (the report's author has no `ce:GetCostAndUsage` permission), so there is no billed AWS total here.
+What LoanSight costs to run, from measured runs at list prices; the detail is in the [token and cost report](cost-report.md).
 
 | Item | Cost ($) | Period | Source |
 |---|---|---|---|
+| **AWS billed total** (Cost Explorer, estimate) | 21.44 | Dec 1–18, 2026, queried 2026-12-18; EC2 compute is 17.17 of it | `aws ce get-cost-and-usage`, [AWS costs](cost-report.md#aws-costs) |
 | A full backfill on the processing instance (r6i.2xlarge) | About 7.70 | One run: 15.2 instance-hours, 2026-12-13 | [Backfill run report](backfill-aws-report.md) |
 | The processing instance's 150 GB gp3 disk | About 12 | A month | [Backfill run report](backfill-aws-report.md) |
 | S3, about 71 GB | About 1.60 | A month, measured 2026-12-13 | [Backfill run report](backfill-aws-report.md) |
