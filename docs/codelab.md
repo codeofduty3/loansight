@@ -423,7 +423,7 @@ The problem is: flag the loans most likely to default, in an order an analyst ca
 
 **5. Does the system run on the server we pay for?**
 - **What we measure:** memory and disk use on the API instance, with both serving files loaded.
-- **What we found:** on December 17, 2026, with the app idle, the four containers used 2.1 GiB of the instance's 3.7 GiB and 25 GB of 29 GB of disk, and none was restarted. Usage with the app in use is still to be measured.
+- **What we found:** on December 18, 2026, with the app idle and both serving files loaded, the two API containers used 1.27 GiB (staging) and 1.23 GiB (production) of their 1.5 GiB limits, and the two app containers 140 and 152 MiB of 512 MiB. The host had 331 MiB of its 3.7 GiB free, and the disk was 90% full. Nothing was killed or restarted. The run with the app in use is not measured yet: with that little headroom it needs a go-ahead first.
 - **Read more:** [API instance memory](https://github.com/codeofduty3/loansight/blob/main/docs/operations.md#api-instance-memory)
 
 **6. Is the order inside a tier better than a fixed rule?**

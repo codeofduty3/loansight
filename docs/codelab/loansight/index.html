@@ -721,7 +721,7 @@
 <p><strong>5. Does the system run on the server we pay for?</strong></p>
 <ul>
 <li><strong>What we measure:</strong> memory and disk use on the API instance, with both serving files loaded.</li>
-<li><strong>What we found:</strong> on December 17, 2026, with the app idle, the four containers used 2.1 GiB of the instance&#39;s 3.7 GiB and 25 GB of 29 GB of disk, and none was restarted. Usage with the app in use is still to be measured.</li>
+<li><strong>What we found:</strong> on December 18, 2026, with the app idle and both serving files loaded, the two API containers used 1.27 GiB (staging) and 1.23 GiB (production) of their 1.5 GiB limits, and the two app containers 140 and 152 MiB of 512 MiB. The host had 331 MiB of its 3.7 GiB free, and the disk was 90% full. Nothing was killed or restarted. The run with the app in use is not measured yet: with that little headroom it needs a go-ahead first.</li>
 <li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/operations.md#api-instance-memory" target="_blank">API instance memory</a></li>
 </ul>
 <p><strong>6. Is the order inside a tier better than a fixed rule?</strong></p>
