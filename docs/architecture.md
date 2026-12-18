@@ -137,7 +137,7 @@ Staging and production run the same code from different branches: a merge to `st
 | Streamlit app container | `app-staging` on `loansight-api`, capped at 512 MB; image `loansight-app:staging-<commit>` | `app-production` on `loansight-api`, capped at 512 MB; image `loansight-app:production-<commit>` |
 | App secrets | `api_url` `http://api-staging:8000`, `api_key` from `/loansight/api/staging/LOANSIGHT_API_KEY`; reviewer list `/loansight/app/staging/access/reviewers` | The same under `production` |
 | API spec site | [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) |
-| Codelab | [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) | [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app) |
+| Codelab | [loansight-codelab-2-staging.vercel.app](https://loansight-codelab-2-staging.vercel.app) | [loansight-codelab-2.vercel.app](https://loansight-codelab-2.vercel.app) |
 
 | Proposal | As built | Why |
 |---|---|---|
