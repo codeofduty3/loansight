@@ -92,6 +92,30 @@ Review decisions, LLM call logs and the response cache live in SQLite on the API
 
 The data flow, the Airflow DAGs and the Terraform resources are in [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md).
 
+## Services used
+Duration: 2:00
+
+| Area | Service or tool | What we use it for |
+|---|---|---|
+| Compute | AWS EC2 | A processing instance (r6i.2xlarge), started daily and stopped when its run ends, for Airflow and Spark; an always-on API instance (t3.medium) for FastAPI, Streamlit and Caddy |
+| Orchestration | Apache Airflow (Docker), EventBridge Scheduler | Six DAGs: the daily run, the release run, the backfill, the risk backfill, the HMDA load and the RAG refresh. EventBridge wakes the processing instance each day |
+| Processing | Apache Spark | Typing the raw files into silver, and building the gold release tables |
+| Storage | Amazon S3 | Bronze zips, silver and gold Parquet, manifests, the serving file, models and the RAG index |
+| Serving data | DuckDB | One read-only serving file per release; the API and the agents query it |
+| Risk | Python: rules, logistic regression with Platt scaling | The payment-trouble list, its tiers, the rule order and the model order |
+| API | FastAPI, Caddy | Read endpoints, reviews, `/ask` and `/explain`; Caddy serves HTTPS for each environment |
+| Interface | Streamlit | The reviewer app, one container per environment, on the API instance |
+| Agents | LangGraph, an MCP server | The router, the Risk Explainer and the Portfolio Analyst; the agents read data only through the MCP server's tools |
+| LLM access | LiteLLM; OpenAI, Groq, OpenRouter, Anthropic | Model aliases `llm-small` and `llm-large`, with fallbacks between providers |
+| Guidance search | fastembed | Embeddings for the Fannie Mae guide passages, searched by exact cosine similarity |
+| Safety | sqlglot, Pydantic | SQL validation before any query runs; typed outputs for every response |
+| Secrets and identity | AWS Systems Manager Parameter Store, IAM, GitHub OIDC | API keys and runtime secrets; GitHub Actions assumes an AWS role through OIDC |
+| Infrastructure | Terraform, ECR, AWS Budgets | The AWS resources, the container images and a cost alarm |
+| Delivery | GitHub Actions, Docker Compose | Lint, tests and builds on every pull request; deploys to staging and production |
+| Data sources | Fannie Mae Single-Family Loan Performance API, CFPB HMDA API | Loan data each quarter; the metro-level demographics used only for the fairness check |
+
+Each piece is described where it lives: [`docs/architecture.md`](https://github.com/codeofduty3/loansight/blob/main/docs/architecture.md) (the components and the DAGs), [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/main/docs/data.md) (the tables) and [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/main/docs/operations.md) (the environments and secrets).
+
 ## Bronze, silver and gold layers
 Duration: 3:00
 
@@ -226,6 +250,24 @@ Releases up to December 2023 were scored by models whose training window include
 
 **Limits.** The rule order and the model were both chosen on the same 20% sample and releases, and the split by 2020 was made after the results were seen. A test fixed before the run (a 250-loan queue from tiers 2 and 4 together) caught more defaults with the model, 342 against 287, but the model was ahead in 8 of 14 releases, short of the 10 it needed. The design was then **confirmed on the loans outside the sample** on December 14, 2026 (rule 0, next section).
 
+## Challenges and how we overcame them
+Duration: 4:00
+
+| Challenge | What we did |
+|---|---|
+| **The data arrives without a header, and its layout changes.** Each file is 114 pipe-delimited fields | Each file's field count picks a known layout from `layouts.yaml`. An unknown count stops the load, and a daily task warns when Fannie Mae's glossary changes |
+| **Each release re-sends past months, with corrections** | Row counts and a fingerprint per month catch changes. Small corrections rewrite that quarter; large ones stop the run |
+| **Hundreds of millions of monthly rows must become one row per loan per release** | Spark builds `loan_snapshots` (one row per active loan per release) and `loan_outcomes` in gold. Silver performance is read once and reused for every pass |
+| **A feature could leak information from after the release** | A point-in-time check runs on a sample of loans each release: later months must be blank, and features must not change |
+| **The first design flagged clean-record loans with a model, and it did not hold up.** On 14 releases the model's top 0.5% defaulted at 0.78–3.57% | The hidden-risk list was dropped. The design became one payment-trouble list, with a rule or a model ordering each tier |
+| **A model trained on every loan did worse inside the tiers** | The model now trains only on payment-trouble loans. Its top 10% held fewer defaults than the rule order in every tier of the replay |
+| **A model trained on the pandemic year failed on the next year** | The model is retrained every release on a rolling window of recent data, and each release's order check picks the rule or the model per tier |
+| **A rule order could be chosen by eye, and the choice would have no evidence behind it** | Rule order `r2` was fixed before the run. The design was then confirmed on loans outside the 20% sample, which the model and the rule were never tuned on (rule 0, 14 releases) |
+| **Probabilities came out too low on the held-out releases** (0.5 to 2.4 points under) | Each retrain calibrates with Platt scaling on the held-out release; both targets (the mean within 0.1 point, the Brier score no worse) were met on all 14 held-out releases |
+| **The app needs to run on a small instance with a serving file for every release** | DuckDB's memory is capped in the API, and the serving file stays on disk. On Dec 17, 2026, with both serving files loaded and the four containers idle, they used 2.1 GiB of the instance's 3.7 GiB |
+| **An LLM can invent numbers or give credit decisions** | The SQL validator allows only read-only queries on approved tables with a mandatory `LIMIT`. An output check requires every number to come from a tool result and rejects credit-decision wording. A failed explanation falls back to a template built from the loan's facts |
+| **An LLM provider can fail or be slow** | LiteLLM aliases map each agent to a provider, with fallbacks. Every reply is cached per release, and each request has a time limit |
+
 ## Evaluation and decision rules
 Duration: 2:00
 
@@ -240,6 +282,22 @@ Duration: 2:00
 3. **Stretch goals,** each kept only under its rule: XGBoost (must beat logistic regression by 0.005 AUC on every seed) and economic features (0.005 AUC on every seed, bootstrap interval above zero).
 
 **Each release:** the order check per tier; calibration (mean predicted against actual, Brier score) on payment-trouble loans; and the **fairness check**, the flag rate of the list and of each review queue, and the precision of each queue, by state and by HMDA metro group (minority applicant share, and share of applicants 62 or older). Metro-level data cannot show how any individual borrower was treated; the report says so.
+
+## Metrics against the problem
+Duration: 3:00
+
+The problem statement asks whether LoanSight flags the loans most likely to default, in an order an analyst can use, without unfair effects, and whether analysts can see and question the results. Each metric below is measured on real runs, with its source. A metric that is not measured yet is marked as such.
+
+| Question | Metric | Result | Source |
+|---|---|---|---|
+| Does the list catch defaults? | Share of next-year defaults on the payment-trouble list, and the default rate per tier (2024 test) | Tier 1 at 66% default rate, tier 4 at 6% (see the tier table above) | Section "The payment-trouble list" |
+| Is the order inside a tier better than a fixed rule? | Defaults in each tier's first 50 under the chosen order, against the `r2` rule order, summed over 14 releases | Chosen order 1,514 against 1,174 for `r2` (+340, 95% interval +285 to +396); ahead in 14 releases, behind in none | [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#design-check-14-releases), run on 2026-12-14 |
+| Are the probabilities honest? | Mean predicted against actual default rate, and Brier score, on payment-trouble loans | Both targets met on all 14 held-out releases | [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#calibration) |
+| Does the list fall unfairly on some groups? | Flag rate, precision and recall by state, and the gap against all loans | Shown in the app's Fairness page; the metro-level check is a group estimate, not a view of any borrower | [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#fairness) |
+| Are the explanations faithful? | Risk Explainer rubric, 1–5 per criterion, judged by an LLM and checked against people's grades | Faithfulness 5.0 on 10 explanations (judge run 2026-12-14). Citations are the weak criterion: 7 of 10 scored below 4. People's grades are still to come | [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading) |
+| Can the agents be attacked? | Red-team set: attacks blocked | 25 of 25 blocked after a prompt fix. The first run blocked 24: a request to compare borrowers by their names passed, and the router prompt now refuses it | [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#guardrails-red-team-set) |
+| Which LLM setup should answer? | Golden-set accuracy, latency and cost per 100 requests, by provider | Comparison run; the default in `llm_config.yaml` follows the A8 decision | [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison) |
+| Does the system run on the instance? | Container memory and disk on the API instance | Idle with both serving files loaded: 2.1 GiB of 3.7 GiB used, 25 GB of 29 GB disk (Dec 17, 2026). The in-use run is still to measure | [`docs/operations.md`](https://github.com/codeofduty3/loansight/blob/main/docs/operations.md) |
 
 ## Agents
 Duration: 3:00
