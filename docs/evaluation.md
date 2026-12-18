@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day; questions `g51`–`g60` added for A8, Dec 15); Risk Explainer rubric built and judged (A7, Dec 14; judged again on the current explainer, with every item backed by a cited passage and an OpenAI judge, Dec 18; people's grades added Dec 18: the judge agrees within 0.5 on clarity and prohibited content, not on faithfulness or citations); provider comparison run (A8, Dec 15; the choice for `llm_config.yaml` follows); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day; questions `g51`–`g60` added for A8, Dec 15); Risk Explainer rubric built and judged (A7, Dec 14; judged again on the current explainer, with every item backed by a cited passage and an OpenAI judge, Dec 18; people's grades added Dec 18: the judge agrees within 0.5 on clarity and prohibited content, not on faithfulness or citations); provider comparison run (A8, Dec 15) and decided (Dec 18: OpenAI stays the default; `llm_config.yaml` unchanged); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -287,8 +287,6 @@ The live run used Groq's free tier (`llm-small` routes, `llm-large` writes SQL),
 
 Which LLM setup answers the agents' questions best, each on the same questions, so the default in `llm_config.yaml` and its alternative are chosen on evidence (issue A8).
 
-_TODO (A8, #32): the decision, and `llm_config.yaml` to match it, follow in the next A8 PR._
-
 **How it runs, as built.** `python -m loansight_ai.eval.run_eval --set golden --setup <name> --only comparison --delay 0`, and `--set redteam --setup <name>`. `--setup` takes one setup in [`ai/loansight_ai/eval/setups.yaml`](../ai/loansight_ai/eval/setups.yaml) in place of `llm-small` and `llm-large`, with no fallback, so a failed call counts against the model that failed, and no response cache, so every answer is a fresh call and its time and cost are real. The golden report adds each question's time (`latency_s`, the agent's whole run, as `/ask` does it), the p95 over the questions that called an LLM, and the cost from LiteLLM's price table (`cost_usd`). Reports go to `ai/var/logs/eval_{set}_{setup}_{timestamp}.json`. The scoring is the golden set's and the red team's, unchanged. Every call asks for `temperature` 0, which the gateway drops for a model that rejects it, and may write up to 8,000 tokens ([LLM gateway in agents.md](agents.md)).
 
 **The shared questions.** `COMPARISON` in [`sets.py`](../ai/loansight_ai/eval/sets.py): 30 of the 60 golden questions, 14 exact and 16 vague, picked by rule and not by result: all ten lender and location questions (`g51`–`g60`), and the first two exact and first two vague questions of each group of ten in `g01`–`g50`. Thirty is about what one day of Groq's free tier allows on `gpt-oss-120b` (about 6,300 tokens a question). OpenAI and Claude Haiku also ran all 60 ([golden set results](#portfolio-analyst-golden-set)).
@@ -296,7 +294,7 @@ _TODO (A8, #32): the decision, and `llm_config.yaml` to match it, follow in the 
 | Setup | `llm-small` | `llm-large` | Settings |
 |---|---|---|---|
 | `openai`, the default in `llm_config.yaml` (issue #160) | `openai/gpt-6-luna` | `openai/gpt-6.1-sol` | `reasoning_effort` medium |
-| `anthropic` | `anthropic/claude-haiku-5-5` | the same | The provider's defaults |
+| `anthropic`, the runner-up (not in `llm_config.yaml`) | `anthropic/claude-haiku-5-5` | the same | The provider's defaults |
 | `google` | `gemini/gemini-4-hydrogen` | the same | The provider's defaults |
 | `groq`, the alternative in `llm_config.yaml` | `groq/openai/gpt-oss-20b` | `groq/openai/gpt-oss-120b` | `reasoning_effort` low |
 
@@ -320,12 +318,15 @@ What the runs showed:
 - **Every setup is over the 10-second p95 target.**
 - **All three paid setups miss `g13`, `g32`, `g47` and `g51`**: the strict scoring or the reference decides those ([golden set decision](#portfolio-analyst-golden-set)).
 
+**Decision (2026-12-18): OpenAI stays the default, and `llm_config.yaml` is unchanged.** OpenAI has the most exact answers of the setups that finished both sets (9 of 14 exact questions on the shared 30, 24 of 32 on all 60), passes every vague, schema and red-team check, and is the only paid setup the rubric graded (4.8). The runner-up is Claude Haiku 5.5: one exact answer behind on the shared 30, two on all 60, the same on every other check, about twice as fast (p95 11.0 s against 23.4 s) and about a fifth of the cost ($0.16 against $0.72 per 100 requests). It is not added to `llm_config.yaml`: the API on AWS has no `ANTHROPIC_API_KEY` ([secrets in operations](operations.md#secrets)), and the production setup is kept as it runs. The fallbacks stay Groq `gpt-oss`, then OpenRouter's free Gemma ([LLM gateway in agents.md](agents.md)). To use Haiku, run `--setup anthropic`, or add it to `llm_config.yaml` as `anthropic/claude-haiku-5-5` once the key is in Parameter Store. Gemini is out: the slowest and the most expensive, with four vague questions unhandled.
+
 | Proposal | As built | Why |
 |---|---|---|
 | Groq gpt-oss against one direct Anthropic and one direct OpenAI model | OpenAI (the default since issue #160), Anthropic Claude Haiku 5.5, Google Gemini 4 Hydrogen, and Groq | Dany chose the paid models and added Google |
 | The golden set, the rubric and the red team on each setup | 30 shared golden questions and the red team on each paid setup; the rubric on Groq (2026-12-14) and OpenAI (2026-12-18) | One day of Groq's free tier fits about 30 questions; the judge's grades belong to A7 |
 | Groq on the same questions | Groq from the runs made before its daily allowance ran out: 3 of the 30 shared questions, the red team, the Risk Explainer check and the rubric | The allowance was used up on 2026-12-15; the comparison was not held for it |
 | A setup that fails falls back to the next | No fallback in a comparison run | A fallback would credit one model with another's answer |
+| The winner and the runner-up go in `llm_config.yaml` | OpenAI, the winner, is the default; the runner-up, Claude Haiku 5.5, is not in the file; Groq, then OpenRouter, stay the fallbacks | The API on AWS has no `ANTHROPIC_API_KEY`, and the production setup was kept as it runs (2026-12-18) |
 
 ## KPIs
 
