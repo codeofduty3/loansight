@@ -18,7 +18,7 @@ LoanSight takes in each Fannie Mae Single-Family Loan Performance release and **
 | | |
 |---|---|
 | Team | Julio Sepulveda (data engineering), Kahan (LLM and agents), Dany (cloud, application and ML) |
-| Proposal submitted | December 7, 2026 (revised); frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag |
+| Proposal submitted | December 7, 2026 (revised); frozen at the `proposal-submission` tag |
 | Design changed | December 11, 2026: one list instead of two (this Codelab) |
 | Final delivery | December 18, 2026 |
 
@@ -40,9 +40,9 @@ The platform has four parts:
 - **Data engineering:** Airflow and Spark on AWS EC2 load every loan from 2019 Q1 onward from the Fannie Mae API, plus HMDA, into S3 bronze, silver and gold Parquet layers, with data-quality checks that stop the run on failure.
 - **Data science:** a rules engine with severity tiers and an order for each tier, and a model retrained each release on payment-trouble loans.
 - **Agents:** a LangGraph router, a Risk Explainer and a Portfolio Analyst that reads the data through an MCP server.
-- **Application:** a FastAPI backend on an AWS EC2 instance ([API spec](https://loansight-api-docs-staging.vercel.app)) and a Streamlit front end on the same instance, with no password.
+- **Application:** a FastAPI backend on an AWS EC2 instance ([API docs](https://api.98-91-144-139.sslip.io/docs)) and a Streamlit front end on the same instance, with no password.
 
-**Status:** the rules, tiers and rule order are built; the model, the order check and the review queues are being built. The current design is in the repository's [`docs/`](https://github.com/codeofduty3/loansight/tree/staging/docs) folder, starting with [`model.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/model.md).
+**Status:** built, and the design was confirmed on December 14, 2026 (rule 0, below). The live app and API are deployed on AWS. The as-built details are in the repository's [`docs/`](https://github.com/codeofduty3/loansight/tree/main/docs) folder, starting with [`model.md`](https://github.com/codeofduty3/loansight/blob/main/docs/model.md).
 
 ## The problem
 Duration: 2:00
@@ -224,7 +224,7 @@ Releases up to December 2023 were scored by models whose training window include
 
 **4. A model trained on every loan did worse inside the tiers.** Its top 10% held fewer defaults than the r2 order in every tier (tier 4: 6,867 against 11,488), so the model now trains on payment-trouble loans only.
 
-**Limits.** The rule order and the model were both chosen on the same 20% sample and releases, and the split by 2020 was made after the results were seen. A test fixed before the run (a 250-loan queue from tiers 2 and 4 together) caught more defaults with the model, 342 against 287, but the model was ahead in 8 of 14 releases, short of the 10 it needed. So the design is **confirmed on the loans outside the sample** before the live release (rule 0, next section).
+**Limits.** The rule order and the model were both chosen on the same 20% sample and releases, and the split by 2020 was made after the results were seen. A test fixed before the run (a 250-loan queue from tiers 2 and 4 together) caught more defaults with the model, 342 against 287, but the model was ahead in 8 of 14 releases, short of the 10 it needed. The design was then **confirmed on the loans outside the sample** on December 14, 2026 (rule 0, next section).
 
 ## Evaluation and decision rules
 Duration: 2:00
@@ -282,7 +282,7 @@ Duration: 2:00
 ## API and application
 Duration: 3:00
 
-**API.** The full contract is an OpenAPI 3.1 (Swagger) spec: browse it at [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) or read [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml). It has 14 endpoints: loan lookup; the list with its summary and movement; each tier's review queue, reviews and confirmed loans; the agents (`/explain`, `/ask`); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.
+**API.** The full contract is an OpenAPI 3.1 spec: browse it at [api.98-91-144-139.sslip.io/docs](https://api.98-91-144-139.sslip.io/docs) or read [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/main/docs/api/openapi.yaml). It has 16 paths: loan lookup; the list with its summary and movement; each tier's review queue, reviews and confirmed loans; the agents (`/explain`, `/ask`); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.
 
 **Application.** A private Streamlit app. Every page has a release selector (replay March 2022 – June 2025, outcomes so far through March 2026, live June 2026) and a **Find a loan** box that opens any loan, on the list or not.
 
@@ -325,7 +325,7 @@ Duration: 2:00
 | M8 | Tests, CI and evaluation | All |
 | M9 | Update and redeploy the Codelab, video, README and cost report | All |
 
-The dry run of the wider check on the 20% sample is done (December 10–11) and set the design above. **Next is the confirmation (rule 0)** on the loans outside the sample, once the backfill has loaded the past releases. **If time runs short,** the minimum version is the rules, tiers and rule order for every release, with a review queue of 50 per tier, and the live June 2026 release; then the model and the order check, with rule 0's confirmation.
+The dry run of the wider check on the 20% sample (December 10–11) set the design above. The confirmation (rule 0) ran on December 14, 2026 on the loans outside the sample and confirmed it, with `L43` as the model. The as-built status of each part is in the docs pages linked above.
 
 Work is tracked on the [build board](https://github.com/orgs/codeofduty3/projects/1) and in [`docs/project-plan.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/project-plan.md).
 

@@ -14,12 +14,10 @@ Analysts work the list in a Streamlit app. They can see why each loan was flagge
 
 | | |
 |---|---|
-| **App** | Staging: [staging-app.98-91-144-139.sslip.io](https://staging-app.98-91-144-139.sslip.io), rebuilt on every merge to `staging`. Production: [app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io), deployed on the first merge to `main` (not yet released). No password: anyone with the link can open them, and each reviewer picks their name at a sign-in step before the app opens, which the browser then remembers ([Environments](docs/operations.md#environments)) |
-| **API** | Staging: [staging-api.98-91-144-139.sslip.io/docs](https://staging-api.98-91-144-139.sslip.io/docs) · Production: `https://api.98-91-144-139.sslip.io`, from the first merge to `main` · requests need an API key ([Secrets](docs/operations.md#secrets)) |
-| **API spec** | [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · **This is the staging spec, the contract we are building against. It switches to the production link after release.** |
-| **Codelab** | [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) · [`docs/codelab.md`](docs/codelab.md) · **This is the staging Codelab, rebuilt from `docs/codelab.md` on every merge to `staging`. It switches to the production link after release.** |
+| **App** | [app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io). No password: anyone with the link can open it, and each reviewer picks their name at a sign-in step before the app opens, which the browser then remembers ([Environments](docs/operations.md#environments)) |
+| **API** | [api.98-91-144-139.sslip.io/docs](https://api.98-91-144-139.sslip.io/docs) · requests need an API key ([Secrets](docs/operations.md#secrets)) |
+| **Codelab** | [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app) · [`docs/codelab.md`](docs/codelab.md) |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
-| **Proof of concept** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [`research/`](research/README.md) |
 | **Ask the repo** | Open an issue and comment `/ask <question>` (or add the `agent:ask` label); a read-only [agentic workflow](.github/workflows/ask-repo.md) on OpenAI (Codex) answers in one comment, citing the files it used |
 | **Proposal** | Frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag · [Codelab](https://loansight-codelab.vercel.app) · [video](https://youtu.be/y3k826GQ7TU) |
 
