@@ -928,7 +928,8 @@ def citation_excerpt(text: str | None, section_id: str) -> str | None:
     if body[:1].islower() and ". " in body:  # the chunk starts mid-sentence: drop the fragment
         body = body.split(". ", 1)[1]
     sentences = re.split(r"(?<=[.!?])\s+", body)
-    out = " ".join(sentences[:2]).strip()
+    complete = [x for x in sentences if x[-1:] in ".!?"]  # a cut-off tail is not a sentence
+    out = " ".join((complete or sentences)[:2]).strip()
     if not out:
         return None
     return out if len(out) <= 400 else out[:397].rstrip() + "..."

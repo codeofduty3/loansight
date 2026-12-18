@@ -676,3 +676,8 @@ def test_a_citation_excerpt_skips_a_fragment_at_the_start_of_a_chunk():
     assert citation_excerpt(text, "B3-5.3-02") == (
         "The greater the number of such incidences, the higher the credit risk."
     )
+
+
+def test_a_citation_excerpt_drops_a_cut_off_tail():
+    text = "B3-5.3-02 Payment History - Payment History: The greater the risk. For information"
+    assert citation_excerpt(text, "B3-5.3-02") == "The greater the risk."
