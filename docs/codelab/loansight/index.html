@@ -406,6 +406,39 @@
 
       </google-codelab-step>
     
+      <google-codelab-step label="Architecture: model features and target" duration="4">
+        <p><strong>Dependent variable (the target).</strong> For each loan that is active and not in default at a release, <code>default_next_12m</code> is 1 if the loan defaults in the next 12 months, and 0 otherwise. A loan that prepays inside the window without defaulting is 0. A default is 90 or more days delinquent outside forbearance, or a default zero-balance code.</p>
+<p><strong>Independent variables (the inputs).</strong> Every input uses only data known at the release month (point in time). Fields filled only at or after a default or exit are never inputs, and HMDA is used only for the fairness check. The inputs fall into four groups:</p>
+<table>
+<tr><td colspan="1" rowspan="1"><p>Group</p>
+</td><td colspan="1" rowspan="1"><p>Examples</p>
+</td><td colspan="1" rowspan="1"><p>Source</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Origination (fixed per loan)</p>
+</td><td colspan="1" rowspan="1"><p>Lower of the two credit scores, debt-to-income, combined LTV, original rate, log of original balance, loan term, mortgage insurance share</p>
+</td><td colspan="1" rowspan="1"><p>Origination fields</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Payment behavior (36 months to the release)</p>
+</td><td colspan="1" rowspan="1"><p>Months 30 and 60 days late now, late months in the last 6 and 12, months since the last late payment, worst delinquency in 12 months, cures in 36 months</p>
+</td><td colspan="1" rowspan="1"><p>Monthly payment status</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Forbearance and loan state</p>
+</td><td colspan="1" rowspan="1"><p>In forbearance now, months in forbearance in 12, loan age, rate change since origination</p>
+</td><td colspan="1" rowspan="1"><p>Monthly fields</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Categories (one-hot)</p>
+</td><td colspan="1" rowspan="1"><p>Loan purpose, occupancy, first-time buyer, state, servicer</p>
+</td><td colspan="1" rowspan="1"><p>Origination and monthly fields</p>
+</td></tr>
+</table>
+<p><strong>The model.</strong> A logistic regression (<code>L43</code>) trained only on payment-trouble loans. It builds on the earlier model with six changes (bands on late payments, a tier term, consecutive late months, forbearance months, LTV today and servicer). An L1 (lasso) check kept the columns that stayed in at least 80% of 50 half-samples, which left <strong>43 inputs</strong>. Each input is median-filled, standardized, then fed to the regression, which gives a calibrated probability of default.</p>
+<p><strong>Why 43.</strong> On the loans outside the development sample, the 43-input model held 1,481 defaults in each tier&#39;s first 50, against 1,468 for the full set. The rule fixed before the run keeps the smaller set when it does at least as well.</p>
+<p><strong>Not used.</strong> Credit scores at issuance and current, income, classic FICO and Vantage scores, and the high-LTV refinance indicator are not in the Fannie Mae files. Economic features (house prices, unemployment, mortgage rates) were a stretch goal and did not pass their decision rule. Protected characteristics and area-level proxies are not inputs.</p>
+<p>The full list of inputs, their gold columns and the dropped columns is in <a href="https://github.com/codeofduty3/loansight/blob/main/docs/model.md#4-inputs-independent-variables" target="_blank"><code>docs/model.md</code></a>.</p>
+
+
+      </google-codelab-step>
+    
       <google-codelab-step label="Architecture: default label and the list" duration="3">
         <ul>
 <li><strong>Default:</strong> 90+ days delinquent (field 40 ≥ 3) outside forbearance (field 102 ≠ F), or a default zero-balance code (02, 03, 09, 15).</li>

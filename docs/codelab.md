@@ -236,6 +236,28 @@ Six tables are copied from gold as they are. The others are built for the file: 
 
 Every column and type is in [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/main/docs/data.md#serving-file).
 
+## Architecture: model features and target
+Duration: 4:00
+
+**Dependent variable (the target).** For each loan that is active and not in default at a release, `default_next_12m` is 1 if the loan defaults in the next 12 months, and 0 otherwise. A loan that prepays inside the window without defaulting is 0. A default is 90 or more days delinquent outside forbearance, or a default zero-balance code.
+
+**Independent variables (the inputs).** Every input uses only data known at the release month (point in time). Fields filled only at or after a default or exit are never inputs, and HMDA is used only for the fairness check. The inputs fall into four groups:
+
+| Group | Examples | Source |
+|---|---|---|
+| Origination (fixed per loan) | Lower of the two credit scores, debt-to-income, combined LTV, original rate, log of original balance, loan term, mortgage insurance share | Origination fields |
+| Payment behavior (36 months to the release) | Months 30 and 60 days late now, late months in the last 6 and 12, months since the last late payment, worst delinquency in 12 months, cures in 36 months | Monthly payment status |
+| Forbearance and loan state | In forbearance now, months in forbearance in 12, loan age, rate change since origination | Monthly fields |
+| Categories (one-hot) | Loan purpose, occupancy, first-time buyer, state, servicer | Origination and monthly fields |
+
+**The model.** A logistic regression (`L43`) trained only on payment-trouble loans. It builds on the earlier model with six changes (bands on late payments, a tier term, consecutive late months, forbearance months, LTV today and servicer). An L1 (lasso) check kept the columns that stayed in at least 80% of 50 half-samples, which left **43 inputs**. Each input is median-filled, standardized, then fed to the regression, which gives a calibrated probability of default.
+
+**Why 43.** On the loans outside the development sample, the 43-input model held 1,481 defaults in each tier's first 50, against 1,468 for the full set. The rule fixed before the run keeps the smaller set when it does at least as well.
+
+**Not used.** Credit scores at issuance and current, income, classic FICO and Vantage scores, and the high-LTV refinance indicator are not in the Fannie Mae files. Economic features (house prices, unemployment, mortgage rates) were a stretch goal and did not pass their decision rule. Protected characteristics and area-level proxies are not inputs.
+
+The full list of inputs, their gold columns and the dropped columns is in [`docs/model.md`](https://github.com/codeofduty3/loansight/blob/main/docs/model.md#4-inputs-independent-variables).
+
 ## Architecture: default label and the list
 Duration: 3:00
 
