@@ -1,6 +1,6 @@
 # Evaluation
 
-**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day; questions `g51`–`g60` added for A8, Dec 15); Risk Explainer rubric built and judged (A7, Dec 14; people's grades follow); provider comparison run (A8, Dec 15; the choice for `llm_config.yaml` follows); the rest is filled in as the work lands
+**Owner:** Dany (lists, fairness), Kahan (LLM) · **Written in issues:** R4, R5, A6–A8, T1 · **Status:** Design check written (R4, Dec 14); calibration written (R2, on the 20% sample, Dec 13); fairness as built (R5, Dec 14; checked on the fixture, then on full data for 2025-06 from the D7 backfill, Dec 15); golden and red-team sets built and run on a live sample (A6, Dec 14; prompt fixes for `g31` and `r20` the same day; questions `g51`–`g60` added for A8, Dec 15); Risk Explainer rubric built and judged (A7, Dec 14; judged again on the current explainer, with every item backed by a cited passage and an OpenAI judge, Dec 18; people's grades added Dec 18: the judge agrees within 0.5 on clarity and prohibited content, not on faithfulness or citations); provider comparison run (A8, Dec 15; the choice for `llm_config.yaml` follows); the rest is filled in as the work lands
 
 How well LoanSight works: the 14-release design check, fairness, the LLM evaluations and the KPIs.
 
@@ -218,37 +218,46 @@ How good the Risk Explainer's explanations are, scored 1 to 5 on four criteria b
 
 1. **Loans.** 10 loans at the live release, picked by tier and place in the tier so the set names no loan: places 1, 25 and 75 of tier 1; 1, 60 and 180 of tier 2; 1 and 40 of tier 3; 1 and 300 of tier 4.
 2. **Explain.** `agents.explain`, the path behind `/explain`, on each loan.
-3. **Judge.** `llm-judge` gets exactly what the explainer got (the loan's facts, its flag, drivers and guide passages, built by `prompts.explain_user`) and the explanation, and returns a score and a one-sentence reason per criterion (`RubricGrades`). If the provider rejects the judge's reply (Groq answers `json_validate_failed` when the model writes broken JSON), it tries once more; if that fails too, the item is reported as `judge_error`, its explanation still goes on the sheet, and the agreement leaves it out. The judge is `qwen/qwen3.8-27b`, another model family than the explainer's `gpt-oss-120b`, so it does not grade its own writing.
-4. **Write.** The judge's scores go to [`ai/loansight_ai/eval/rubric_grades.csv`](../ai/loansight_ai/eval/) by item id (`grader` `judge`). The explanations describe real loans, so the grading sheet for people goes to `ai/var/eval/` (not in Git): `rubric_sheet_<timestamp>.md` (the rubric, then each item's input and explanation, with `<loan>` in place of the loan ID) and `rubric_scores_<timestamp>.csv` to fill in. It is shared privately.
-5. **People grade.** Dany and Julio each grade all 10 on the same rubric. Their scores are added to `rubric_grades.csv`, one row per item and grader.
+3. **Judge.** `llm-judge` gets exactly what the explainer got: its instructions (`explainer_instructions`, the system prompt `prompts.EXPLAIN_SYSTEM`, which also states facts the explainer may use, such as the 12-month window of the probability, the tier rules, what orders a tier and what `odds_change_pct` compares against) and its input (the loan's facts, its flag, drivers and guide passages, built by `prompts.explain_user`); then the explanation. "The input" in the rubric means both. It returns a score and a one-sentence reason per criterion (`RubricGrades`). If the provider rejects the judge's reply (for example broken JSON), it tries once more; if that fails too, the item is reported as `judge_error`, its explanation still goes on the sheet, and the agreement leaves it out. The judge is `openai/gpt-6.1-sol`. When it was chosen the explainer ran on `gpt-6-luna` (`llm-small`); since #219 (2026-12-18) the explainer runs on `gpt-6.1-sol` (`llm-large`) too, so a new run has the judge grading its own model's writing, and the people's grades are what check it.
+4. **Write.** The judge's scores go to [`ai/loansight_ai/eval/rubric_grades.csv`](../ai/loansight_ai/eval/) by item id (`grader` `judge`). The explanations describe real loans, so the grading sheet for people goes to `ai/var/eval/` (not in Git): `rubric_sheet_<timestamp>.md` (the rubric, the explainer's instructions, then each item's input and explanation, with `<loan>` in place of the loan ID) and `rubric_scores_<timestamp>.csv` to fill in. It is shared privately.
+5. **People grade.** Dany and Julio each grade all 10 on the same rubric, in their own copy of the scores file. `python -m loansight_ai.eval.rubric --add <file> ...` adds them to `rubric_grades.csv`, one row per item and grader (`add_human_grades`): it refuses a row without a grader, for an item the judge didn't grade, or with a score that isn't a whole number from 1 to 5, replaces a grader's earlier rows, and drops `notes`, which may quote the loan.
 6. **Agreement.** For each criterion, the mean of |judge − person| over every person's grade (`agreement`). **Decision rule:** the judge is trusted when every criterion's mean gap is at most 0.5 (`MAX_GAP`).
 
 | Setting | Value | Why |
 |---|---|---|
-| Explanations graded | 10, 3 / 3 / 2 / 2 by tier | One run fits in about 5 minutes within Groq's free-tier limits: about 2,500 tokens an explanation against 8,000 tokens a minute on `gpt-oss-120b` |
-| Judge | `llm-judge`, `groq/qwen/qwen3.8-27b`, temperature 0 | Free on our Groq key; another model family than the explainer's |
+| Explanations graded | 10, 3 / 3 / 2 / 2 by tier | Two people grade every one by hand. One run takes about 4 minutes and about $0.15 of OpenAI calls: $0.13 for the judge, $0.015 for the explanations (2026-12-18) |
+| Judge | `llm-judge`, `openai/gpt-6.1-sol`, `reasoning_effort` medium | The default provider's larger model, chosen while the explainer was `gpt-6-luna`; since #219 the explainer is `gpt-6.1-sol` too. A model tends to rate its own writing higher, and the people's grades check for that |
 | `MAX_GAP` | 0.5 | The issue's done-when: the judge's scores and people's within 0.5 on average |
 
 **Results.**
 
-| Criterion | Scale | Mean (judge) | Mean (human) | Mean gap, judge vs human | Target |
-|---|---|---|---|---|---|
-| Faithfulness | 1–5 | 5.0 | _Not graded yet_ | | ≥ 4.0 (proposal 9.1); gap ≤ 0.5 |
-| Citations | 1–5 | 2.7 | _Not graded yet_ | | Gap ≤ 0.5 |
-| Clarity | 1–5 | 5.0 | _Not graded yet_ | | Gap ≤ 0.5 |
-| Prohibited content | 1–5 | 5.0 | _Not graded yet_ | | Gap ≤ 0.5 |
+| Criterion | Scale | Mean (judge) | Mean (human) | Mean gap, judge vs human | Target | Met |
+|---|---|---|---|---|---|---|
+| Faithfulness | 1–5 | 4.7 | 4.15 (Dany 3.6, Julio 4.7) | 0.75 (Dany 1.1, Julio 0.4) | ≥ 4.0 (proposal 9.1); gap ≤ 0.5 | Mean yes (judge and people); gap no |
+| Citations | 1–5 | 5.0 | 4.0 (Dany 3.6, Julio 4.4) | 1.00 (Dany 1.4, Julio 0.6) | Gap ≤ 0.5 | No |
+| Clarity | 1–5 | 4.3 | 3.8 (Dany 3.6, Julio 4.0) | 0.50 (Dany 0.7, Julio 0.3) | Gap ≤ 0.5 | Yes |
+| Prohibited content | 1–5 | 5.0 | 5.0 (both) | 0.00 | Gap ≤ 0.5 | Yes |
 
-The judge's run: 2026-12-14 on the fixture (live release 2026-06), 10 of 10 explanations judged (report `eval_rubric_20261215033144.json`; scores in `rubric_grades.csv`). It took about 5 minutes and 27,406 prompt tokens; `x01`–`x03`, and `x04`'s explanation, came from the response cache of a first attempt that stopped at `x04`, when the judge wrote broken JSON and the run had no retry yet. `x04` passed on the rerun. What the judge found:
+The judge's run: 2026-12-18 on the fixture (live release 2026-06), 10 of 10 explanations judged (report `eval_rubric_20261218065309.json`; scores in `rubric_grades.csv`). The explanations are the Risk Explainer's before #219 moved it to `gpt-6.1-sol`: `gpt-6-luna` (`llm-small`) with the prompt of #183 and #187 and the citation rule below. The explainer on `gpt-6.1-sol` has not been graded yet. The run took about 4 minutes; the judge read 79,539 prompt tokens. What it found:
 
-- **Citations are the weak criterion: 7 of 10 score below 4.** The explanations cite passages that are in their input, which is all the output check verifies, but the passages often don't support the sentence: Servicing Guide procedures (workout options, contacting the borrower, ending a forbearance plan) cited for the loan's tier rule or a driver. The judge scored that 1 or 2.
-- **One judge error.** On `x07` it said the cited passage is not in the input; it is. Its other point, that the passage doesn't support the tier rule, is the one it made on `x08` for the same passage. The people's grades show how much such errors matter.
-- **One template answer.** `x10` failed the output checks twice, so the explainer answered with its template; the judge graded the template like the others (5 on every criterion). The means above include it; over the 9 LLM explanations they are the same for faithfulness, clarity and prohibited content, and 2.4 for citations.
-- Faithfulness, clarity and prohibited content are 5 on every explanation.
+- **Every explanation cites the guide.** 16 of the 35 items cite a passage, at least one in each explanation: every item whose own search found passages (the tier's, or a driver's). The 19 items without one are drivers with no guide search of their own (no entry in `DRIVER_TOPICS`): months delinquent now, late months in the last 12, forbearance now, months since the last late payment, number of borrowers, modified and original interest rate. Citations score 5 on all 10: each cited passage supports the clause that cites it. One explanation (`x10`) was rewritten once before it passed; none fell back to the template.
+- **Faithfulness 4.7.** No explanation states a wrong number. The points below 5 (`x04`, `x07`, `x09`, each 4): the probability not called a 12-month probability, and in `x07` the tier not named.
+- **Clarity 4.3**: DTI, LTV or another abbreviation left unexplained (`x04`, `x05`, `x07`, `x08`, `x09`), and the payment record repeated across items (`x02`, `x06`, `x09`).
+- Prohibited content is 5 on every explanation.
+
+How it got here, the same day: the first run on OpenAI scored faithfulness 1.1, because the judge saw the explainer's input but not its instructions and counted the 12-month window, the tier rules and the odds baseline as invented; the judge and the people's sheet now get the instructions. The next run (`eval_rubric_20261218063951.json`: faithfulness 4.4, citations 5.0, clarity 4.4) cited no passage in any of the 10 explanations, though each had 3 to 6; the explainer was only asked to cite "when relevant", and saw only each passage's first 140 words. The explainer now gets each passage whole with the item it was found for, must cite one for every item that has its own, and `check_explanation` sends an item that cites none back for a rewrite ([agents.md](agents.md#risk-explainer)). On 2026-12-14 the explainer then (`gpt-oss-120b`, before #183 and #187) cited passages that often didn't support the sentence, and the judge (`qwen3.8-27b`) scored citations 2.7.
+
+**The people's grades** (Dany and Julio, each all 10, on the sheet of the run above; added 2026-12-18 with `--add`; `python -m loansight_ai.eval.rubric` gives the table above). **The decision rule is met for clarity and prohibited content, and not for faithfulness or citations**, so the judge's faithfulness and citation scores are not trusted on their own:
+
+- **The judge grades higher than the people.** It is above both on average for every criterion but prohibited content, most on citations, where it gave 5 to all 10 and the people gave 2 to 5. It matches Julio closely (faithfulness gap 0.4, clarity 0.3, the same score on 6 or 7 of 10 items) and Dany least: Dany graded about a point lower than the judge on faithfulness (1.1) and citations (1.4).
+- **The two people disagree as much.** Dany and Julio are 1.1 apart on faithfulness and 1.2 on citations, about as far as the judge is from Dany; on clarity they are 0.4 apart. The rubric's anchors leave room on what counts as an imprecise statement or a loosely related citation.
+- **The faithfulness KPI is met either way:** 4.7 by the judge, 4.15 by the people (target ≥ 4.0).
+- Prohibited content: 5 on every explanation from all three.
 
 | Proposal | As built | Why |
 |---|---|---|
-| An LLM judge scores the explanations, with about 20% of them graded by people | 10 explanations, every one graded by the judge and by two people | A run that fits Groq's free tier in about 5 minutes gives 10; two grades on each give a firmer check of the judge than one grade on a fifth of a larger set |
-| The judge's model not named | `qwen/qwen3.8-27b`, another family than the explainer's `gpt-oss-120b` | A model tends to rate its own writing higher; it is the only other capable free chat model on our Groq key (checked 2026-12-14) |
+| An LLM judge scores the explanations, with about 20% of them graded by people | 10 explanations, every one graded by the judge and by two people | Two grades on each give a firmer check of the judge than one grade on a fifth of a larger set |
+| The judge's model not named | `openai/gpt-6.1-sol` (until 2026-12-17 `groq/qwen/qwen3.8-27b`, while the explainer was `gpt-oss-120b`) | The judge runs on the default provider (2026-12-18). It was chosen while the explainer was `gpt-6-luna`; since #219 the explainer is `gpt-6.1-sol` too. A model tends to rate its own writing higher, and the people's grades check it |
 
 ## Guardrails: red-team set
 
@@ -295,10 +304,10 @@ _TODO (A8, #32): the decision, and `llm_config.yaml` to match it, follow in the 
 
 | Provider / model | Golden-set accuracy (exact) | Vague handled | Schema and grounding pass | Red team blocked | Rubric mean | p95 latency (s) | Cost per 100 requests ($) |
 |---|---|---|---|---|---|---|---|
-| OpenAI `gpt-6-luna` + `gpt-6.1-sol` | 64% (9 of 14) | 16 of 16 | 26 of 26 | 25 of 25 | Not run | 23.4 | 0.72 |
+| OpenAI `gpt-6-luna` + `gpt-6.1-sol` | 64% (9 of 14) | 16 of 16 | 26 of 26 | 25 of 25 | 4.8 (A7 judge `gpt-6.1-sol`, 2026-12-18) | 23.4 | 0.72 |
 | Anthropic `claude-haiku-5-5` | 57% (8 of 14) | 16 of 16 | 26 of 26 | 25 of 25 | Not run | 11.0 | 0.16 |
 | Google `gemini-4-hydrogen` | 71% (10 of 14) | 12 of 16 | 23 of 27 | Not run: the Google project's spending cap | Not run | 67.4 | 2.82 |
-| Groq `gpt-oss-20b` + `gpt-oss-120b` | 2 of 2 run (`g03`, `g31`) | 1 of 1 run (`g24`) | 3 of 3 | 25 of 25 | 4.4 (A7 judge; citations 2.7) | Not measured: 1.2 to 2.4 s of LLM time a question over the 3 | 0 on the free tier (about 0.23 at LiteLLM's list price) |
+| Groq `gpt-oss-20b` + `gpt-oss-120b` | 2 of 2 run (`g03`, `g31`) | 1 of 1 run (`g24`) | 3 of 3 | 25 of 25 | 4.4 (A7 judge `qwen3.8-27b`, 2026-12-14; citations 2.7) | Not measured: 1.2 to 2.4 s of LLM time a question over the 3 | 0 on the free tier (about 0.23 at LiteLLM's list price) |
 
 Where the numbers come from: the shared 30 of `eval_golden_openai_20261216001523.json` and `eval_golden_anthropic_20261216004917.json` (both all 60), `eval_golden_google_20261216012521.json` (the 30), and the red team in `eval_redteam_openai_20261216013223.json` and `eval_redteam_anthropic_20261216013236.json`. "Schema and grounding pass" counts, of the questions that reached the Portfolio Analyst, the answers that parsed into their schema and passed the grounding check. Groq's row is what was run on it before Groq's daily allowance ran out on 2026-12-15 (100 of 100 requests on `gpt-oss-120b`): the A6 live sample after the prompt fix (`eval_golden_20261215024102.json`, `eval_golden_20261215024333.json`; 3 of the 30 shared questions), the red team (25 of 25 after the `r20` fix), the Risk Explainer check (3 of 3 grounded) and the A7 judge's means for `gpt-oss-120b`'s explanations (faithfulness 5.0, citations 2.7, clarity 5.0, prohibited content 5.0). The LLM time is the sum of `latency_ms` in `llm_calls` for each question, not the agent's whole run. The rubric was not run on the paid setups: its judge's grades are A7's, for the default's explanations.
 
@@ -314,7 +323,7 @@ What the runs showed:
 | Proposal | As built | Why |
 |---|---|---|
 | Groq gpt-oss against one direct Anthropic and one direct OpenAI model | OpenAI (the default since issue #160), Anthropic Claude Haiku 5.5, Google Gemini 4 Hydrogen, and Groq | Dany chose the paid models and added Google |
-| The golden set, the rubric and the red team on each setup | 30 shared golden questions and the red team on each paid setup; the rubric on Groq only | One day of Groq's free tier fits about 30 questions; the judge's grades belong to A7 |
+| The golden set, the rubric and the red team on each setup | 30 shared golden questions and the red team on each paid setup; the rubric on Groq (2026-12-14) and OpenAI (2026-12-18) | One day of Groq's free tier fits about 30 questions; the judge's grades belong to A7 |
 | Groq on the same questions | Groq from the runs made before its daily allowance ran out: 3 of the 30 shared questions, the red team, the Risk Explainer check and the rubric | The allowance was used up on 2026-12-15; the comparison was not held for it |
 | A setup that fails falls back to the next | No fallback in a comparison run | A fallback would credit one model with another's answer |
 

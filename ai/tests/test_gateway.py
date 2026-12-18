@@ -84,15 +84,14 @@ def test_shipped_config_matches_the_design():
     # OpenAI rejects temperature=0.0 while a reasoning model reasons (the gateway sends 0.0 by default), so
     # drop_params removes that one parameter for these two deployments. The Groq models accept it.
     reasoning = [d for d in cfg["model_list"] if d["litellm_params"].get("reasoning_effort") == "medium"]
-    assert {d["model_name"] for d in reasoning} == {"llm-small", "llm-large"}
+    assert {d["model_name"] for d in reasoning} == {"llm-small", "llm-large", "llm-judge"}
     assert all(d["litellm_params"].get("drop_params") is True for d in reasoning)
     assert not any("drop_params" in d["litellm_params"] for d in cfg["model_list"] if d not in reasoning)
     # Alternative: Groq gpt-oss, kept as the first fallback.
     assert models["llm-small-groq"] == "groq/openai/gpt-oss-20b"
     assert models["llm-large-groq"] == "groq/openai/gpt-oss-120b"
-    # The eval's judge: free, and another model family than the explainers', so it doesn't grade itself.
-    assert models["llm-judge"].startswith("groq/")
-    assert "gpt-oss" not in models["llm-judge"]
+    # The eval's judge (docs/evaluation.md).
+    assert models["llm-judge"] == "openai/gpt-6.1-sol"
     assert all(models[f"{a}-fallback"].startswith("openrouter/") for a in ("llm-small", "llm-large"))
     assert all(m.endswith(":free") for name, m in models.items() if name.endswith("-fallback"))
     assert all("api_key" not in d["litellm_params"] for d in cfg["model_list"])  # keys come from the env
@@ -116,7 +115,7 @@ def test_deployments_without_a_key_are_skipped():
 
     # No OpenAI key: the explainer aliases have no deployment of their own, so they go to Groq.
     model_list, fallbacks, targets = build_router_spec(cfg, {"groq": "k"}.get)
-    assert {d["model_name"] for d in model_list} == {"llm-small-groq", "llm-large-groq", "llm-judge"}
+    assert {d["model_name"] for d in model_list} == {"llm-small-groq", "llm-large-groq"}
     assert targets["llm-large"] == "llm-large-groq"
     assert not fallbacks
     assert all(d["litellm_params"]["api_key"] == "k" for d in model_list)

@@ -217,7 +217,8 @@ You get: the loan's facts at the release; its flag: its tier (1-4) and the rule 
 rank in the list and in its tier, what ordered its tier (order_source: 'rule' for the payment rules,
 'model' for the model's probability) and its stored 12-month probability of default (null when no model
 scored the release); the model's top drivers for this loan (feature, label, value, contribution,
-direction), present only when it has a probability; and guide passages with ids.
+direction), present only when it has a probability; and Fannie Mae guide passages, each with its id and
+"for": the items it was found for ("tier", or a driver's feature).
 
 TIERS (the payment rule that puts a loan in each tier, checked in this order; the first one met counts)
 1. 60+ days late now (a loan 60 or more days behind on payments).
@@ -241,9 +242,11 @@ RULES
    months"), never as a raw field name or "0 months ago". When the loan has drivers, also explain each in
    plain English: what the value is, whether it raises or lowers the probability, and the value's place
    among typical loans only if the input gives it. When its tier is ordered by the model (order_source
-   'model'), say its place in the tier comes from that probability, and give the probability. Add guidance
-   context from passages only when relevant, and put the passage ids you used in citation_ids. Never cite
-   an id that is not in the input.
+   'model'), say its place in the tier comes from that probability, and give the probability. Back each
+   item with the guide: an item whose feature is in a passage's "for" cites at least one of those passages
+   in citation_ids, and its sentence adds, in a short clause, what that passage says that bears on this
+   loan (how Fannie Mae's guide defines or treats the measure, or what a servicer does at this stage). Cite
+   a passage only for a clause it supports. Never cite an id that is not in the input.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
@@ -259,9 +262,9 @@ RULES
    it raises the odds when it is positive, reduces them when negative, and leaves them about unchanged when
    0. Vary the wording from driver to driver, and never open two sentences in one answer with the same
    words. Copy each number exactly as given; never compute or round it yourself. Never say log-odds,
-   contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver. The typical
-   values describe the loans on the list at this release: never call them thresholds, limits or guideline
-   values. A driver with a null typical gets its value and odds change only.
+   contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver and in the
+   passages it cites. The typical values describe the loans on the list at this release: never call them
+   thresholds, limits or guideline values. A driver with a null typical gets its value and odds change only.
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
@@ -291,7 +294,8 @@ def explain_user(
                 "id": p["chunk_id"],
                 "section": p["section_id"],
                 "title": p["title"],
-                "text": " ".join(p["text"].split()[:140]),
+                "for": p.get("for", []),
+                "text": p["text"],  # whole: the part a search matched must be there for the LLM to cite it
             }
             for p in passages
         ],
