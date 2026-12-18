@@ -342,7 +342,7 @@ async def test_explain_loan_with_citations(env):
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
-    assert llm.calls["explain"][0]["alias"] == "llm-large"  # gpt-6.1-sol: the Risk Explainer moved from gpt-6-luna to Sol
+    assert llm.calls["explain"][0]["alias"] == "llm-large"  # gpt-6.1-sol, moved from gpt-6-luna
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
     assert llm.calls["explain"][0]["cache_scope"] == s["data_version"]  # cached replies end with the data
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
