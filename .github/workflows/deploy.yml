@@ -12,8 +12,8 @@ name: Deploy
 #                   way as the API; app_tag redeploys an image already in ECR.
 #   API spec site:  main    -> loansight-api-docs.vercel.app (production)
 #                   staging -> loansight-api-docs-staging.vercel.app (a preview deploy, aliased to that fixed name)
-#   Codelab:        main    -> loansight-codelab.vercel.app (production)
-#                   staging -> loansight-codelab-staging.vercel.app (a preview deploy, aliased to that fixed name)
+#   Codelab:        main    -> loansight-codelab-2.vercel.app (production)
+#                   staging -> loansight-codelab-2-staging.vercel.app (a preview deploy, aliased to that fixed name)
 
 on:
   push:
@@ -342,8 +342,8 @@ jobs:
       # Its own token: each Vercel token is scoped to one project (the API spec site uses VERCEL_API_DOCS_TOKEN).
       VERCEL_TOKEN: ${{ secrets.VERCEL_CODELAB_TOKEN }}
       VERCEL_TELEMETRY_DISABLED: "1"
-      PROD_DOMAIN: loansight-codelab.vercel.app
-      STAGING_DOMAIN: loansight-codelab-staging.vercel.app
+      PROD_DOMAIN: loansight-codelab-2.vercel.app
+      STAGING_DOMAIN: loansight-codelab-2-staging.vercel.app
       # Same claat build as the committed export (9a8beae); bump both together.
       CLAAT_VERSION: v0.0.0-20240220115335-873fe39d02dc
     steps:

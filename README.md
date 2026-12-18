@@ -16,7 +16,7 @@ Analysts work the list in a Streamlit app. They can see why each loan was flagge
 |---|---|
 | **App** | [app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io). No password: anyone with the link can open it, and each reviewer picks their name at a sign-in step before the app opens, which the browser then remembers ([Environments](docs/operations.md#environments)) |
 | **API** | [api.98-91-144-139.sslip.io/docs](https://api.98-91-144-139.sslip.io/docs) · requests need an API key ([Secrets](docs/operations.md#secrets)) |
-| **Codelab** | [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app) · [`docs/codelab.md`](docs/codelab.md) |
+| **Codelab** | [loansight-codelab-2.vercel.app](https://loansight-codelab-2.vercel.app) · [`docs/codelab.md`](docs/codelab.md) |
 | **Docs** | [`docs/`](docs/README.md): architecture, data, model, agents, evaluation, operations |
 | **Ask the repo** | Open an issue and comment `/ask <question>` (or add the `agent:ask` label); a read-only [agentic workflow](.github/workflows/ask-repo.md) on OpenAI (Codex) answers in one comment, citing the files it used |
 | **Proposal** | Frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag · [Codelab](https://loansight-codelab.vercel.app) · [video](https://youtu.be/y3k826GQ7TU) |

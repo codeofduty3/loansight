@@ -691,8 +691,8 @@ Two environments, staging and production, each with its own API container, Strea
 
 | Environment | URLs | Deploys from | Runs on |
 |---|---|---|---|
-| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), app `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-staging.vercel.app) | Every merge to `staging` | `api-staging` and `app-staging` on the API instance; Vercel |
-| Production | API `https://api.98-91-144-139.sslip.io`, app `https://app.98-91-144-139.sslip.io`, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab.vercel.app) | Every merge to `main`, after an approval | `api-production` and `app-production` on the API instance; Vercel |
+| Staging | API `https://staging-api.98-91-144-139.sslip.io` (Elastic IP 98.91.144.139, `terraform output api_urls`, Dec 13 2026), app `https://staging-app.98-91-144-139.sslip.io` (`terraform output app_urls`), [API spec](https://loansight-api-docs-staging.vercel.app), [Codelab](https://loansight-codelab-2-staging.vercel.app) | Every merge to `staging` | `api-staging` and `app-staging` on the API instance; Vercel |
+| Production | API `https://api.98-91-144-139.sslip.io`, app `https://app.98-91-144-139.sslip.io`, [API spec](https://loansight-api-docs.vercel.app), [Codelab](https://loansight-codelab-2.vercel.app) | Every merge to `main`, after an approval | `api-production` and `app-production` on the API instance; Vercel |
 
 The app URLs are what Terraform computes from the Elastic IP; they answer once the instance has been rebuilt with the app ([Set up deploys](#set-up-deploys-once), step 1). Until the new staging app is confirmed working, the Streamlit Community Cloud apps `loansight-staging` and `loansight` keep running; turning them off is Dany's call.
 
