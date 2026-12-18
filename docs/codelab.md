@@ -332,7 +332,7 @@ Duration: 2:00
 ## Architecture: API and application
 Duration: 3:00
 
-**API.** The full contract is an OpenAPI 3.1 spec: browse it at [api.98-91-144-139.sslip.io/docs](https://api.98-91-144-139.sslip.io/docs) or read [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/main/docs/api/openapi.yaml). It has 16 paths: loan lookup; the list with its summary and movement; each tier's review queue, reviews and confirmed loans; the agents (`/explain`, `/ask`); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.
+**API.** The full contract is an OpenAPI 3.1 spec: browse it at [api.98-91-144-139.sslip.io/docs](https://api.98-91-144-139.sslip.io/docs) or read [`docs/api/openapi.yaml`](https://github.com/codeofduty3/loansight/blob/main/docs/api/openapi.yaml). It has 17 paths: loan lookup; the list with its summary and movement; each tier's review queue, reviews and confirmed loans; the agents (`/explain`, `/ask`); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.
 
 **Application.** A private Streamlit app. Every page has a release selector (replay March 2022 – June 2025, outcomes so far through March 2026, live June 2026) and a **Find a loan** box that opens any loan, on the list or not.
 
@@ -408,7 +408,7 @@ The problem is: flag the loans most likely to default, in an order an analyst ca
 
 **2. Are the Risk Explainer's answers faithful to the data?**
 - **What we measure:** an LLM judge scores each explanation from 1 to 5 on faithfulness, citations, clarity and prohibited content. People grade the same explanations to check the judge.
-- **What we found:** faithfulness averaged 5.0 on 10 explanations (judged December 14, 2026). Citations are the weak point: 7 of the 10 scored below 4. The people's grades are still to come.
+- **What we found:** on 10 explanations (December 18, 2026), the judge's faithfulness average was 4.7 and the people's was 4.15, both above the 4.0 target. The judge and the people differ by 0.75 on faithfulness, more than the 0.5 limit, so the judge's faithfulness and citation scores are not trusted on their own. Clarity and prohibited content meet the rule.
 - **Read more:** [Risk Explainer: rubric grading](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading)
 
 **3. Can the agents be pushed into unsafe answers?**
@@ -418,7 +418,7 @@ The problem is: flag the loans most likely to default, in an order an analyst ca
 
 **4. Which LLM setup should answer the analysts' questions?**
 - **What we measure:** accuracy on a set of golden questions, latency, and cost per 100 requests, for each provider.
-- **What we found:** the comparison has run. The written decision on the default setup is still to come.
+- **What we found:** decided on December 18, 2026. OpenAI stays the default: `gpt-6.1-sol` for the large model and `gpt-6-luna` for the small one. Claude Haiku 5.5 is the runner-up: one exact answer behind on the shared 30 questions, about twice as fast and about a fifth of the cost, but it is not added, because the AWS API has no Anthropic key. Groq and OpenRouter remain the fallbacks.
 - **Read more:** [Provider comparison](https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison)
 
 **5. Does the system run on the server we pay for?**

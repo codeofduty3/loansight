@@ -551,7 +551,7 @@
       </google-codelab-step>
     
       <google-codelab-step label="Architecture: API and application" duration="3">
-        <p><strong>API.</strong> The full contract is an OpenAPI 3.1 spec: browse it at <a href="https://api.98-91-144-139.sslip.io/docs" target="_blank">api.98-91-144-139.sslip.io/docs</a> or read <a href="https://github.com/codeofduty3/loansight/blob/main/docs/api/openapi.yaml" target="_blank"><code>docs/api/openapi.yaml</code></a>. It has 16 paths: loan lookup; the list with its summary and movement; each tier&#39;s review queue, reviews and confirmed loans; the agents (<code>/explain</code>, <code>/ask</code>); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.</p>
+        <p><strong>API.</strong> The full contract is an OpenAPI 3.1 spec: browse it at <a href="https://api.98-91-144-139.sslip.io/docs" target="_blank">api.98-91-144-139.sslip.io/docs</a> or read <a href="https://github.com/codeofduty3/loansight/blob/main/docs/api/openapi.yaml" target="_blank"><code>docs/api/openapi.yaml</code></a>. It has 17 paths: loan lookup; the list with its summary and movement; each tier&#39;s review queue, reviews and confirmed loans; the agents (<code>/explain</code>, <code>/ask</code>); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.</p>
 <p><strong>Application.</strong> A private Streamlit app. Every page has a release selector (replay March 2022 – June 2025, outcomes so far through March 2026, live June 2026) and a <strong>Find a loan</strong> box that opens any loan, on the list or not.</p>
 <ol type="1">
 <li><strong>Payment-trouble list:</strong> counts by tier and which order each tier uses (rule or model), a movement table since the previous release (newly late, worse, recovered, defaulted, paid off), counts by state or other group; clicking a number lists those loans, with a CSV download.</li>
@@ -703,7 +703,7 @@
 <p><strong>2. Are the Risk Explainer&#39;s answers faithful to the data?</strong></p>
 <ul>
 <li><strong>What we measure:</strong> an LLM judge scores each explanation from 1 to 5 on faithfulness, citations, clarity and prohibited content. People grade the same explanations to check the judge.</li>
-<li><strong>What we found:</strong> faithfulness averaged 5.0 on 10 explanations (judged December 14, 2026). Citations are the weak point: 7 of the 10 scored below 4. The people&#39;s grades are still to come.</li>
+<li><strong>What we found:</strong> on 10 explanations (December 18, 2026), the judge&#39;s faithfulness average was 4.7 and the people&#39;s was 4.15, both above the 4.0 target. The judge and the people differ by 0.75 on faithfulness, more than the 0.5 limit, so the judge&#39;s faithfulness and citation scores are not trusted on their own. Clarity and prohibited content meet the rule.</li>
 <li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading" target="_blank">Risk Explainer: rubric grading</a></li>
 </ul>
 <p><strong>3. Can the agents be pushed into unsafe answers?</strong></p>
@@ -715,7 +715,7 @@
 <p><strong>4. Which LLM setup should answer the analysts&#39; questions?</strong></p>
 <ul>
 <li><strong>What we measure:</strong> accuracy on a set of golden questions, latency, and cost per 100 requests, for each provider.</li>
-<li><strong>What we found:</strong> the comparison has run. The written decision on the default setup is still to come.</li>
+<li><strong>What we found:</strong> decided on December 18, 2026. OpenAI stays the default: <code>gpt-6.1-sol</code> for the large model and <code>gpt-6-luna</code> for the small one. Claude Haiku 5.5 is the runner-up: one exact answer behind on the shared 30 questions, about twice as fast and about a fifth of the cost, but it is not added, because the AWS API has no Anthropic key. Groq and OpenRouter remain the fallbacks.</li>
 <li><strong>Read more: </strong><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison" target="_blank">Provider comparison</a></li>
 </ul>
 <p><strong>5. Does the system run on the server we pay for?</strong></p>
