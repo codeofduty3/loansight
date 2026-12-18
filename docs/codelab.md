@@ -6,7 +6,7 @@ status: Published
 authors: Julio Sepulveda, Kahan, Dany
 feedback link: https://github.com/codeofduty3/loansight/issues
 
-# LoanSight: Design and Architecture
+# LoanSight: Project Codelab
 
 ## Overview
 Duration: 2:00
