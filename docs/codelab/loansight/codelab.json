@@ -3,9 +3,9 @@
   "format": "html",
   "prefix": "https://storage.googleapis.com",
   "mainga": "UA-49880327-14",
-  "updated": "2026-12-14T15:02:08-05:00",
-  "id": "loansight-proposal",
-  "duration": 41,
+  "updated": "2026-12-18T13:12:48-05:00",
+  "id": "loansight",
+  "duration": 50,
   "title": "LoanSight: Design and Architecture",
   "authors": "Julio Sepulveda, Kahan, Dany",
   "summary": "LoanSight walkthrough: an agentic big-data platform that flags active Fannie Mae loans likely to default, as one payment-trouble list in four tiers, each tier ordered by a payment rule or a model.",
@@ -28,5 +28,5 @@
     "web"
   ],
   "feedback": "https://github.com/codeofduty3/loansight/issues",
-  "url": "loansight-proposal"
+  "url": "loansight"
 }

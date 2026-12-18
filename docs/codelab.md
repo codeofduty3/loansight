@@ -1,5 +1,5 @@
 summary: LoanSight walkthrough: an agentic big-data platform that flags active Fannie Mae loans likely to default, as one payment-trouble list in four tiers, each tier ordered by a payment rule or a model.
-id: loansight-proposal
+id: loansight
 categories: data-engineering,duckdb,spark,airflow,langgraph,mcp,fastapi,streamlit
 environments: Web
 status: Published

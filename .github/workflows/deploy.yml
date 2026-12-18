@@ -364,10 +364,10 @@ jobs:
           go install "github.com/googlecodelabs/tools/claat@$CLAAT_VERSION"
           mkdir -p "$RUNNER_TEMP/site"
           cp -R docs/codelab/. "$RUNNER_TEMP/site/"
-          rm -rf "$RUNNER_TEMP/site/loansight-proposal"
+          rm -rf "$RUNNER_TEMP/site/loansight"
           "$(go env GOPATH)/bin/claat" export -o "$RUNNER_TEMP/site" docs/codelab.md
-          if ! diff -rq -x codelab.json "$RUNNER_TEMP/site/loansight-proposal" docs/codelab/loansight-proposal > /dev/null; then
-            echo "::warning::docs/codelab/loansight-proposal is out of date; run: claat export -o docs/codelab docs/codelab.md"
+          if ! diff -rq -x codelab.json "$RUNNER_TEMP/site/loansight" docs/codelab/loansight > /dev/null; then
+            echo "::warning::docs/codelab/loansight is out of date; run: claat export -o docs/codelab docs/codelab.md"
           fi
       - uses: actions/setup-node@v4
         with:

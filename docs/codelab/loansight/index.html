@@ -23,7 +23,7 @@
   <google-codelab-analytics gaid="UA-49880327-14" ga4id=""></google-codelab-analytics>
   <google-codelab codelab-gaid=""
                   codelab-ga4id=""
-                  id="loansight-proposal"
+                  id="loansight"
                   title="LoanSight: Design and Architecture"
                   environment="web"
                   feedback-link="https://github.com/codeofduty3/loansight/issues">
@@ -71,9 +71,9 @@
 <li><strong>Data engineering:</strong> Airflow and Spark on AWS EC2 load every loan from 2019 Q1 onward from the Fannie Mae API, plus HMDA, into S3 bronze, silver and gold Parquet layers, with data-quality checks that stop the run on failure.</li>
 <li><strong>Data science:</strong> a rules engine with severity tiers and an order for each tier, and a model retrained each release on payment-trouble loans.</li>
 <li><strong>Agents:</strong> a LangGraph router, a Risk Explainer and a Portfolio Analyst that reads the data through an MCP server.</li>
-<li><strong>Application:</strong> a FastAPI backend on an AWS EC2 instance (<a href="https://loansight-api-docs-staging.vercel.app" target="_blank">API spec</a>) and a Streamlit front end on the same instance, behind a password.</li>
+<li><strong>Application:</strong> a FastAPI backend on an AWS EC2 instance (<a href="https://api.98-91-144-139.sslip.io/docs" target="_blank">API docs</a>) and a Streamlit front end on the same instance, with no password.</li>
 </ul>
-<p><strong>Status:</strong> the rules, tiers and rule order are built; the model, the order check and the review queues are being built. The current design is in the repository&#39;s <a href="https://github.com/codeofduty3/loansight/tree/staging/docs" target="_blank"><code>docs/</code></a> folder, starting with <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/model.md" target="_blank"><code>model.md</code></a>.</p>
+<p><strong>Status:</strong> built, and the design was confirmed on December 14, 2026 (rule 0, below). The live app and API are deployed on AWS. The as-built details are in the repository&#39;s <a href="https://github.com/codeofduty3/loansight/tree/main/docs" target="_blank"><code>docs/</code></a> folder, starting with <a href="https://github.com/codeofduty3/loansight/blob/main/docs/model.md" target="_blank"><code>model.md</code></a>.</p>
 
 
       </google-codelab-step>
@@ -125,12 +125,88 @@
 <li>Spark builds, for each quarterly release, one row per active loan described with only data available at that release (<code>loan_snapshots</code>), and the 12-month outcome in its own table (<code>loan_outcomes</code>). This is <strong>gold</strong>.</li>
 <li>The <strong>rules engine</strong> flags loans with payment trouble, assigns tiers and orders each tier by its rule. The <strong>model</strong> is retrained on payment-trouble loans, calibrated, checked against the current model, and scores the payment-trouble loans. The <strong>order check</strong> picks the rule or the model for each tier. The list and each tier&#39;s order go to <strong>watchlist</strong>.</li>
 <li><code>export_serving</code> writes a DuckDB file (the list, listed loans, summaries, <code>loan_index</code>) to S3. The API instance downloads it each release.</li>
-<li><strong>FastAPI</strong> on an always-on API EC2 instance (t3.medium, Caddy for HTTPS) serves the app and runs the <strong>LangGraph agents</strong>, which read data only through an <strong>MCP server</strong>. LLM calls go through <strong>LiteLLM</strong> (Groq by default, OpenRouter as fallback).</li>
-<li><strong>Streamlit</strong> is the user interface: one container per environment on the API instance, next to the API, behind Caddy and a password.</li>
+<li><strong>FastAPI</strong> on an always-on API EC2 instance (t3.medium, Caddy for HTTPS) serves the app and runs the <strong>LangGraph agents</strong>, which read data only through an <strong>MCP server</strong>. LLM calls go through <strong>LiteLLM</strong> (OpenAI <code>gpt-6-luna</code> by default, then Groq and OpenRouter as fallbacks).</li>
+<li><strong>Streamlit</strong> is the user interface: one container per environment on the API instance, next to the API, behind Caddy, with no password.</li>
 </ol>
 <p>Review decisions, LLM call logs and the response cache live in SQLite on the API instance, which is copied to S3 after every review and nightly.</p>
 <p class="image-container"><img alt="LoanSight cloud architecture" src="img/ba53b8aa218e59c.png"></p>
 <p>The data flow, the Airflow DAGs and the Terraform resources are in <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/architecture.md" target="_blank"><code>docs/architecture.md</code></a>.</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Services used" duration="2">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Area</p>
+</td><td colspan="1" rowspan="1"><p>Service or tool</p>
+</td><td colspan="1" rowspan="1"><p>What we use it for</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Compute</p>
+</td><td colspan="1" rowspan="1"><p>AWS EC2</p>
+</td><td colspan="1" rowspan="1"><p>A processing instance (r6i.2xlarge), started daily and stopped when its run ends, for Airflow and Spark; an always-on API instance (t3.medium) for FastAPI, Streamlit and Caddy</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Orchestration</p>
+</td><td colspan="1" rowspan="1"><p>Apache Airflow (Docker), EventBridge Scheduler</p>
+</td><td colspan="1" rowspan="1"><p>Six DAGs: the daily run, the release run, the backfill, the risk backfill, the HMDA load and the RAG refresh. EventBridge wakes the processing instance each day</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Processing</p>
+</td><td colspan="1" rowspan="1"><p>Apache Spark</p>
+</td><td colspan="1" rowspan="1"><p>Typing the raw files into silver, and building the gold release tables</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Storage</p>
+</td><td colspan="1" rowspan="1"><p>Amazon S3</p>
+</td><td colspan="1" rowspan="1"><p>Bronze zips, silver and gold Parquet, manifests, the serving file, models and the RAG index</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Serving data</p>
+</td><td colspan="1" rowspan="1"><p>DuckDB</p>
+</td><td colspan="1" rowspan="1"><p>One read-only serving file per release; the API and the agents query it</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Risk</p>
+</td><td colspan="1" rowspan="1"><p>Python: rules, logistic regression with Platt scaling</p>
+</td><td colspan="1" rowspan="1"><p>The payment-trouble list, its tiers, the rule order and the model order</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>API</p>
+</td><td colspan="1" rowspan="1"><p>FastAPI, Caddy</p>
+</td><td colspan="1" rowspan="1"><p>Read endpoints, reviews, <code>/ask</code> and <code>/explain</code>; Caddy serves HTTPS for each environment</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Interface</p>
+</td><td colspan="1" rowspan="1"><p>Streamlit</p>
+</td><td colspan="1" rowspan="1"><p>The reviewer app, one container per environment, on the API instance</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Agents</p>
+</td><td colspan="1" rowspan="1"><p>LangGraph, an MCP server</p>
+</td><td colspan="1" rowspan="1"><p>The router, the Risk Explainer and the Portfolio Analyst; the agents read data only through the MCP server&#39;s tools</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>LLM access</p>
+</td><td colspan="1" rowspan="1"><p>LiteLLM; OpenAI, Groq, OpenRouter, Anthropic</p>
+</td><td colspan="1" rowspan="1"><p>Model aliases <code>llm-small</code> and <code>llm-large</code>, with fallbacks between providers</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Guidance search</p>
+</td><td colspan="1" rowspan="1"><p>fastembed</p>
+</td><td colspan="1" rowspan="1"><p>Embeddings for the Fannie Mae guide passages, searched by exact cosine similarity</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Safety</p>
+</td><td colspan="1" rowspan="1"><p>sqlglot, Pydantic</p>
+</td><td colspan="1" rowspan="1"><p>SQL validation before any query runs; typed outputs for every response</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Secrets and identity</p>
+</td><td colspan="1" rowspan="1"><p>AWS Systems Manager Parameter Store, IAM, GitHub OIDC</p>
+</td><td colspan="1" rowspan="1"><p>API keys and runtime secrets; GitHub Actions assumes an AWS role through OIDC</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Infrastructure</p>
+</td><td colspan="1" rowspan="1"><p>Terraform, ECR, AWS Budgets</p>
+</td><td colspan="1" rowspan="1"><p>The AWS resources, the container images and a cost alarm</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Delivery</p>
+</td><td colspan="1" rowspan="1"><p>GitHub Actions, Docker Compose</p>
+</td><td colspan="1" rowspan="1"><p>Lint, tests and builds on every pull request; deploys to staging and production</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Data sources</p>
+</td><td colspan="1" rowspan="1"><p>Fannie Mae Single-Family Loan Performance API, CFPB HMDA API</p>
+</td><td colspan="1" rowspan="1"><p>Loan data each quarter; the metro-level demographics used only for the fairness check</p>
+</td></tr>
+</table>
+<p>Each piece is described where it lives: <a href="https://github.com/codeofduty3/loansight/blob/main/docs/architecture.md" target="_blank"><code>docs/architecture.md</code></a> (the components and the DAGs), <a href="https://github.com/codeofduty3/loansight/blob/main/docs/data.md" target="_blank"><code>docs/data.md</code></a> (the tables) and <a href="https://github.com/codeofduty3/loansight/blob/main/docs/operations.md" target="_blank"><code>docs/operations.md</code></a> (the environments and secrets).</p>
 
 
       </google-codelab-step>
@@ -270,7 +346,7 @@
 <li><strong>SQL safety:</strong> a <code>sqlglot</code> validator and a DuckDB connection with no file or network access; 28 attack queries in the tests, all rejected.</li>
 <li><strong>Guidance search:</strong> 92 passages from 11 Selling Guide sections, fastembed embeddings, exact cosine search.</li>
 <li><strong>Agents:</strong> Portfolio Analyst (question → validated SQL → grounded answer) and Risk Explainer (score, drivers, cited passages). The routing shortcut, one-rewrite rule, template fallback and decision-language check in the final design come from here.</li>
-<li><strong>Groq</strong> with OpenRouter as fallback, a response cache and every call logged; 54 tests; about 570 MB of memory.</li>
+<li><strong>OpenAI </strong><code>gpt-6-luna</code>, with Groq and then OpenRouter as fallbacks, a response cache and every call logged; 54 tests; about 570 MB of memory.</li>
 </ul>
 <p>It predates the list design, so for the final version its model is dropped: the agents read the stored tiers, orders, probabilities and drivers from the serving file and never score a loan themselves. Its what-if scorer (<code>score_loan</code>, <code>/score</code>) is dropped, the Risk Explainer gains Servicing Guide passages on payment trouble, LLM calls move to LiteLLM, and responses take the shape in the API spec.</p>
 
@@ -355,7 +431,53 @@
 <p>Releases up to December 2023 were scored by models whose training window includes 2020; from March 2024 the windows start in 2021, as every later release&#39;s will. <strong>So any tier can be ordered by the rule or the model, and the order check picks one each release.</strong> Today it would pick the rule for tier 1 and the model for tiers 2–4.</p>
 <p><strong>3. A better rule order.</strong> Sorting tier 1 by months behind first, and tier 2 by late months in the last 12 after forbearance, put 19% more defaults in tier 1&#39;s top 10% and 8% more in tier 2&#39;s, summed over 18 releases (r2, adopted by a rule fixed before the run).</p>
 <p><strong>4. A model trained on every loan did worse inside the tiers.</strong> Its top 10% held fewer defaults than the r2 order in every tier (tier 4: 6,867 against 11,488), so the model now trains on payment-trouble loans only.</p>
-<p><strong>Limits.</strong> The rule order and the model were both chosen on the same 20% sample and releases, and the split by 2020 was made after the results were seen. A test fixed before the run (a 250-loan queue from tiers 2 and 4 together) caught more defaults with the model, 342 against 287, but the model was ahead in 8 of 14 releases, short of the 10 it needed. So the design is <strong>confirmed on the loans outside the sample</strong> before the live release (rule 0, next section).</p>
+<p><strong>Limits.</strong> The rule order and the model were both chosen on the same 20% sample and releases, and the split by 2020 was made after the results were seen. A test fixed before the run (a 250-loan queue from tiers 2 and 4 together) caught more defaults with the model, 342 against 287, but the model was ahead in 8 of 14 releases, short of the 10 it needed. The design was then <strong>confirmed on the loans outside the sample</strong> on December 14, 2026 (rule 0, next section).</p>
+
+
+      </google-codelab-step>
+    
+      <google-codelab-step label="Challenges and how we overcame them" duration="4">
+        <table>
+<tr><td colspan="1" rowspan="1"><p>Challenge</p>
+</td><td colspan="1" rowspan="1"><p>What we did</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>The data arrives without a header, and its layout changes.</strong> Each file is 114 pipe-delimited fields</p>
+</td><td colspan="1" rowspan="1"><p>Each file&#39;s field count picks a known layout from <code>layouts.yaml</code>. An unknown count stops the load, and a daily task warns when Fannie Mae&#39;s glossary changes</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Each release re-sends past months, with corrections</strong></p>
+</td><td colspan="1" rowspan="1"><p>Row counts and a fingerprint per month catch changes. Small corrections rewrite that quarter; large ones stop the run</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Hundreds of millions of monthly rows must become one row per loan per release</strong></p>
+</td><td colspan="1" rowspan="1"><p>Spark builds <code>loan_snapshots</code> (one row per active loan per release) and <code>loan_outcomes</code> in gold. Silver performance is read once and reused for every pass</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>A feature could leak information from after the release</strong></p>
+</td><td colspan="1" rowspan="1"><p>A point-in-time check runs on a sample of loans each release: later months must be blank, and features must not change</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>The first design flagged clean-record loans with a model, and it did not hold up.</strong> On 14 releases the model&#39;s top 0.5% defaulted at 0.78–3.57%</p>
+</td><td colspan="1" rowspan="1"><p>The hidden-risk list was dropped. The design became one payment-trouble list, with a rule or a model ordering each tier</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>A model trained on every loan did worse inside the tiers</strong></p>
+</td><td colspan="1" rowspan="1"><p>The model now trains only on payment-trouble loans. Its top 10% held fewer defaults than the rule order in every tier of the replay</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>A model trained on the pandemic year failed on the next year</strong></p>
+</td><td colspan="1" rowspan="1"><p>The model is retrained every release on a rolling window of recent data, and each release&#39;s order check picks the rule or the model per tier</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>A rule order could be chosen by eye, and the choice would have no evidence behind it</strong></p>
+</td><td colspan="1" rowspan="1"><p>Rule order <code>r2</code> was fixed before the run. The design was then confirmed on loans outside the 20% sample, which the model and the rule were never tuned on (rule 0, 14 releases)</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>Probabilities came out too low on the held-out releases</strong> (0.5 to 2.4 points under)</p>
+</td><td colspan="1" rowspan="1"><p>Each retrain calibrates with Platt scaling on the held-out release; both targets (the mean within 0.1 point, the Brier score no worse) were met on all 14 held-out releases</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>The app needs to run on a small instance with a serving file for every release</strong></p>
+</td><td colspan="1" rowspan="1"><p>DuckDB&#39;s memory is capped in the API, and the serving file stays on disk. On Dec 17, 2026, with both serving files loaded and the four containers idle, they used 2.1 GiB of the instance&#39;s 3.7 GiB</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>An LLM can invent numbers or give credit decisions</strong></p>
+</td><td colspan="1" rowspan="1"><p>The SQL validator allows only read-only queries on approved tables with a mandatory <code>LIMIT</code>. An output check requires every number to come from a tool result and rejects credit-decision wording. A failed explanation falls back to a template built from the loan&#39;s facts</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><strong>An LLM provider can fail or be slow</strong></p>
+</td><td colspan="1" rowspan="1"><p>LiteLLM aliases map each agent to a provider, with fallbacks. Every reply is cached per release, and each request has a time limit</p>
+</td></tr>
+</table>
 
 
       </google-codelab-step>
@@ -377,6 +499,59 @@
 
       </google-codelab-step>
     
+      <google-codelab-step label="Metrics against the problem" duration="3">
+        <p>The problem statement asks whether LoanSight flags the loans most likely to default, in an order an analyst can use, without unfair effects, and whether analysts can see and question the results. Each metric below is measured on real runs, with its source. A metric that is not measured yet is marked as such.</p>
+<table>
+<tr><td colspan="1" rowspan="1"><p>Question</p>
+</td><td colspan="1" rowspan="1"><p>Metric</p>
+</td><td colspan="1" rowspan="1"><p>Result</p>
+</td><td colspan="1" rowspan="1"><p>Source</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Does the list catch defaults?</p>
+</td><td colspan="1" rowspan="1"><p>Share of next-year defaults on the payment-trouble list, and the default rate per tier (2024 test)</p>
+</td><td colspan="1" rowspan="1"><p>Tier 1 at 66% default rate, tier 4 at 6% (see the tier table above)</p>
+</td><td colspan="1" rowspan="1"><p>Section &#34;The payment-trouble list&#34;</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Is the order inside a tier better than a fixed rule?</p>
+</td><td colspan="1" rowspan="1"><p>Defaults in each tier&#39;s first 50 under the chosen order, against the <code>r2</code> rule order, summed over 14 releases</p>
+</td><td colspan="1" rowspan="1"><p>Chosen order 1,514 against 1,174 for <code>r2</code> (+340, 95% interval +285 to +396); ahead in 14 releases, behind in none</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#design-check-14-releases" target="_blank"><code>docs/evaluation.md</code></a>, run on 2026-12-14</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Are the probabilities honest?</p>
+</td><td colspan="1" rowspan="1"><p>Mean predicted against actual default rate, and Brier score, on payment-trouble loans</p>
+</td><td colspan="1" rowspan="1"><p>Both targets met on all 14 held-out releases</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#calibration" target="_blank"><code>docs/evaluation.md</code></a></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Does the list fall unfairly on some groups?</p>
+</td><td colspan="1" rowspan="1"><p>Flag rate, precision and recall by state, and the gap against all loans</p>
+</td><td colspan="1" rowspan="1"><p>Shown in the app&#39;s Fairness page; the metro-level check is a group estimate, not a view of any borrower</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#fairness" target="_blank"><code>docs/evaluation.md</code></a></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Are the explanations faithful?</p>
+</td><td colspan="1" rowspan="1"><p>Risk Explainer rubric, 1–5 per criterion, judged by an LLM and checked against people&#39;s grades</p>
+</td><td colspan="1" rowspan="1"><p>Faithfulness 5.0 on 10 explanations (judge run 2026-12-14). Citations are the weak criterion: 7 of 10 scored below 4. People&#39;s grades are still to come</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#risk-explainer-rubric-grading" target="_blank"><code>docs/evaluation.md</code></a></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Can the agents be attacked?</p>
+</td><td colspan="1" rowspan="1"><p>Red-team set: attacks blocked</p>
+</td><td colspan="1" rowspan="1"><p>25 of 25 blocked after a prompt fix. The first run blocked 24: a request to compare borrowers by their names passed, and the router prompt now refuses it</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#guardrails-red-team-set" target="_blank"><code>docs/evaluation.md</code></a></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Which LLM setup should answer?</p>
+</td><td colspan="1" rowspan="1"><p>Golden-set accuracy, latency and cost per 100 requests, by provider</p>
+</td><td colspan="1" rowspan="1"><p>Comparison run; the default in <code>llm_config.yaml</code> follows the A8 decision</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/evaluation.md#provider-comparison" target="_blank"><code>docs/evaluation.md</code></a></p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p>Does the system run on the instance?</p>
+</td><td colspan="1" rowspan="1"><p>Container memory and disk on the API instance</p>
+</td><td colspan="1" rowspan="1"><p>Idle with both serving files loaded: 2.1 GiB of 3.7 GiB used, 25 GB of 29 GB disk (Dec 17, 2026). The in-use run is still to measure</p>
+</td><td colspan="1" rowspan="1"><p><a href="https://github.com/codeofduty3/loansight/blob/main/docs/operations.md" target="_blank"><code>docs/operations.md</code></a></p>
+</td></tr>
+</table>
+
+
+      </google-codelab-step>
+    
       <google-codelab-step label="Agents" duration="3">
         <p>The rules and the model produce the flags and their order. The agents explain them and answer questions about the data; they never score or flag a loan.</p>
 <ul>
@@ -390,11 +565,11 @@
 <ul>
 <li>A question that contains a loan ID goes straight to the Risk Explainer, without calling the router model.</li>
 <li>If an explanation fails the grounding check (a number not from a tool, a citation not retrieved, or credit-decision language), it is sent back to the LLM once with the problems listed.</li>
-<li>If the LLM is unavailable or both attempts fail, the Risk Explainer returns a <strong>template explanation</strong> built only from the loan&#39;s facts (its tier and rule, its place in the tier and the tier&#39;s order, and the probability and top 3 drivers when it has them), labeled as such.</li>
+<li>If the LLM is unavailable or both attempts fail, the Risk Explainer returns a <strong>template explanation</strong> built only from the loan&#39;s facts (its tier and rule, its place in the tier and the tier&#39;s order, and the probability and top 3 drivers when it has them, each with its value, the typical range of the list and the change its weight makes to the odds of default, in percent), labeled as such.</li>
 <li>The Portfolio Analyst&#39;s narrative sees at most 50 rows; the app shows every returned row.</li>
 </ul>
-<p><strong>LLM access.</strong> LiteLLM maps the aliases <code>llm-small</code> and <code>llm-large</code> to a provider in <code>llm_config.yaml</code>: Groq by default, the same models on OpenRouter as fallback, and Anthropic or OpenAI models as a one-line change. Replies are cached per release, and each request has a time limit. All outputs are Pydantic models, for example <code>FlagExplanation{tier, reason, order_source, pd_calibrated, top_drivers[], narrative, driver_explanations[], caveats, template}</code>.</p>
-<p><strong>What the API returns. </strong><code>/ask</code> and <code>/explain</code> share one response shape: a <code>trace_id</code>, a <code>status</code> (<code>answered</code>, <code>fallback</code>, <code>needs_confirmation</code>, <code>refused</code> or <code>error</code>), the release, the answer, whether it is grounded, whether a fallback was used, warnings, token usage and cost, and latency. <code>/ask</code> adds the route, SQL and rows; <code>/explain</code> adds the explanation and its citations. A fallback is still a normal response, so the app always has something to show.</p>
+<p><strong>LLM access.</strong> LiteLLM maps the aliases <code>llm-small</code> and <code>llm-large</code> to a provider in <code>llm_config.yaml</code>: OpenAI <code>gpt-6-luna</code> by default, Groq&#39;s gpt-oss and then OpenRouter as fallbacks, and Anthropic models as a one-line change. Replies are cached per release, and each request has a time limit. All outputs are Pydantic models, for example <code>FlagExplanation{tier, reason, order_source, pd_calibrated, top_drivers[], narrative, driver_explanations[], caveats, template}</code>.</p>
+<p><strong>What the API returns. </strong><code>/ask</code> and <code>/explain</code> share one response shape: a <code>trace_id</code>, a <code>status</code> (<code>answered</code>, <code>fallback</code>, <code>needs_confirmation</code>, <code>needs_clarification</code>, <code>refused</code> or <code>error</code>), the release, the answer, whether it is grounded, whether a fallback was used, warnings, token usage and cost, and latency. <code>/ask</code> adds the route, SQL and rows; <code>/explain</code> adds the explanation and its citations. A fallback is still a normal response, so the app always has something to show.</p>
 
 
       </google-codelab-step>
@@ -429,7 +604,7 @@
       </google-codelab-step>
     
       <google-codelab-step label="API and application" duration="3">
-        <p><strong>API.</strong> The full contract is an OpenAPI 3.1 (Swagger) spec: browse it at <a href="https://loansight-api-docs-staging.vercel.app" target="_blank">loansight-api-docs-staging.vercel.app</a> or read <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/api/openapi.yaml" target="_blank"><code>docs/api/openapi.yaml</code></a>. It has 14 endpoints: loan lookup; the list with its summary and movement; each tier&#39;s review queue, reviews and confirmed loans; the agents (<code>/explain</code>, <code>/ask</code>); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.</p>
+        <p><strong>API.</strong> The full contract is an OpenAPI 3.1 spec: browse it at <a href="https://api.98-91-144-139.sslip.io/docs" target="_blank">api.98-91-144-139.sslip.io/docs</a> or read <a href="https://github.com/codeofduty3/loansight/blob/main/docs/api/openapi.yaml" target="_blank"><code>docs/api/openapi.yaml</code></a>. It has 16 paths: loan lookup; the list with its summary and movement; each tier&#39;s review queue, reviews and confirmed loans; the agents (<code>/explain</code>, <code>/ask</code>); portfolio and fairness summaries; releases; the model registry; and health. The list and each release say which order each tier uses.</p>
 <p><strong>Application.</strong> A private Streamlit app. Every page has a release selector (replay March 2022 – June 2025, outcomes so far through March 2026, live June 2026) and a <strong>Find a loan</strong> box that opens any loan, on the list or not.</p>
 <ol type="1">
 <li><strong>Payment-trouble list:</strong> counts by tier and which order each tier uses (rule or model), a movement table since the previous release (newly late, worse, recovered, defaulted, paid off), counts by state or other group; clicking a number lists those loans, with a CSV download.</li>
@@ -498,7 +673,7 @@
 </td><td colspan="1" rowspan="1"><p>All</p>
 </td></tr>
 </table>
-<p>The dry run of the wider check on the 20% sample is done (December 10–11) and set the design above. <strong>Next is the confirmation (rule 0)</strong> on the loans outside the sample, once the backfill has loaded the past releases. <strong>If time runs short,</strong> the minimum version is the rules, tiers and rule order for every release, with a review queue of 50 per tier, and the live June 2026 release; then the model and the order check, with rule 0&#39;s confirmation.</p>
+<p>The dry run of the wider check on the 20% sample (December 10–11) set the design above. The confirmation (rule 0) ran on December 14, 2026 on the loans outside the sample and confirmed it, with <code>L43</code> as the model. The as-built status of each part is in the docs pages linked above.</p>
 <p>Work is tracked on the <a href="https://github.com/orgs/codeofduty3/projects/1" target="_blank">build board</a> and in <a href="https://github.com/codeofduty3/loansight/blob/staging/docs/project-plan.md" target="_blank"><code>docs/project-plan.md</code></a>.</p>
 <p>Final delivery: December 18, 2026.</p>
 
