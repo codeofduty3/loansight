@@ -66,7 +66,6 @@ Duration: 3:00
 | Fannie Mae Single-Family Loan Performance Data: every loan acquired from 2019 Q1 onward (about 14.6 million loans), with each new acquisition quarter added as it is published, and monthly performance through the latest release (June 2026 today) | Everything the list and the model use |
 | HMDA, aggregated to metro × year | The fairness check: Fannie Mae's files have no demographics, so HMDA is the only way to see whether the list falls more heavily on some communities |
 | Fannie Mae Selling Guide, Servicing Guide and data glossary | Guidance passages for the Risk Explainer |
-| FHFA house prices, BLS unemployment, FRED mortgage rates | Stretch goal: candidate model inputs, kept only if they pass a decision rule |
 
 **All loans, no sampling.** The pipeline loads every loan. The prototype notebooks and the design checks of December 10–11 used a 20% sample (3,130,847 loans, counted from the 24 sample files on 2026-12-14); the confirmation before the live release uses the loans outside it.
 

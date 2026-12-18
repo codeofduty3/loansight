@@ -104,9 +104,6 @@
 <tr><td colspan="1" rowspan="1"><p>Fannie Mae Selling Guide, Servicing Guide and data glossary</p>
 </td><td colspan="1" rowspan="1"><p>Guidance passages for the Risk Explainer</p>
 </td></tr>
-<tr><td colspan="1" rowspan="1"><p>FHFA house prices, BLS unemployment, FRED mortgage rates</p>
-</td><td colspan="1" rowspan="1"><p>Stretch goal: candidate model inputs, kept only if they pass a decision rule</p>
-</td></tr>
 </table>
 <p><strong>All loans, no sampling.</strong> The pipeline loads every loan. The prototype notebooks and the design checks of December 10–11 used a 20% sample (3,130,847 loans, counted from the 24 sample files on 2026-12-14); the confirmation before the live release uses the loans outside it.</p>
 <p><strong>Access pattern:</strong> the Fannie Mae API uses OAuth client credentials and returns signed S3 links that expire in about an hour, so each download requests its link right before fetching. Each release re-delivers every acquisition quarter with its full history; the pipeline writes only the new months.</p>
