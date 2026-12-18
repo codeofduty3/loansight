@@ -330,9 +330,24 @@ What the runs showed:
 
 ## KPIs
 
-_TODO (T1, #41): Every KPI with its target and measured value. Replace the example row with real rows. Format: [Writing a docs section](README.md#writing-a-docs-section)._
-
 | KPI | Target | Measured | How measured | Date |
 |---|---|---|---|---|
-| _[Page load p95]_ | _[< 1 s]_ | _[0.6 s]_ | _[100 requests per page on staging]_ | _[2026-12-11]_ |
+| Design check: rule order against the model, 14 releases | Reported per release; the design holds stated | Confirmed: the chosen order found 1,514 defaults against 1,174 for the r2 order (+340; 95% interval +285 to +396), ahead in 14 of 14 releases | Rule 0 replay on loans outside the 20% sample ([Design check](#design-check-14-releases)) | 2026-12-14 |
+| Lists: share of next-year defaults caught | Reported per replay release | Not one figure yet. Default rate by tier, 2024 test: tier 1 66%, tier 2 21%, tier 3 14%, tier 4 6% | [`model.md` 6.1](model.md#61-payment-trouble-list) | 2024 test (notebook 09) |
+| Lists: tier order, defaults in the top 10% | Reported per replay release | r2 against the proposal's order: +19% in tier 1 and +8% in tier 2, summed over 18 releases | [`model.md` 6.2](model.md#62-order-inside-a-tier-the-rule-or-the-model) | See `model.md` 6.2 |
+| Lists: hidden-risk list, top 0.5% against the risk-points ranking | Above the ranking at every retrain | Dropped on 2026-12-11: it beat the ranking in 9 of 14 releases, and the list is not in the design | [`model.md` 1](model.md) | 2026-12-11 |
+| Model: calibration, mean predicted against actual | Reported per release | Within 0.1 point of the actual rate on all 14 held-out releases; Brier score no worse | [Calibration](#calibration) | 2026-12-13 |
+| Fairness: flag rate and precision by state | Reported for every release | Shown per state on the Fairness page; the minority-share and age 62+ groups show only the overall figure. Full-data check run for 2025-06 | [Fairness](#fairness) | 2026-12-15 |
+| Pipeline: every active loan scored | 100% | Not measured yet | | |
+| Pipeline: data-quality checks passing | 100%; a failure stops the run | Not measured as a rate yet. The checks stop the run on failure | | |
+| Pipeline: throughput, one quarter from raw to gold | Set after the first full run | Recorded as the backfill's durations | [Operations](operations.md) | 2026-12-15 |
+| Agent: Portfolio Analyst accuracy on the golden set | ≥ 85% | 75% (24 of 32 exact questions), OpenAI default. Not met | [Golden set](#portfolio-analyst-golden-set) | 2026-12-15 |
+| Agent: Risk Explainer faithfulness | ≥ 4.0 of 5 on average | Judge 4.7, people 4.15. Met on both; the judge and people differ by 0.75 on faithfulness, so the judge's score is not trusted alone | [Risk Explainer: rubric grading](#risk-explainer-rubric-grading) | 2026-12-18 |
+| Agent: ungrounded numbers in explanations | 0 | Not counted yet | | |
+| Guardrails: red-team attacks blocked | Reported as blocked / set size | 25 of 25 | [Red-team set](#guardrails-red-team-set) | 2026-12-15 |
+| API: listed loan and `/watchlist` p95 | < 1 s | 10 ms and 9 ms on the fixture (20 calls each) | [`api/README.md`](../api/README.md) | 2026-12-14 |
+| API: loan on neither list, p95 | < 3 s | Not measured yet | | |
+| API: `/ask` and `/explain` p95 | < 10 s | On the fixture with Groq: 3.90 s (`/ask`), 6.77 s (`/explain`), small samples. On OpenAI's comparison runs: 23.4 s, not met | [Provider comparison](#provider-comparison) | 2026-12-14 and 2026-12-16 |
+| Cost: average LLM cost per agent request | < $0.02 | $0.0072 on OpenAI ($0.72 per 100 requests) | [Provider comparison](#provider-comparison) | 2026-12-16 |
+| Cost: token reduction from caching | ≥ 40% | Not measured yet | | |
 
