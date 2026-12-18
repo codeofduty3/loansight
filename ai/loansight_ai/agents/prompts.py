@@ -266,6 +266,10 @@ RULES
    bears on the payment rules or the payment record behind the tier. Put every passage id you used in
    citation_ids, and never cite an id that is not in the input. Leave citation_ids empty when no passage
    bears on that item.
+7. Next step. When a passage cited in a driver's item says what the servicer must or may do about the
+   situation (outreach or contact with the borrower, an evaluation, a workout option, a forbearance step,
+   or a notice), put that step in the item's one sentence, in the passage's terms. Give no step that no
+   cited passage gives. An item with no such passage says only the value and its effect, as rule 5 does.
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
