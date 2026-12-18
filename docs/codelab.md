@@ -98,7 +98,7 @@ Key audit results on the 2020 Q1 full file: 114 fields in every row, 0 duplicate
 - **SQL safety:** a `sqlglot` validator and a DuckDB connection with no file or network access; 28 attack queries in the tests, all rejected.
 - **Guidance search:** 92 passages from 11 Selling Guide sections, fastembed embeddings, exact cosine search.
 - **Agents:** Portfolio Analyst (question → validated SQL → grounded answer) and Risk Explainer (score, drivers, cited passages). The routing shortcut, one-rewrite rule, template fallback and decision-language check in the final design come from here.
-- **OpenAI** `gpt-6-luna`, with Groq and then OpenRouter as fallbacks, a response cache and every call logged; 54 tests; about 570 MB of memory.
+- **OpenAI** `gpt-6.1-sol` for the large model and `gpt-6-luna` for the small one, with Groq and then OpenRouter as fallbacks, a response cache and every call logged; 54 tests; about 570 MB of memory.
 
 It predates the list design, so for the final version its model is dropped: the agents read the stored tiers, orders, probabilities and drivers from the serving file and never score a loan themselves. Its what-if scorer (`score_loan`, `/score`) is dropped, the Risk Explainer gains Servicing Guide passages on payment trouble, LLM calls move to LiteLLM, and responses take the shape in the API spec.
 
@@ -181,7 +181,7 @@ Everything runs on AWS (us-east-1) and is created with Terraform.
 3. Spark builds, for each quarterly release, one row per active loan described with only data available at that release (`loan_snapshots`), and the 12-month outcome in its own table (`loan_outcomes`). This is **gold**.
 4. The **rules engine** flags loans with payment trouble, assigns tiers and orders each tier by its rule. The **model** is retrained on payment-trouble loans, calibrated, checked against the current model, and scores the payment-trouble loans. The **order check** picks the rule or the model for each tier. The list and each tier's order go to **watchlist**.
 5. `export_serving` writes a DuckDB file (the list, listed loans, summaries, `loan_index`) to S3. The API instance downloads it each release.
-6. **FastAPI** on an always-on API EC2 instance (t3.medium, Caddy for HTTPS) serves the app and runs the **LangGraph agents**, which read data only through an **MCP server**. LLM calls go through **LiteLLM** (OpenAI `gpt-6-luna` by default, then Groq and OpenRouter as fallbacks).
+6. **FastAPI** on an always-on API EC2 instance (t3.medium, Caddy for HTTPS) serves the app and runs the **LangGraph agents**, which read data only through an **MCP server**. LLM calls go through **LiteLLM** (OpenAI `gpt-6.1-sol` for `llm-large` and `gpt-6-luna` for `llm-small`, then Groq and OpenRouter as fallbacks).
 7. **Streamlit** is the user interface: one container per environment on the API instance, next to the API, behind Caddy, with no password.
 
 Review decisions, LLM call logs and the response cache live in SQLite on the API instance, which is copied to S3 after every review and nightly.
@@ -264,7 +264,7 @@ The rules and the model produce the flags and their order. The agents explain th
 - If the LLM is unavailable or both attempts fail, the Risk Explainer returns a **template explanation** built only from the loan's facts (its tier and rule, its place in the tier and the tier's order, and the probability and top 3 drivers when it has them, each with its value, the typical range of the list and the change its weight makes to the odds of default, in percent), labeled as such.
 - The Portfolio Analyst's narrative sees at most 50 rows; the app shows every returned row.
 
-**LLM access.** LiteLLM maps the aliases `llm-small` and `llm-large` to a provider in `llm_config.yaml`: OpenAI `gpt-6-luna` by default, Groq's gpt-oss and then OpenRouter as fallbacks, and Anthropic models as a one-line change. Replies are cached per release, and each request has a time limit. All outputs are Pydantic models, for example `FlagExplanation{tier, reason, order_source, pd_calibrated, top_drivers[], narrative, driver_explanations[], caveats, template}`.
+**LLM access.** LiteLLM maps the aliases `llm-small` and `llm-large` to a provider in `llm_config.yaml`: OpenAI `gpt-6.1-sol` for `llm-large` and `gpt-6-luna` for `llm-small`, Groq's gpt-oss and then OpenRouter as fallbacks, and Anthropic models as a one-line change. Replies are cached per release, and each request has a time limit. All outputs are Pydantic models, for example `FlagExplanation{tier, reason, order_source, pd_calibrated, top_drivers[], narrative, driver_explanations[], caveats, template}`.
 
 **What the API returns.** `/ask` and `/explain` share one response shape: a `trace_id`, a `status` (`answered`, `fallback`, `needs_confirmation`, `needs_clarification`, `refused` or `error`), the release, the answer, whether it is grounded, whether a fallback was used, warnings, token usage and cost, and latency. `/ask` adds the route, SQL and rows; `/explain` adds the explanation and its citations. A fallback is still a normal response, so the app always has something to show.
 
