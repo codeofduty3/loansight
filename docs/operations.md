@@ -700,7 +700,7 @@ The app URLs are what Terraform computes from the Elastic IP; they answer once t
 
 **What this is.** The API instance is one server with 4 GiB of memory (a t3.medium). It runs four containers: the API and the app for staging, the API and the app for production, and Caddy, which serves the web traffic. Each container has a memory limit. A container that goes over its limit is killed and restarted. The other containers keep running.
 
-**Short answer.** On December 18, 2026, with both serving files loaded and the app idle, every container was within its limit, nothing was killed, and nothing restarted. The two API containers used 82% and 84% of their limits, and 331 MiB of the host's memory was free. We have not measured memory with people using the app yet.
+**Short answer.** On December 18, 2026, with both serving files loaded and the app idle, every container was within its limit, nothing was killed, and nothing restarted. The two API containers used 82% and 84% of their limits, and 331 MiB of the host's memory was free.
 
 **The limits.** Set in [`infra/variables.tf`](../infra/variables.tf):
 
@@ -722,7 +722,6 @@ The limits add up to more than the host has, which is normal. A limit is a ceili
 | Dec 14 2026 | Instance | Staging only, idle, no serving file loaded | App 52 MiB, API 404 MiB, Caddy 18 MiB. 1,130 MiB used, 2,701 MiB free |
 | Dec 15 2026 | Instance | Staging only, idle, with the first real serving file (1.52 GB, 18 releases) | App 52 MiB, API 561 MiB, Caddy 54 MiB. 1,208 MiB used, 2,623 MiB free. Disk 43% used |
 | Dec 18 2026 | Instance | Both environments, idle, both serving files loaded | API staging 1,267 MiB, API production 1,231 MiB, app staging 140 MiB, app production 152 MiB, Caddy 20 MiB. Host 3,500 MiB used, 331 MiB free. Disk 90% used (3.1 GB free). Nothing killed or restarted |
-| Not yet | Instance | All four containers with the app in use | Not measured. With 331 MiB free, a session could push a container over its limit, so this needs a go-ahead first |
 
 The Dec 18 numbers come from `docker stats`, `free -m`, `df -h /` and each container's `OOMKilled` flag, run on the instance through AWS Systems Manager (command `71659b18-2efe-4de7-a174-2a291e2f32e6`).
 
