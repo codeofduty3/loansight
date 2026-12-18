@@ -2,6 +2,7 @@
 
 | Page | What it covers | Owner |
 |---|---|---|
+| [Final report](report/README.md) | The project report, one page per section in the proposal's order (introduction to references), as built and with the final results; the [README](../README.md) summarizes each section | All |
 | [Architecture](architecture.md) | How the parts fit together, the DAGs, AWS resources, environments | Dany |
 | [Data](data.md) | Sources, bronze/silver/gold, the gold tables, data-quality checks | Julio |
 | [Model and the payment-trouble list](model.md) | The label, rules and tiers, the order inside a tier (rule or model), retraining, the review queues | Dany |
@@ -9,11 +10,12 @@
 | [Evaluation](evaluation.md) | The 14-release check, fairness, LLM evaluation, KPIs | Dany, Kahan |
 | [Operations](operations.md) | Deploy, rollback, a new release, backfill, secrets, costs | Dany, Julio |
 | [Backfill run report (AWS)](backfill-aws-report.md) | The Dec 13 2026 backfill on the processing instance: timings, resource use, why gold ran slower than on dev, cost, recommendations | Dany |
-| [Token and cost report](cost-report.md) | LLM tokens and cost, AWS costs | Kahan |
-| [API spec](api/openapi.yaml) | OpenAPI 3.1 contract, published at [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app). **This is the staging spec, the contract we are building against. It switches to the production link after release.** | Dany, Kahan |
-| [Images](images/) | Architecture diagram (draw.io source, PNG, SVG) and app wireframes | |
+| [Token and cost report](cost-report.md) | LLM tokens and cost per request type, caching savings, AWS costs | Kahan |
+| [API spec](api/openapi.yaml) | OpenAPI 3.1 contract, published at [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) from `main` and at [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) from `staging` | Dany, Kahan |
+| [Images](images/) | Architecture diagram (draw.io source, PNG, SVG), app wireframes and app screenshots | |
+| [Video script](video_script.md) | The proposal video's script, two speakers ([PDF](video_script.pdf)) | |
 
-The submitted proposal is frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag. The `codelab.md` source and the `codelab/` build are the Codelab. `deploy.yml` rebuilds it with claat and deploys it: a merge to `staging` updates [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app), and a merge to `main` updates [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app), which shows the proposal Codelab until the first release.
+The submitted proposal is frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag. The `codelab.md` source and the `codelab/` build are the Codelab. `deploy.yml` rebuilds it with claat and deploys it: a merge to `staging` updates [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app), and a merge to `main` updates [loansight-codelab.vercel.app](https://loansight-codelab.vercel.app).
 
 ## Writing a docs section
 

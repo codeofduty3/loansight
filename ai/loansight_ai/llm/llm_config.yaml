@@ -10,7 +10,7 @@
 #   developers.openai.com/api/docs/pricing: gpt-6-luna $0.10 input and $0.50 output per 1M tokens (standard, short context).
 # Alternative: Groq gpt-oss (free tier), used when the OpenAI deployment is at its limit or fails.
 # OpenRouter free Gemma 4 models are the last fallback. OpenRouter no longer has a free gpt-oss.
-# reasoning_effort: the reasoning models reason before answering. Both OpenAI deployments use "medium". The
+# reasoning_effort: the reasoning models reason before answering. The OpenAI deployments (and the judge) use "medium". The
 # Groq gpt-oss deployments use "low" to keep latency and tokens down.
 #
 # Request limits (rpm: requests per minute, tpm: tokens per minute), checked before each call by
@@ -26,7 +26,7 @@
 # A call refused at a limit is not retried (retry_policy: RateLimitErrorRetries 0): the router would
 # otherwise wait for the minute to pass, about 60 seconds, past the 10-second p95 target. It goes to the
 # next deployment, or, with none left, the agent answers at once with its fallback (issue P3).
-# drop_params on the two OpenAI reasoning deployments: they reject temperature=0.0 (the gateway's default)
+# drop_params on the OpenAI reasoning deployments: they reject temperature=0.0 (the gateway's default)
 # while reasoning, and drop_params removes that one parameter. Groq's gpt-oss models accept it, so they don't set it.
 model_list:
   - model_name: llm-small
@@ -41,13 +41,12 @@ model_list:
     litellm_params: {model: "openrouter/google/gemma-4-26b-a4b-it:free", rpm: 10}
   - model_name: llm-large-fallback
     litellm_params: {model: "openrouter/google/gemma-4-31b-it:free", rpm: 10}
-  # The eval's judge (issue A7, docs/evaluation.md): only the eval calls it. A model family other than the
-  # explainers' models, so it doesn't grade its own writing. No fallback: a judge that changed
-  # model mid-run would grade on a different scale. Limits: console.groq.com/docs/rate-limits lists
-  # 10 requests a minute, 100 a day and 8,000 tokens a minute; our key's response headers showed the
-  # 100 a day and 8,000 tokens a minute (2026-12-14).
+  # The eval's judge (issue A7, docs/evaluation.md): only the eval calls it. OpenAI gpt-6.1-sol, the
+  # Risk Explainer's model too since #219 (it was gpt-6-luna when the judge was chosen), so the people's
+  # grades of the same explanations check that it does not favor its own model's writing. No fallback: a judge that changed model
+  # mid-run would grade on a different scale. Limits: those of gpt-6.1-sol above, shared with llm-large.
   - model_name: llm-judge
-    litellm_params: {model: groq/qwen/qwen3.8-27b, rpm: 10, tpm: 8000}
+    litellm_params: {model: openai/gpt-6.1-sol, reasoning_effort: medium, drop_params: true, rpm: 5000, tpm: 1000000}
 router_settings:
   timeout: 30
   num_retries: 2

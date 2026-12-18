@@ -550,8 +550,8 @@ research/  notebooks and prototyping scripts (not linted or tested)
 - [Proposal 10. Token and cost report](https://github.com/codeofduty3/loansight/blob/proposal-submission/docs/proposal/10-token-and-cost.md)
 
 **Checklist**
-- [ ] Groq gpt-oss vs one Anthropic and one OpenAI model: correctness, schema and grounding pass rate, red-team blocked count, p95 latency, cost. _Superseded by #160: OpenAI `gpt-6-luna` is the default and Groq the alternative; this comparison was not run._
-- [ ] The winner and runner-up go in `llm_config.yaml`
+- [ ] Groq gpt-oss vs one Anthropic and one OpenAI model: correctness, schema and grounding pass rate, red-team blocked count, p95 latency, cost. _Run 2026-12-15 on OpenAI (the default since #160), Claude Haiku 5.5, Gemini 4 Hydrogen and Groq ([provider comparison](evaluation.md#provider-comparison))._
+- [ ] The winner and runner-up go in `llm_config.yaml` _OpenAI, the winner, stays the default; the runner-up, Claude Haiku 5.5, is not added, because the API on AWS has no Anthropic key (2026-12-18)._
 - [ ] Docs: the LLM section of [`docs/evaluation.md`](https://github.com/codeofduty3/loansight/blob/staging/docs/evaluation.md)
 
 **Done when:** the comparison table is in `docs/evaluation.md` and `llm_config.yaml` matches it.

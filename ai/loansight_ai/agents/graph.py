@@ -102,6 +102,28 @@ DRIVER_TOPICS: dict[str, tuple[list[str], str | dict[str, str]]] = {
         "maximum loan-to-value ratio and mortgage insurance above 80% LTV",
     ),
     "mi_pct": (["mortgage_insurance"], "mortgage insurance coverage requirements"),
+    "orig_cltv": (
+        ["ltv", "mortgage_insurance"],
+        "maximum combined loan-to-value ratio and mortgage insurance above 80% LTV",
+    ),
+    "months_delinquent_now": (["delinquency"], "determining imminent default and managing delinquencies"),
+    "worst_dq_12m": (["delinquency"], "delinquency history and imminent default"),
+    "late_months_12m": (["delinquency"], "payment history and delinquent months"),
+    "late_months_6m": (["delinquency"], "payment history and delinquent months"),
+    "cures_36m": (["delinquency", "workout"], "curing a delinquency and alternative workout options"),
+    "in_forbearance_now": (["forbearance", "workout"], "forbearance plan eligibility and workout options"),
+    "forb_months_12m": (["forbearance"], "forbearance plan duration and repayment after forbearance"),
+    "orig_interest_rate": (
+        ["orig_interest_rate"],
+        "adjustable-rate mortgage requirements and temporary interest rate buydowns",
+    ),
+    "orig_loan_term": (["orig_loan_term"], "acceptable loan terms"),
+    "loan_age": (["loan_age"], "seasoned loans and age of the loan"),
+    "rate_change": (["rate_change"], "notifying the borrower of interest rate and payment changes"),
+    "months_since_last_late": (["delinquency"], "payment history and time since the last late payment"),
+    "num_borrowers": (["borrower"], "borrower eligibility requirements"),
+    "has_co_borrower": (["borrower"], "co-signer and non-occupant co-borrower requirements"),
+    "orig_upb": (["loan_limit"], "loan limits and maximum loan amount"),
     "loan_purpose": (
         ["cash_out", "loan_purpose"],
         {"C": "cash-out refinance eligibility requirements", "R": "limited cash-out refinance requirements"},
@@ -127,6 +149,21 @@ def _multi_sentence_problems(explanations: list[DriverExplanation]) -> list[str]
         if len(parts) > 1:
             out.append(f"the explanation of {item.feature} has {len(parts)} sentences; write one")
     return out
+
+
+def _uncited_problems(explanations: list[DriverExplanation], passages: list[dict]) -> list[str]:
+    """An item whose own search found passages (the tier's, or its driver's) must cite at least one, so
+    every explanation that has guidance shows where it comes from."""
+    own: dict[str, list[str]] = {}
+    for p in passages:
+        for owner in p.get("for", []):
+            own.setdefault(owner, []).append(p["chunk_id"])
+    return [
+        f"the {item.feature} item cites no passage; cite one of {own[item.feature]} and say, in the same "
+        "sentence, what it says that bears on this loan"
+        for item in explanations
+        if own.get(item.feature) and not item.citation_ids
+    ]
 
 
 class AgentState(TypedDict, total=False):
@@ -516,7 +553,7 @@ class LoanSightAgents:
 
     async def retrieve(self, state: AgentState) -> AgentState:
         drivers = state["flag"]["drivers"][:4]
-        calls = []
+        calls, owners = [], []  # owners: the item each search is for, "tier" or a driver's feature
         if tier := TIER_TOPICS.get(state["flag"]["tier"]):
             topics, phrase = tier
             calls.append(
@@ -524,6 +561,7 @@ class LoanSightAgents:
                     "search_guidance", query=phrase, k=3, topics=topics, trace_id=state["trace_id"]
                 )
             )
+            owners.append("tier")
         for d in drivers:
             spec = DRIVER_TOPICS.get(d["feature"])
             if not spec:
@@ -537,11 +575,12 @@ class LoanSightAgents:
                         "search_guidance", query=phrase, k=2, topics=topics, trace_id=state["trace_id"]
                     )
                 )
+                owners.append(d["feature"])
         if not calls:
             return {"next": "explain", "passages": []}
         results = await asyncio.gather(*calls)
-        passages, seen, warnings = [], set(), state.get("warnings", [])
-        for r in results:
+        passages, by_id, warnings = [], {}, state.get("warnings", [])
+        for owner, r in zip(owners, results, strict=True):
             if not r.get("ok"):
                 warnings = [
                     *warnings,
@@ -549,16 +588,18 @@ class LoanSightAgents:
                 ]
                 continue
             for c in r["chunks"]:
-                if c["chunk_id"] not in seen:
-                    seen.add(c["chunk_id"])
-                    passages.append(c)
+                if (seen := by_id.get(c["chunk_id"])) is not None:
+                    seen["for"].append(owner)  # found by two searches: it backs both items
+                else:
+                    by_id[c["chunk_id"]] = {**c, "for": [owner]}
+                    passages.append(by_id[c["chunk_id"]])
         return {"next": "explain", "passages": passages[:6], "warnings": list(dict.fromkeys(warnings))}
 
     async def explain_node(self, state: AgentState) -> AgentState:
         fl = state["flag"]
         try:
             ex = await self.llm.complete_json(
-                "llm-small",
+                "llm-large",
                 prompts.EXPLAIN_SYSTEM,
                 prompts.explain_user(
                     state["facts"],
@@ -591,7 +632,11 @@ class LoanSightAgents:
         ]
         cited = [c for d in ex.driver_explanations for c in d.citation_ids]
         chk = check_output(text, evidence, {p["chunk_id"] for p in passages}, cited)
-        problems = [*chk.problems, *_multi_sentence_problems(ex.driver_explanations)]
+        problems = [
+            *chk.problems,
+            *_multi_sentence_problems(ex.driver_explanations),
+            *_uncited_problems(ex.driver_explanations, passages),
+        ]
         if not problems:
             return {
                 "next": END,
