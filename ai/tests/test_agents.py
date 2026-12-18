@@ -342,7 +342,7 @@ async def test_explain_loan_with_citations(env):
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
-    assert llm.calls["explain"][0]["alias"] == "llm-small"  # gpt-6-luna: /explain was 11-12 s on gpt-6.1-sol
+    assert llm.calls["explain"][0]["alias"] == "llm-large"  # gpt-6.1-sol, moved from gpt-6-luna
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
     assert llm.calls["explain"][0]["cache_scope"] == s["data_version"]  # cached replies end with the data
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
@@ -442,6 +442,31 @@ async def test_explanation_with_two_sentences_for_a_driver_is_rewritten(env):
     rewrite = llm.calls["explain"][1]["user"]
     assert "the explanation of dti has 2 sentences; write one" in rewrite
     assert s["status"] == "answered"
+
+
+async def test_an_item_that_cites_none_of_its_passages_is_rewritten(env):
+    uncited = {
+        "narrative": "Risk is elevated.",
+        "driver_explanations": [{"feature": "dti", "explanation": "DTI 49% is high.", "citation_ids": []}],
+    }
+    a, llm = agents(env, {"explain": [uncited, citing_explanation]})
+    s = await a.explain("t-9h", loan_id=MODEL_1)
+    payload = json.loads(llm.calls["explain"][0]["user"])
+    dti_ids = [p["id"] for p in payload["passages"] if "dti" in p["for"]]
+    assert dti_ids, f"the dti search should find passages; index: {env[1]._index_error}"
+    rewrite = llm.calls["explain"][1]["user"]
+    assert f"the dti item cites no passage; cite one of {dti_ids}" in rewrite
+    assert s["status"] == "answered"
+    assert citations(s)
+
+
+async def test_each_passage_says_which_item_it_was_found_for_and_comes_whole(env):
+    a, llm = agents(env, {"explain": [citing_explanation]})
+    s = await a.explain("t-9i", loan_id=MODEL_1)
+    payload = json.loads(llm.calls["explain"][0]["user"])
+    features = {"tier", *(d["feature"] for d in payload["drivers"])}
+    assert all(p["for"] and set(p["for"]) <= features for p in payload["passages"])
+    assert [p["text"] for p in payload["passages"]] == [p["text"] for p in s["passages"]]
 
 
 def test_one_sentence_per_driver_counts_sentences_not_decimals():

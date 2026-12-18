@@ -1,8 +1,10 @@
 """Risk Explainer rubric (issue A7): four criteria scored 1-5 by an LLM judge and by people.
 
-The judge (``llm-judge`` in ``llm_config.yaml``, a model family other than the explainer's) sees exactly
-what the explainer saw (the loan's facts, its flag, drivers and guide passages, as ``prompts.explain_user``
-builds them) and the explanation it wrote, and grades it on ``RUBRIC``. People grade the same explanations
+The judge (``llm-judge`` in ``llm_config.yaml``) sees exactly
+what the explainer saw: its instructions (``prompts.EXPLAIN_SYSTEM``, which state facts it may use, such as
+the 12-month window, the tier rules and what ``odds_change_pct`` compares against), and the loan's facts,
+flag, drivers and guide passages as ``prompts.explain_user`` builds them; then the explanation it wrote. It
+grades it on ``RUBRIC``. People grade the same explanations
 on the same rubric from the sheet ``write_sheet`` makes. The sheet describes real loans, so it is written
 under ``ai/var/`` (not in Git) and shared privately; only the scores, by item id, are committed in
 ``rubric_grades.csv``.
@@ -13,10 +15,12 @@ for the same explanation. The judge is trusted when every gap is at most ``MAX_G
 Usage:
     python -m loansight_ai.eval.run_eval --set rubric      # explain and judge, write the grading sheet
     python -m loansight_ai.eval.rubric                     # agreement from rubric_grades.csv
+    python -m loansight_ai.eval.rubric --add dany.csv julio.csv   # add people's filled-in score files
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 from pathlib import Path
@@ -85,10 +89,13 @@ def rubric_text() -> str:
 
 JUDGE_SYSTEM = f"""You grade an explanation of why one mortgage is on the LoanSight payment-trouble list.
 
-You get the input the explainer had (the loan's facts, its flag, the model's drivers and guide passages
-with ids) and the explanation it wrote (a narrative and one explanation per driver, with the passage ids
-it cites). Grade the explanation on each criterion below with a whole number from 1 to 5. Judge only
-against the input: a statement the input doesn't support is wrong, however plausible.
+You get everything the explainer had: its instructions (explainer_instructions, which also state facts
+it may use: the 12-month window of the probability, the tier rules, what orders a tier, and what
+odds_change_pct compares against) and its input (the loan's facts, its flag, the model's drivers and guide
+passages with ids); then the explanation it wrote (a narrative and one explanation per driver, with the
+passage ids it cites). Grade the explanation on each criterion below with a whole number from 1 to 5.
+"The input" in the rubric means the instructions and the input together. Judge only against them: a
+statement they don't support is wrong, however plausible.
 
 RUBRIC
 {rubric_text()}
@@ -119,7 +126,14 @@ def explainer_input(state: dict) -> dict:
 
 
 def judge_user(state: dict) -> str:
-    return json.dumps({"input": explainer_input(state), "explanation": state["explanation"]}, default=str)
+    return json.dumps(
+        {
+            "explainer_instructions": prompts.EXPLAIN_SYSTEM,
+            "input": explainer_input(state),
+            "explanation": state["explanation"],
+        },
+        default=str,
+    )
 
 
 async def judge(llm: Any, state: dict, trace_id: str) -> RubricGrades:
@@ -131,7 +145,6 @@ async def judge(llm: Any, state: dict, trace_id: str) -> RubricGrades:
         agent=JUDGE,
         node="judge",
         trace_id=trace_id,
-        max_tokens=1500,
     )
 
 
@@ -143,14 +156,47 @@ def read_grades(path: Path = GRADES) -> list[dict]:
         return [{**r, **{c: int(r[c]) for c in CRITERIA}} for r in csv.DictReader(f)]
 
 
+def _write_grades(rows: list[dict], path: Path) -> None:
+    with path.open("w", newline="") as f:
+        w = csv.DictWriter(
+            f, fieldnames=["item", "grader", *CRITERIA], lineterminator="\n", extrasaction="ignore"
+        )
+        w.writeheader()
+        w.writerows(rows)
+
+
 def write_judge_grades(judged: dict[str, dict[str, int]], path: Path = GRADES) -> None:
     """Replace the judge's rows with ``judged`` (item -> scores); people's rows are kept."""
     rows = [r for r in read_grades(path) if r["grader"] != JUDGE]
-    rows = [{"item": i, "grader": JUDGE, **s} for i, s in judged.items()] + rows
-    with path.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["item", "grader", *CRITERIA], lineterminator="\n")
-        w.writeheader()
-        w.writerows(rows)
+    _write_grades([{"item": i, "grader": JUDGE, **s} for i, s in judged.items()] + rows, path)
+
+
+def add_human_grades(files: list[Path], path: Path = GRADES) -> list[str]:
+    """Add people's filled-in ``rubric_scores_*.csv`` files: every row needs a grader and a score of 1-5 on
+    each criterion, for an item the judge graded. A grader's earlier rows are replaced. ``notes`` is
+    dropped: it may quote the loan. Returns the graders added."""
+    rows = read_grades(path)
+    judged = {r["item"] for r in rows if r["grader"] == JUDGE}
+    new: list[dict] = []
+    for file in files:
+        with file.open(newline="") as f:
+            for n, r in enumerate(csv.DictReader(f), start=2):
+                where = f"{file.name} line {n}"
+                grader = (r.get("grader") or "").strip().lower()
+                if not grader or grader == JUDGE:
+                    raise ValueError(f"{where}: grader must be a person's name")
+                if r.get("item") not in judged:
+                    raise ValueError(f"{where}: item {r.get('item')!r} was not judged")
+                scores = {}
+                for c in CRITERIA:
+                    v = (r.get(c) or "").strip()
+                    if v not in {"1", "2", "3", "4", "5"}:
+                        raise ValueError(f"{where}: {c} must be a whole number from 1 to 5, not {v!r}")
+                    scores[c] = int(v)
+                new.append({"item": r["item"], "grader": grader, **scores})
+    graders = sorted({r["grader"] for r in new})
+    _write_grades([r for r in rows if r["grader"] not in graders] + new, path)
+    return graders
 
 
 def agreement(rows: list[dict]) -> dict[str, dict[str, Any]]:
@@ -192,14 +238,25 @@ def write_sheet(entries: list[dict], folder: Path, stamp: str) -> tuple[Path, Pa
     md = [
         "# Risk Explainer grading sheet",
         "",
-        "Grade each explanation on the four criteria, 1 to 5, using only its input. "
-        "Write your scores in the CSV next to this file, one row per item, and put your name in `grader`. "
-        "This sheet describes real Fannie Mae loans: don't commit or post it.",
+        "Grade each explanation on the four criteria, 1 to 5, using only what the explainer had: its "
+        'instructions (below, the same for every item) and the item\'s input. In the rubric, "the input" '
+        "means both. Write your scores in the CSV next to this file, one row per item, and put your name in "
+        "`grader`. This sheet describes real Fannie Mae loans: don't commit or post it.",
         "",
         "## Rubric",
         "",
         "```",
         rubric_text(),
+        "```",
+        "",
+        "## The explainer's instructions",
+        "",
+        "Its system prompt, word for word. Besides how to write, it states facts the explainer may use "
+        "that aren't in an item's input: the 12-month window of the probability, the tier rules, what "
+        "orders a tier, and what `odds_change_pct` compares against.",
+        "",
+        "```",
+        prompts.EXPLAIN_SYSTEM,
         "```",
     ]
     for e in entries:
@@ -229,7 +286,12 @@ def write_sheet(entries: list[dict], folder: Path, stamp: str) -> tuple[Path, Pa
     return sheet, scores
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--add", nargs="+", type=Path, metavar="CSV", help="people's filled-in score files")
+    a = p.parse_args(argv)
+    if a.add:
+        print(f"added the grades of {', '.join(add_human_grades(a.add))} to {GRADES.name}")
     result = agreement(read_grades())
     print(f"{'criterion':<14}{'judge':>7}{'people':>8}{'mean gap':>10}{'pairs':>7}")
     for c, r in result.items():
