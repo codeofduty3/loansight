@@ -752,7 +752,9 @@ class LoanSightAgents:
                 f"{_pct(fl['pd_calibrated'])}."
             )
             for i, d in enumerate(fl["drivers"][:3]):
-                drivers.append({"feature": d["feature"], "explanation": _driver_sentence(i, d), "citation_ids": []})
+                drivers.append(
+                    {"feature": d["feature"], "explanation": _driver_sentence(i, d), "citation_ids": []}
+                )
         return {
             "next": END,
             "status": "fallback",
@@ -937,7 +939,9 @@ def citation_excerpt(text: str | None, section_id: str, used: set[str] | None = 
         body = body.split(". ", 1)[1]
     body = _REPEATED_LABEL.sub(r"\1", body)
     skip = used or set()
-    sentences = [x.strip() for x in _SENTENCE_END.split(body) if x.strip()[-1:] in ".!?" and x.strip() not in skip]
+    sentences = [
+        x.strip() for x in _SENTENCE_END.split(body) if x.strip()[-1:] in ".!?" and x.strip() not in skip
+    ]
     out: list[str] = []
     for sentence in sentences[:2]:
         candidate = " ".join([*out, sentence])

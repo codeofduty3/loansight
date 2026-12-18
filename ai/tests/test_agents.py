@@ -11,11 +11,11 @@ from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
 from loansight_ai.agents.graph import (
     LoanSightAgents,
-    _citation_problems,
     _caveat_problems,
-    citation_excerpt,
+    _citation_problems,
     _direction_problems,
     _passage_applies,
+    citation_excerpt,
     citations,
     flag_explanation,
 )
@@ -625,23 +625,56 @@ def test_a_guidance_condition_drops_a_passage_the_loan_does_not_meet():
 
 
 def test_a_driver_sentence_matches_the_direction_and_leaves_guide_disagreement_to_caveats():
-    """odds_change_pct sets the direction a driver sentence may state; a guide disagreement goes in caveats."""
-    drivers = [{"feature": "late_months_12m", "odds_change_pct": 130}, {"feature": "credit_score", "odds_change_pct": -20}]
+    """odds_change_pct sets the direction a driver sentence may state; a guide disagreement goes in
+    caveats."""
+    drivers = [
+        {"feature": "late_months_12m", "odds_change_pct": 130},
+        {"feature": "credit_score", "odds_change_pct": -20},
+    ]
 
     def item(feature, text):
         return RiskExplanation.model_validate(
-            {"narrative": "n", "driver_explanations": [{"feature": feature, "explanation": text, "citation_ids": []}],
-             "confidence": "high"}
+            {
+                "narrative": "n",
+                "driver_explanations": [{"feature": feature, "explanation": text, "citation_ids": []}],
+                "confidence": "high",
+            }
         ).driver_explanations[0]
 
-    assert _direction_problems([item("late_months_12m", "The loan was late in 2 months; the model raises its estimate.")], drivers) == []
-    assert _direction_problems([item("late_months_12m", "Late in 2 months; the model lowers its estimate.")], drivers) != []
-    assert _direction_problems([item("credit_score", "Score 646; the model raises its estimate.")], drivers) != []
-    assert _direction_problems([item("credit_score", "Score 646; the model lowers its estimate.")], drivers) == []
-    assert _direction_problems(
-        [item("late_months_12m", "Late in 2 months; the model raises its estimate, although the cited guidance says otherwise.")],
-        drivers,
-    ) != []
+    assert (
+        _direction_problems(
+            [item("late_months_12m", "The loan was late in 2 months; the model raises its estimate.")],
+            drivers,
+        )
+        == []
+    )
+    assert (
+        _direction_problems(
+            [item("late_months_12m", "Late in 2 months; the model lowers its estimate.")], drivers
+        )
+        != []
+    )
+    assert (
+        _direction_problems([item("credit_score", "Score 646; the model raises its estimate.")], drivers)
+        != []
+    )
+    assert (
+        _direction_problems([item("credit_score", "Score 646; the model lowers its estimate.")], drivers)
+        == []
+    )
+    assert (
+        _direction_problems(
+            [
+                item(
+                    "late_months_12m",
+                    "Late in 2 months; the model raises its estimate, although the cited guidance says "
+                    "otherwise.",
+                )
+            ],
+            drivers,
+        )
+        != []
+    )
 
 
 def test_a_caveat_links_only_to_passage_urls():
@@ -655,15 +688,21 @@ def test_a_caveat_links_only_to_passage_urls():
 
 def test_a_caveat_names_a_section_once_and_links_it_once():
     assert prompts.section_title("Payment History - Payment History") == "Payment History"
-    assert prompts.section_title("Forbearance Plan - Determining Eligibility") == "Forbearance Plan - Determining Eligibility"
+    assert (
+        prompts.section_title("Forbearance Plan - Determining Eligibility")
+        == "Forbearance Plan - Determining Eligibility"
+    )
     url = "https://example.test/guide/b3-5-3-02"
     twice = f"[Payment History]({url}) says a. [Payment History]({url}) says b."
     assert _caveat_problems(twice, {url}) != []
 
 
 def test_a_citation_excerpt_is_the_first_two_sentences_without_the_section_prefix():
-    text = ("B3-5.3-02 Payment History - Payment History: The servicer must review the borrower's payment record. "
-            "Late payments are considered in context. A third sentence is not shown.")
+    text = (
+        "B3-5.3-02 Payment History - Payment History: The servicer must review the borrower's payment "
+        "record. "
+        "Late payments are considered in context. A third sentence is not shown."
+    )
     assert citation_excerpt(text, "B3-5.3-02") == (
         "The servicer must review the borrower's payment record. Late payments are considered in context."
     )
@@ -674,7 +713,10 @@ def test_a_citation_excerpt_is_the_first_two_sentences_without_the_section_prefi
 
 
 def test_a_citation_excerpt_skips_a_fragment_at_the_start_of_a_chunk():
-    text = "represent a higher credit risk. The greater the number of such incidences, the higher the credit risk."
+    text = (
+        "represent a higher credit risk. The greater the number of such incidences, "
+        "the higher the credit risk."
+    )
     assert citation_excerpt(text, "B3-5.3-02") == (
         "The greater the number of such incidences, the higher the credit risk."
     )
@@ -695,5 +737,7 @@ def test_two_citations_in_one_answer_do_not_repeat_a_sentence():
 
 
 def test_a_repeated_link_label_is_shown_once():
-    text = "D2 Title: The servicer must see the F-2-02, Incentive Fees F-2-02, Incentive Fees for information."
+    text = (
+        "D2 Title: The servicer must see the F-2-02, Incentive Fees F-2-02, Incentive Fees for information."
+    )
     assert citation_excerpt(text, "D2") == "The servicer must see the F-2-02, Incentive Fees for information."

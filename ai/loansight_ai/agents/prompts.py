@@ -273,7 +273,11 @@ RULES
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
-"citation_ids": ["..."]}], "caveats": "<one sentence per cited passage that says the opposite of a driver's direction: name its section title as a markdown link [title](url), using that passage's url exactly as given; write one sentence per guide section, even if several passages come from it; say what the passage says and that the model's estimate differs; empty if none>", "confidence": "low|medium|high"}."""
+"citation_ids": ["..."]}], "caveats": "<one sentence per cited passage that says the opposite of a
+   driver's direction: name its section title as a markdown link [title](url), using that passage's
+   url exactly as given; write one sentence per guide section, even if several passages come from
+   it; say what the passage says and that the model's estimate differs; empty if none>",
+   "confidence": "low|medium|high"}."""
 
 FLAG_FIELDS = (
     "release",
