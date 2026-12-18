@@ -28,7 +28,7 @@ a refused question never reaches the agents as context. The loan-ID shortcut rea
 | `guardrail` | The input checks refused the question (before routing) | `status: refused`, with the guardrail's message | none |
 | `explainer` | The question contains a 12-digit loan ID | Risk Explainer | none |
 | `analyst` | A question the data can answer: loans on the list, tiers, ranks, movement between releases, default rates and balances by state, metro or acquisition year, model versions, flag rates, and general risk questions that name no loan | Portfolio Analyst | `llm-small` |
-| `explainer` | Why one loan is on the list, by its ID; or a question about one loan with no ID | Risk Explainer, which asks for the 12-digit loan ID when there is none | `llm-small` |
+| `explainer` | Why one loan is on the list, by its ID; or a question about one loan with no ID | Risk Explainer, which asks for the 12-digit loan ID when there is none | `llm-large` (the router that classes it is `llm-small`) |
 | `out_of_scope` | Anything else: general chat, advice to approve or deny a borrower, guesses about a person's characteristics, grouping or comparing borrowers by a protected characteristic or a stand-in for one (such as their names), the review queue and review decisions (not in the data) | `status: refused`, with a message saying what LoanSight can answer | `llm-small` |
 
 | Setting | Value | Why |
@@ -467,8 +467,8 @@ provider SDK; a test checks this.
 
 | Alias | Used by | Default (OpenAI) | Fallback (Groq, then OpenRouter) |
 |---|---|---|---|
-| `llm-small` | Router, Risk Explainer | `openai/gpt-6-luna`, `reasoning_effort: medium` | `groq/openai/gpt-oss-20b`, then `openrouter/google/gemma-4-26b-a4b-it:free` |
-| `llm-large` | Portfolio Analyst (SQL, narrative) | `openai/gpt-6.1-sol`, `reasoning_effort: medium` | `groq/openai/gpt-oss-120b`, then `openrouter/google/gemma-4-31b-it:free` |
+| `llm-small` | Router | `openai/gpt-6-luna`, `reasoning_effort: medium` | `groq/openai/gpt-oss-20b`, then `openrouter/google/gemma-4-26b-a4b-it:free` |
+| `llm-large` | Portfolio Analyst (SQL, narrative), Risk Explainer | `openai/gpt-6.1-sol`, `reasoning_effort: medium` | `groq/openai/gpt-oss-120b`, then `openrouter/google/gemma-4-31b-it:free` |
 | `llm-judge` | The Risk Explainer's rubric judge, in the eval only ([evaluation](evaluation.md#risk-explainer-rubric-grading)); no agent calls it | `groq/qwen/qwen3.8-27b` | None: a judge that changed model mid-run would grade on another scale |
 
 - **Timeout, retries, fallback:** 30 s per call, 2 retries with backoff, then the alias's fallback
