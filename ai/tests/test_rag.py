@@ -348,3 +348,34 @@ def test_missing_glossary_file_stops_the_build(tmp_path, corpus):
     with pytest.raises(FileNotFoundError, match="save the PDF there"):
         run(tmp_path, corpus, CountingEmbedder())
     assert not (tmp_path / "rag" / "current.json").exists()
+
+
+def test_title_parses_ids_with_a_hyphen_after_the_letter():
+    # Servicing Guide Part B and C titles start "B-8.1-01," (no digit after the first letter).
+    from loansight_ai.rag.ingest import TITLE_RE
+
+    for raw, id_, title, date in [
+        (
+            "B-8.1-01,  Conventional Mortgage Insurance Servicer Responsibilities (11/17/2021)",
+            "B-8.1-01",
+            "Conventional Mortgage Insurance Servicer Responsibilities",
+            "11/17/2021",
+        ),
+        (
+            "C-2.1-02, Notifying the Borrower Regarding Interest Rate (08/13/2025)",
+            "C-2.1-02",
+            "Notifying the Borrower Regarding Interest Rate",
+            "08/13/2025",
+        ),
+        (
+            "D2-2-03, Sending a Payment Reminder Notice (08/13/2025)",
+            "D2-2-03",
+            "Sending a Payment Reminder Notice",
+            "08/13/2025",
+        ),
+    ]:
+        m = TITLE_RE.match(raw)
+        assert m
+        assert m.group("id") == id_
+        assert m.group("title") == title
+        assert m.group("date") == date

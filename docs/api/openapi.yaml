@@ -954,6 +954,7 @@ components:
         title: {type: string}
         url: {type: string, format: uri}
         page: {type: [integer, 'null'], description: Page of the glossary PDF the passage is on; null for the Selling and Servicing Guides, which are web pages}
+        excerpt: {type: [string, 'null'], maxLength: 400, description: The first two sentences of the passage in the guide's own words; null when the passage has no text}
 
     DriverExplanation:
       type: object

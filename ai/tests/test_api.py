@@ -173,7 +173,8 @@ def test_ask_about_one_loan_returns_its_explanation(client):
     assert (body["status"], body["route"]) == ("answered", "explainer")
     assert body["explanation"]["loan_id"] == MODEL_1
     assert body["explanation"]["template"] is False
-    assert body["citations"], f"index: {client.data_service._index_error}"
+    # this loan's drivers are DTI, credit score and LTV: none has servicing guidance, so none is cited
+    assert body["citations"] == [], f"index: {client.data_service._index_error}"
     assert body["sql"] is None
 
 
@@ -198,7 +199,8 @@ def test_explain_contract(client):
     assert [d["label"] for d in ex["top_drivers"]] == ["DTI 49%", "Credit score 661", "LTV 95%"]
     assert set(ex["top_drivers"][0]) == {"feature", "label", "contribution"}
     assert ex["narrative"] == body["answer"]
-    assert body["citations"], f"index: {client.data_service._index_error}"
+    # this loan's drivers are DTI, credit score and LTV: none has servicing guidance, so none is cited
+    assert body["citations"] == [], f"index: {client.data_service._index_error}"
     for c in body["citations"]:
         assert set(c) == {"chunk_id", "doc", "section_id", "title", "url", "page"}
         assert c["page"] is None  # the guides are web pages
@@ -252,10 +254,10 @@ def test_explain_that_times_out_returns_the_template(settings):
 def test_repeated_explain_is_served_from_the_cache(settings, tmp_path):
     """Issue A5, done when: the second /explain for the same loan makes no LLM call."""
     reply = '{"narrative": "The loan is on the payment-trouble list.", "confidence": "high"}'
-    # /explain calls llm-small (gpt-6-luna, #164); the mock answers that alias.
+    # /explain calls llm-large (gpt-6.1-sol, the Risk Explainer's model); the mock answers that alias.
     cfg = {
         "model_list": [
-            {"model_name": "llm-small", "litellm_params": {"model": "groq/m", "mock_response": reply}}
+            {"model_name": "llm-large", "litellm_params": {"model": "groq/m", "mock_response": reply}}
         ]
     }
     s = settings.model_copy(update={"var_dir": tmp_path, "llm_cache_enabled": True, "groq_api_key": "test"})

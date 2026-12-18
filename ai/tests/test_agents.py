@@ -9,10 +9,19 @@ import pytest
 
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
-from loansight_ai.agents.graph import LoanSightAgents, citations, flag_explanation
+from loansight_ai.agents.graph import (
+    LoanSightAgents,
+    _caveat_problems,
+    _citation_problems,
+    _direction_problems,
+    _passage_applies,
+    citation_excerpt,
+    citations,
+    flag_explanation,
+)
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
-from loansight_ai.schemas import RouteDecision, SQLPlan
+from loansight_ai.schemas import RiskExplanation, RouteDecision, SQLPlan
 from loansight_common.schemas import SERVING_TABLES
 from tests.fakes import FakeLLM, HashEmbedder, build_environment, first_row_answer
 from tests.serving_fake import LIVE, MODEL_1, RELEASES, TROUBLE_1, TROUBLE_2, UNLISTED
@@ -317,7 +326,8 @@ def test_analyst_prompt_asks_instead_of_guessing_and_keeps_the_release_last():
 def citing_explanation(system: str, user: str) -> dict:
     p = json.loads(user.split("\n\nYour previous")[0])
     d0 = p["drivers"][0]
-    cite = [p["passages"][0]["id"]] if p["passages"] else []
+    # a driver's item cites only a passage its own search found (see graph._citation_problems)
+    cite = [x["id"] for x in p["passages"] if f"driver:{d0['feature']}" in x.get("for", [])][:1]
     return {
         "narrative": f"Estimated default probability is {100 * p['flag']['pd_calibrated']:.1f}%, "
         f"number {p['flag']['rank_in_tier']} in tier {p['flag']['tier']}, which the model orders.",
@@ -342,7 +352,7 @@ async def test_explain_loan_with_citations(env):
     ids = {p["chunk_id"] for p in s["passages"]}
     assert all(c in ids for d in s["explanation"]["driver_explanations"] for c in d["citation_ids"])
     assert [c.chunk_id for c in citations(s)] == s["explanation"]["driver_explanations"][0]["citation_ids"]
-    assert llm.calls["explain"][0]["alias"] == "llm-small"  # gpt-6-luna: /explain was 11-12 s on gpt-6.1-sol
+    assert llm.calls["explain"][0]["alias"] == "llm-large"  # gpt-6.1-sol: the Risk Explainer model
     assert llm.calls["explain"][0]["agent"] == "risk_explainer"
     assert llm.calls["explain"][0]["cache_scope"] == s["data_version"]  # cached replies end with the data
     assert '"loan_purpose": "Cash-out refinance (C)"' in llm.calls["explain"][0]["user"]
@@ -457,7 +467,7 @@ def test_one_sentence_per_driver_counts_sentences_not_decimals():
 
 def test_explain_rules_ask_for_one_comparison_sentence_per_driver():
     rules = prompts.EXPLAIN_SYSTEM
-    assert "5. Drivers are compared with the list." in rules
+    assert "5. Drivers are compared with the list. Each driver in drivers gets one plain sentence" in rules
     assert "one plain sentence" in rules
     assert "typical" in rules
     assert "Do not invent thresholds" in rules  # rule 1 is unchanged
@@ -574,3 +584,160 @@ def test_planner_knows_the_serving_history_limit_and_the_gold_tables():
         assert gold.name in system
     assert "run only after the user confirms" in system
     assert "Never say the data does not" in prompts.NARRATE_SYSTEM
+
+
+def test_a_driver_cites_only_guidance_its_own_search_found():
+    from types import SimpleNamespace as NS
+
+    found = {
+        "B3-5.3-02#0": ["tier", "driver:late_months_12m"],  # found by the tier search and a driver's
+        "B3-5.1-01#2": ["driver:credit_score"],  # found only for credit score
+        "D2-3.2-01#7": ["tier"],  # found only by the tier search
+    }
+
+    def item(feature, *cites):
+        return NS(feature=feature, citation_ids=list(cites))
+
+    # its own search found it: no problem
+    assert _citation_problems([item("late_months_12m", "B3-5.3-02#0")], found) == []
+    # a driver citing a passage that only another search found is a problem
+    assert _citation_problems([item("late_months_12m", "D2-3.2-01#7")], found) == [
+        "late_months_12m cites D2-3.2-01#7, which is not guidance for that driver"
+    ]
+    # the tier item may cite any retrieved passage
+    assert _citation_problems([item("tier", "D2-3.2-01#7", "B3-5.1-01#2")], found) == []
+    # a driver with no search of its own cannot cite anything
+    assert _citation_problems([item("dti", "B3-5.1-01#2")], found) != []
+
+
+def test_a_guidance_condition_drops_a_passage_the_loan_does_not_meet():
+    """Forbearance-start eligibility is not cited for a loan already in forbearance, and the insurer's
+    workout options are not cited for a loan with no mortgage insurance (see graph.PASSAGE_CONDITIONS)."""
+    in_forb = {"in_forbearance_now": True, "mi_pct": 0.0}
+    no_forb = {"in_forbearance_now": False, "mi_pct": 30.0}
+    no_mi = {"in_forbearance_now": False, "mi_pct": 0.0}
+    assert not _passage_applies("D2-3.2-01#0", in_forb)
+    assert not _passage_applies("D2-3.2-01#1", in_forb)
+    assert _passage_applies("D2-3.2-01#0", no_forb)
+    assert not _passage_applies("D2-3.1-01#1", no_mi)
+    assert _passage_applies("D2-3.1-01#1", no_forb)
+    assert _passage_applies("B3-5.3-02#0", in_forb)  # no condition: kept
+
+
+def test_a_driver_sentence_matches_the_direction_and_leaves_guide_disagreement_to_caveats():
+    """odds_change_pct sets the direction a driver sentence may state; a guide disagreement goes in
+    caveats."""
+    drivers = [
+        {"feature": "late_months_12m", "odds_change_pct": 130},
+        {"feature": "credit_score", "odds_change_pct": -20},
+    ]
+
+    def item(feature, text):
+        return RiskExplanation.model_validate(
+            {
+                "narrative": "n",
+                "driver_explanations": [{"feature": feature, "explanation": text, "citation_ids": []}],
+                "confidence": "high",
+            }
+        ).driver_explanations[0]
+
+    assert (
+        _direction_problems(
+            [item("late_months_12m", "The loan was late in 2 months; the model raises its estimate.")],
+            drivers,
+        )
+        == []
+    )
+    assert (
+        _direction_problems(
+            [item("late_months_12m", "Late in 2 months; the model lowers its estimate.")], drivers
+        )
+        != []
+    )
+    assert (
+        _direction_problems([item("credit_score", "Score 646; the model raises its estimate.")], drivers)
+        != []
+    )
+    assert (
+        _direction_problems([item("credit_score", "Score 646; the model lowers its estimate.")], drivers)
+        == []
+    )
+    assert (
+        _direction_problems(
+            [
+                item(
+                    "late_months_12m",
+                    "Late in 2 months; the model raises its estimate, although the cited guidance says "
+                    "otherwise.",
+                )
+            ],
+            drivers,
+        )
+        != []
+    )
+
+
+def test_a_caveat_links_only_to_passage_urls():
+    urls = {"https://example.test/guide/b3-5-3-02"}
+    ok = "[Payment history](https://example.test/guide/b3-5-3-02) says recent late payments are riskier."
+    bad = "[Payment history](https://made-up.example/guide) says the same."
+    assert _caveat_problems(ok, urls) == []
+    assert _caveat_problems(bad, urls) != []
+    assert _caveat_problems(None, urls) == []
+
+
+def test_a_caveat_names_a_section_once_and_links_it_once():
+    assert prompts.section_title("Payment History - Payment History") == "Payment History"
+    assert (
+        prompts.section_title("Forbearance Plan - Determining Eligibility")
+        == "Forbearance Plan - Determining Eligibility"
+    )
+    url = "https://example.test/guide/b3-5-3-02"
+    twice = f"[Payment History]({url}) says a. [Payment History]({url}) says b."
+    assert _caveat_problems(twice, {url}) != []
+
+
+def test_a_citation_excerpt_is_the_first_two_sentences_without_the_section_prefix():
+    text = (
+        "B3-5.3-02 Payment History - Payment History: The servicer must review the borrower's payment "
+        "record. "
+        "Late payments are considered in context. A third sentence is not shown."
+    )
+    assert citation_excerpt(text, "B3-5.3-02") == (
+        "The servicer must review the borrower's payment record. Late payments are considered in context."
+    )
+    assert citation_excerpt("", "B3-5.3-02") is None
+    long_words = " ".join(f"Word{i}" for i in range(120))  # over the limit, no repeats to collapse
+    long_first = f"B3-5.3-02 Payment History - Payment History: {long_words}. Short one."
+    assert citation_excerpt(long_first, "B3-5.3-02") is None  # never a cut-off sentence
+
+
+def test_a_citation_excerpt_skips_a_fragment_at_the_start_of_a_chunk():
+    text = (
+        "represent a higher credit risk. The greater the number of such incidences, "
+        "the higher the credit risk."
+    )
+    assert citation_excerpt(text, "B3-5.3-02") == (
+        "The greater the number of such incidences, the higher the credit risk."
+    )
+
+
+def test_a_citation_excerpt_drops_a_cut_off_tail():
+    text = "B3-5.3-02 Payment History - Payment History: The greater the risk. For information"
+    assert citation_excerpt(text, "B3-5.3-02") == "The greater the risk."
+
+
+def test_two_citations_in_one_answer_do_not_repeat_a_sentence():
+    shown: set[str] = set()
+    first = citation_excerpt("S1 Title: First point. Second point. Third point.", "S1", shown)
+    shown.update(re.split(r"(?<=[.!?])\s+", first) if first else [])
+    second = citation_excerpt("S1 Title: First point. Second point. Third point.", "S1", shown)
+    assert first == "First point. Second point."
+    assert second == "Third point."
+
+
+def test_a_repeated_link_label_is_shown_once():
+    text = (
+        "D2 Title: The servicer must see the F-2-02, Incentive Fees F-2-02, Incentive Fees for information."
+    )
+    assert citation_excerpt(text, "D2") == "The servicer must see the F-2-02, Incentive Fees for information."
