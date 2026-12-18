@@ -391,12 +391,12 @@ def run_watchlist(release: str, cfg: Settings | None = None) -> dict[str, Any]:
 
 
 def bands_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
-    """hmda_context's metro shares, plus a row for each old metro code a release still uses.
+    """hmda_context's bands, plus a banded row for each old metro code a release still uses.
 
     Fannie Mae moved to the 2023 metro codes during late 2025 (docs/data.md, HMDA context). The
     old-to-new map comes from loans seen under both codes in the releases around the switch; an
-    old code's counts are summed over its new metros and its shares are taken from those counts.
-    The fairness report cuts each share at the median of its year (fairness.fairness_report_sql).
+    old code's counts are summed over its new metros and banded against that year's thirds, the
+    same way the fixture build does it.
     """
     hmda = hmda_view(con, cfg, "_fb_hmda")
     snap_glob = _gold_glob(cfg, "loan_snapshots")
@@ -412,6 +412,12 @@ def bands_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
             GROUP BY 1, 2
             HAVING count(*) >= {MSA_CROSSWALK_MIN_LOANS}
         ),
+        cuts AS (
+            SELECT hmda_year,
+                   quantile_cont(minority_share, [1.0/3, 2.0/3]) AS m_cuts,
+                   quantile_cont(age62_share, [1.0/3, 2.0/3]) AS a_cuts
+            FROM {hmda} GROUP BY 1
+        ),
         old_codes AS (
             SELECT m.old_msa AS msa, h.hmda_year,
                    sum(h.minority) / nullif(sum(h.race_known), 0) AS m_share,
@@ -419,9 +425,16 @@ def bands_view(con: duckdb.DuckDBPyConnection, cfg: Settings, name: str) -> str:
             FROM moved m JOIN {hmda} h ON h.msa = m.new_msa
             GROUP BY 1, 2
         )
-        SELECT msa, hmda_year, minority_share, age62_share FROM {hmda}
+        SELECT msa, hmda_year, minority_band, age62_band FROM {hmda}
         UNION ALL
-        SELECT o.msa, o.hmda_year, o.m_share, o.a_share FROM old_codes o"""  # noqa: S608
+        SELECT o.msa, o.hmda_year,
+               CASE WHEN o.m_share IS NULL THEN NULL
+                    WHEN o.m_share <= c.m_cuts[1] THEN 'low'
+                    WHEN o.m_share <= c.m_cuts[2] THEN 'middle' ELSE 'high' END,
+               CASE WHEN o.a_share IS NULL THEN NULL
+                    WHEN o.a_share <= c.a_cuts[1] THEN 'low'
+                    WHEN o.a_share <= c.a_cuts[2] THEN 'middle' ELSE 'high' END
+        FROM old_codes o JOIN cuts c USING (hmda_year)"""  # noqa: S608
     )
     return name
 
@@ -527,7 +540,6 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
     fair = gold_view(con, cfg, "fairness_report", "_ex_fairness", served)
     registry = registry_view(con, cfg, "_ex_registry")
     perf = performance_view(con, cfg, "_ex_performance")
-    hmda = hmda_view(con, cfg, "_ex_hmda")
     # design_check is one file, not release partitions: the one-off upload of R4's result
     # (docs/operations.md, backfill steps 3 and 4). In the contract since U2 (SCHEMA_VERSION 5).
     con.execute(
@@ -545,7 +557,6 @@ def run_export(release: str, cfg: Settings | None = None) -> dict[str, Any]:
         "list_movement": f"SELECT * FROM {moved}",  # noqa: S608
         "loan_flags": f"SELECT * FROM {flags} WHERE payment_trouble",  # noqa: S608
         "fairness_report": f"SELECT * FROM {fair}",  # noqa: S608
-        "metro_denials": sv.metro_denials_sql(hmda, "_ex_served"),
         "model_registry": f"SELECT * FROM {registry}",  # noqa: S608
         "design_check": "SELECT * FROM _ex_design",
         "listed_loans": "SELECT * FROM _ex_listed",

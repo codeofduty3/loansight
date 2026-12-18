@@ -285,7 +285,7 @@ async def run_explainer(svc: AIService, items_in: list[dict], delay_s: float) ->
                     {
                         c
                         for d in (s.get("explanation") or {}).get("driver_explanations", [])
-                        for c in d.get("citation_ids", [])
+                        for c in d["citation_ids"]
                     }
                 ),
                 "warnings": s.get("warnings", []),

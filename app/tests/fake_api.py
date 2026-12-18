@@ -18,7 +18,7 @@ from loansight_app.api_client import APIError
 LIVE, PAST, COMPLETE = "2026-06", "2026-03", "2025-06"
 OUTCOMES = {LIVE: "unknown", PAST: "so_far", COMPLETE: "complete"}
 YEARS = (2019, 2020, 2021, 2022, 2023, 2024)
-SIDES = ("above_median", "at_or_below_median")
+BANDS = ("low", "middle", "high")
 TIER_ORDER = {"1": "rule", "2": "model", "3": "rule", "4": "rule"}
 LOANS_PER_TIER = 6
 QUEUE_SIZE = 3
@@ -463,28 +463,11 @@ class FakeClient:
         groups = [row(g, k, 1) for k, g in enumerate(names[group_by])]
         return {"release": release, "totals": row("All", 0, len(groups)), "groups": groups}
 
-    def fairness_metros(self, release: str | None = None) -> dict:
-        self._log("fairness_metros", release=release)
-        release = self._release(release)
-        # Three metros, counts the app can check by hand: 19100 has 100 applications, 31080 200, 35620 50.
-        rows = [
-            {"hmda_year": 2024, "msa": "19100", "applications": 100, "denials": 20, "denial_rate": 0.2,
-             "minority": 40, "minority_denials": 12, "minority_denial_rate": 0.3,
-             "age62": 25, "age62_denials": 10, "age62_denial_rate": 0.4},
-            {"hmda_year": 2024, "msa": "31080", "applications": 200, "denials": 20, "denial_rate": 0.1,
-             "minority": 50, "minority_denials": 5, "minority_denial_rate": 0.1,
-             "age62": 60, "age62_denials": 6, "age62_denial_rate": 0.1},
-            {"hmda_year": 2024, "msa": "35620", "applications": 50, "denials": 5, "denial_rate": 0.1,
-             "minority": 0, "minority_denials": 0, "minority_denial_rate": None,
-             "age62": 0, "age62_denials": 0, "age62_denial_rate": None},
-        ]  # fmt: skip
-        return {"release": release, "rows": rows}
-
     def fairness(self, release: str | None = None, group_type: str = "hmda_minority") -> dict:
         self._log("fairness", release=release, group_type=group_type)
         release = self._release(release)
         complete = OUTCOMES[release] == "complete"
-        values = list(STATES) if group_type == "state" else list(SIDES)
+        values = list(STATES)
         rows = []
         for scope, flagged in (("list", 50), ("queue", 10)):
             for k, value in enumerate(values):

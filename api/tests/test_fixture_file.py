@@ -142,9 +142,7 @@ def test_fixture_reports(fixture_client, api_key):
             body = fixture_client.get(path, headers=h).json()
             assert body["hmda_year"]
             assert [(row["scope"], row["group_value"]) for row in body["rows"]] == [
-                (scope, side)
-                for scope in ("list", "queue")
-                for side in ("above_median", "at_or_below_median")
+                (scope, band) for scope in ("list", "queue") for band in ("low", "middle", "high")
             ]
 
 
@@ -211,7 +209,6 @@ def read_requests(client, headers) -> list[tuple[str, str]]:
         ("/reviews", "/reviews?decision=all&format=csv"),
         ("/portfolio/summary", "/portfolio/summary?group_by=state"),
         ("/fairness", "/fairness?group_type=state"),
-        ("/fairness/metros", "/fairness/metros"),
     ]
 
 

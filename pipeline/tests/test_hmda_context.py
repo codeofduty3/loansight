@@ -211,20 +211,6 @@ def test_minority_share_and_bands(context):
     assert [rows[m]["minority_band"] for m in ("10001", "20002", "30003")] == ["low", "middle", "high"]
 
 
-def test_denial_rates_for_minority_and_62_plus_applicants(context):
-    rows, _ = context
-    # 10001: the one minority application (Black, approved) and the one 62+ application (approved)
-    assert (rows["10001"]["minority_denials"], rows["10001"]["minority"]) == (0, 1)
-    assert rows["10001"]["minority_denial_rate"] == pytest.approx(0.0)
-    assert (rows["10001"]["age62_denials"], rows["10001"]["age62"]) == (0, 1)
-    assert rows["10001"]["age62_denial_rate"] == pytest.approx(0.0)
-    # 30003: three minority applications, one of them (Asian) denied; two 62+ applications, both approved
-    assert (rows["30003"]["minority_denials"], rows["30003"]["minority"]) == (1, 3)
-    assert rows["30003"]["minority_denial_rate"] == pytest.approx(1 / 3)
-    assert (rows["30003"]["age62_denials"], rows["30003"]["age62"]) == (0, 2)
-    assert rows["30003"]["age62_denial_rate"] == pytest.approx(0.0)
-
-
 def test_age62_share_leaves_out_unknown_ages(context):
     rows, _ = context
     assert rows["20002"]["age_known"] == 4  # the 8888 application is left out

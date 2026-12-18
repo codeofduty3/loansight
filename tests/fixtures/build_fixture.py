@@ -447,19 +447,27 @@ def load_hmda(con: duckdb.DuckDBPyConnection, hmda_dir: Path) -> None:
     con.execute(f"""
         CREATE TABLE hmda_metro AS
         SELECT hmda_year, msa, minority_share, age62_share, minority_band, age62_band,
-               race_known, minority, age_known, age62,
-               applications, denials, denial_rate, minority_denials, minority_denial_rate,
-               age62_denials, age62_denial_rate
+               race_known, minority, age_known, age62
         FROM read_parquet('{hmda_dir}/**/*.parquet', hive_partitioning = true)
         WHERE hmda_year IN ({", ".join(str(y) for y in years)})
     """)
-    # The fairness report cuts these shares at the median of each year itself (fairness.fairness_report_sql).
+    con.execute("""
+        CREATE TABLE hmda_cuts AS
+        SELECT hmda_year,
+               quantile_cont(minority_share, [1 / 3, 2 / 3]) AS m_cut,
+               quantile_cont(age62_share, [1 / 3, 2 / 3]) AS a_cut
+        FROM hmda_metro GROUP BY 1
+    """)
     con.execute("""
         CREATE TABLE hmda_bands AS
-        SELECT hmda_year, msa, minority_share, age62_share FROM hmda_metro
-        WHERE minority_share IS NOT NULL AND age62_share IS NOT NULL
+        SELECT hmda_year, msa, minority_band, age62_band FROM hmda_metro
+        WHERE minority_band IS NOT NULL AND age62_band IS NOT NULL
         UNION ALL
-        SELECT m.hmda_year, m.msa, m.minority_share, m.age62_share
+        SELECT m.hmda_year, m.msa,
+               CASE WHEN m.minority_share < c.m_cut[1] THEN 'low'
+                    WHEN m.minority_share < c.m_cut[2] THEN 'middle' ELSE 'high' END,
+               CASE WHEN m.age62_share < c.a_cut[1] THEN 'low'
+                    WHEN m.age62_share < c.a_cut[2] THEN 'middle' ELSE 'high' END
         FROM (
             SELECT h.hmda_year, x.old_msa AS msa,
                    sum(h.minority) / nullif(sum(h.race_known), 0) AS minority_share,
@@ -467,7 +475,7 @@ def load_hmda(con: duckdb.DuckDBPyConnection, hmda_dir: Path) -> None:
             FROM metro_crosswalk x JOIN hmda_metro h ON h.msa = x.new_msa
             WHERE x.old_msa NOT IN (SELECT msa FROM hmda_metro)
             GROUP BY 1, 2
-        ) m
+        ) m JOIN hmda_cuts c USING (hmda_year)
         WHERE m.minority_share IS NOT NULL AND m.age62_share IS NOT NULL
     """)
     unmatched = con.execute(f"""
@@ -641,7 +649,6 @@ def write_file(con: duckdb.DuckDBPyConnection) -> None:
         "portfolio_summary": "SELECT * FROM s_portfolio_summary",
         "code_labels": "SELECT * FROM code_labels_src",
         "loan_index": "SELECT * FROM s_loan_index",
-        "metro_denials": serving_sql.metro_denials_sql("hmda_metro", "served"),
     }
     labels = [(f, c, lab) for f, codes in CODE_LABELS.items() for c, lab in codes.items()]
     con.execute("CREATE TABLE code_labels_src (field VARCHAR, code VARCHAR, label VARCHAR)")

@@ -352,14 +352,8 @@ with right:
                     st.markdown("**Drivers**")
                     for d in drivers:
                         st.markdown(f"- {d['explanation']}")
-                if explanation.get("caveats") and not explanation.get("template"):
-                    st.markdown("**Caveats**")
-                    st.markdown(explanation["caveats"])
-                # Every guide passage the answer cites, once, at the bottom.
                 for cite in answer.get("citations") or []:
                     st.caption(f"[{cite['doc']} · {cite['section_id']}]({cite['url']}) {cite['title']}")
-                    if cite.get("excerpt"):
-                        st.caption(f"“{cite['excerpt']}”")
                 ui.tool_calls(answer.get("tool_calls"))
                 st.caption(reports.answer_footer(answer))
 

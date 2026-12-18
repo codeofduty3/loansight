@@ -210,9 +210,9 @@ def test_bands_view_maps_an_old_metro_code(local_lake):
             f"FROM range({n}) r(i)",
         )
     view = risk_tasks.bands_view(con, None, "_t_bands")
-    rows = dict(con.execute(f"SELECT msa, minority_share FROM {view} WHERE hmda_year = 2024").fetchall())
-    assert rows["17460"] == pytest.approx(0.1)  # the old Cleveland code, with its new code's share
-    assert rows["17410"] == pytest.approx(0.1)
+    rows = dict(con.execute(f"SELECT msa, minority_band FROM {view} WHERE hmda_year = 2024").fetchall())
+    assert rows["17460"] == "low"  # the old Cleveland code, banded through its new code
+    assert rows["17410"] == "low"
 
 
 def test_typed_select_gives_an_all_null_column_its_type(local_lake):

@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from loansight_common.releases import parse_release
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 9
 """Bump when a serving table gains, loses or changes a column. ``current.json`` records it."""
 
 REVIEW_QUEUE_SIZE = 50
@@ -155,8 +155,6 @@ TO_STATUSES = ("tier_1", "tier_2", "tier_3", "tier_4", "off_list", "defaulted", 
 DECISIONS = ("promoted", "kept_current")
 GROUP_TYPES = ("state", "hmda_minority", "hmda_age62")
 BANDS = ("low", "middle", "high")
-# fairness_report group_value for hmda_minority and hmda_age62: share against the year's median
-SIDES = ("above_median", "at_or_below_median")
 
 LOAN_ID = _col("loan_id", STR, "Fannie Mae loan identifier")
 RELEASE_MONTH = _col(
@@ -499,22 +497,6 @@ HMDA_CONTEXT = Table(
         _col("age_known", INT, "Applications with a known applicant_age_above_62 (Yes or No)"),
         _col("age62_share", DEC, "Applications with applicant_age_above_62 = Yes / age_known", null=True),
         _col("age62_band", STR, "Thirds of metros by age62_share in that year", null=True, values=BANDS),
-        _col(
-            "minority_denials", INT, "Applications from minority applicants (of known race) that were denied"
-        ),
-        _col(
-            "minority_denial_rate",
-            DEC,
-            "minority_denials / minority; null when the metro has no minority application",
-            null=True,
-        ),
-        _col("age62_denials", INT, "Applications from applicants 62 or older that were denied"),
-        _col(
-            "age62_denial_rate",
-            DEC,
-            "age62_denials / age62; null when the metro has no application from an applicant 62 or older",
-            null=True,
-        ),
     ),
     key=("msa", "hmda_year"),
     description=(
@@ -536,7 +518,7 @@ FAIRNESS_REPORT = Table(
             values=SCOPES,
         ),
         _col("group_type", STR, "How loans are grouped", values=GROUP_TYPES),
-        _col("group_value", STR, "State code for state; above_median or at_or_below_median for HMDA groups"),
+        _col("group_value", STR, "State code for state; low, middle or high for the HMDA bands"),
         _col("hmda_year", INT, "HMDA year used for the band; null for state", null=True),
         _col("active_loans", INT, "Loans in the group"),
         _col("flagged_loans", INT, "Loans in the group in the scope"),
@@ -844,43 +826,9 @@ TYPICAL_VALUES = Table(
     ),
 )
 
-METRO_DENIALS = Table(
-    "metro_denials",
-    "serving",
-    "release × metro",
-    (
-        _col("release_month", DATE, "Release whose rates these are"),
-        _col(
-            "hmda_year",
-            INT,
-            "HMDA year the metro's counts are from: the year before the release's year, or the fallback",
-        ),
-        _col(
-            "msa",
-            STR,
-            "HMDA metro code (2023 codes; a code a release still uses before the change is not mapped)",
-        ),
-        _col("applications", INT, "HMDA conventional applications in the metro"),
-        _col("denials", INT, "Of those, denied"),
-        _col("denial_rate", DEC, "denials / applications"),
-        _col("minority", INT, "Applications from minority applicants (of known race)"),
-        _col("minority_denials", INT, "Of those, denied"),
-        _col("minority_denial_rate", DEC, "minority_denials / minority; null when none", null=True),
-        _col("age62", INT, "Applications from applicants 62 or older"),
-        _col("age62_denials", INT, "Of those, denied"),
-        _col("age62_denial_rate", DEC, "age62_denials / age62; null when none", null=True),
-    ),
-    key=("release_month", "msa"),
-    description=(
-        "HMDA denial rates per metro for the fairness check, for the HMDA year each release uses. "
-        "Metro-level context only; never joined to a loan row"
-    ),
-)
-
 SERVING_TABLES: dict[str, Table] = {
     t.name: t
     for t in (
-        METRO_DENIALS,
         _serving_copy(WATCHLIST),
         _serving_copy(LIST_MOVEMENT),
         _serving_copy(
