@@ -17,7 +17,7 @@ LoanSight takes in each Fannie Mae Single-Family Loan Performance release and **
 
 | | |
 |---|---|
-| Team | Julio Sepulveda (data engineering), Kahan (LLM and agents), Dany (cloud, application and ML) |
+| Team | Julio Sepulveda (data engineering), Kahan (LLM and agents), Dany (cloud, application and data science) |
 | Proposal submitted | December 7, 2026 (revised); frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag |
 | Design changed | December 11, 2026: one list instead of two (this Codelab) |
 | Final delivery | December 18, 2026 |
