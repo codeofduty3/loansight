@@ -178,6 +178,23 @@ class AgentState(TypedDict, total=False):
     explain_rewrites: int
 
 
+# Guidance passages that describe a condition on the loan. A passage is kept only when the loan meets its
+# condition, so the model never cites a rule for a loan the rule does not cover.
+#   D2-3.2-01#0, #1: eligibility to START a forbearance plan; a loan already in forbearance is not a new case.
+#   D2-3.1-01#1: the workout options a mortgage insurer or guarantor makes available; the loan's mortgage
+#   insurance (mi_pct > 0) is the proxy for an insurer. Government guarantees are not in the serving data.
+PASSAGE_CONDITIONS = {
+    "D2-3.2-01#0": lambda loan: not loan.get("in_forbearance_now"),
+    "D2-3.2-01#1": lambda loan: not loan.get("in_forbearance_now"),
+    "D2-3.1-01#1": lambda loan: bool(loan.get("mi_pct")),
+}
+
+
+def _passage_applies(chunk_id: str, loan: dict) -> bool:
+    condition = PASSAGE_CONDITIONS.get(chunk_id)
+    return condition is None or condition(loan)
+
+
 def _citation_problems(driver_explanations: list, passage_sources: dict[str, list[str]]) -> list[str]:
     """A driver's item may cite only a passage that the search for that driver returned. The tier item may
     cite any passage the explanation retrieved. Stops a citation that is about another driver, or about
@@ -602,6 +619,8 @@ class LoanSightAgents:
                 continue
             searches.append((source, [c["chunk_id"] for c in r["chunks"]]))
             for c in r["chunks"]:
+                if not _passage_applies(c["chunk_id"], state.get("loan") or {}):
+                    continue
                 found.setdefault(c["chunk_id"], []).append(source)
                 if c["chunk_id"] not in seen:
                     seen.add(c["chunk_id"])

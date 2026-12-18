@@ -9,7 +9,13 @@ import pytest
 
 from loansight_ai.agents import prompts
 from loansight_ai.agents.data_client import LocalDataClient
-from loansight_ai.agents.graph import LoanSightAgents, _citation_problems, citations, flag_explanation
+from loansight_ai.agents.graph import (
+    LoanSightAgents,
+    _citation_problems,
+    _passage_applies,
+    citations,
+    flag_explanation,
+)
 from loansight_ai.llm.gateway import LLMUnavailable
 from loansight_ai.mcp_server.service import DataService
 from loansight_ai.schemas import RouteDecision, SQLPlan
@@ -599,3 +605,17 @@ def test_a_driver_cites_only_guidance_its_own_search_found():
     assert _citation_problems([item("tier", "D2-3.2-01#7", "B3-5.1-01#2")], found) == []
     # a driver with no search of its own cannot cite anything
     assert _citation_problems([item("dti", "B3-5.1-01#2")], found) != []
+
+
+def test_a_guidance_condition_drops_a_passage_the_loan_does_not_meet():
+    """Forbearance-start eligibility is not cited for a loan already in forbearance, and the insurer's
+    workout options are not cited for a loan with no mortgage insurance (see graph.PASSAGE_CONDITIONS)."""
+    in_forb = {"in_forbearance_now": True, "mi_pct": 0.0}
+    no_forb = {"in_forbearance_now": False, "mi_pct": 30.0}
+    no_mi = {"in_forbearance_now": False, "mi_pct": 0.0}
+    assert not _passage_applies("D2-3.2-01#0", in_forb)
+    assert not _passage_applies("D2-3.2-01#1", in_forb)
+    assert _passage_applies("D2-3.2-01#0", no_forb)
+    assert not _passage_applies("D2-3.1-01#1", no_mi)
+    assert _passage_applies("D2-3.1-01#1", no_forb)
+    assert _passage_applies("B3-5.3-02#0", in_forb)  # no condition: kept
