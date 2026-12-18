@@ -249,3 +249,22 @@ def loan_index_sql(snapshots: str, performance: str) -> str:
         FROM last_row l
         JOIN span s USING (loan_id)
         JOIN spell sp USING (loan_id)"""  # noqa: S608 - table names, not user input
+
+
+def metro_denials_sql(hmda: str, served: str) -> str:
+    """``metro_denials``: each served release's HMDA year (the latest up to the year before its year,
+    as in risk/fairness.py, ``HMDA_LAG_YEARS`` = 1), with that year's metro counts and rates.
+
+    ``hmda`` is ``gold/hmda_context`` over every year; ``served`` has one ``release_month`` per release.
+    """
+    return f"""
+        WITH yr AS (
+            SELECT r.release_month,
+                   (SELECT max(hmda_year) FROM {hmda}
+                     WHERE hmda_year <= year(r.release_month) - 1) AS hmda_year
+            FROM {served} r
+        )
+        SELECT yr.release_month, h.hmda_year, h.msa, h.applications, h.denials, h.denial_rate,
+               h.minority, h.minority_denials, h.minority_denial_rate,
+               h.age62, h.age62_denials, h.age62_denial_rate
+        FROM yr JOIN {hmda} h ON h.hmda_year = yr.hmda_year"""  # noqa: S608 - table names, not user input

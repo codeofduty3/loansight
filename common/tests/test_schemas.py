@@ -82,6 +82,7 @@ def test_serving_tables_are_the_ones_in_the_docs():
         "list_movement",
         "loan_flags",
         "fairness_report",
+        "metro_denials",
         "model_registry",
         "design_check",
         "queue_results",

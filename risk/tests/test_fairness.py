@@ -50,12 +50,13 @@ def gold():
         }
     )
     w = wl.build_watchlist(NOW, snaps, wl.RULE_ORDER, scores=scores)
+    # Shares per metro and HMDA year. 2024's medians: minority 0.4, age62 0.4 (metros 11111 and 22222).
     bands = pd.DataFrame(
         {
             "msa": ["11111", "22222", "11111"],
             "hmda_year": [2024, 2024, 2023],
-            "minority_band": ["high", "low", "low"],
-            "age62_band": ["low", "high", "high"],
+            "minority_share": [0.6, 0.2, 0.1],
+            "age62_share": [0.2, 0.6, 0.9],
         }
     )
     return snaps, outs, w, bands
@@ -93,15 +94,15 @@ def test_counts_and_rates_by_scope_and_group():
     assert tx.precision == pytest.approx(0.5)
     assert tx.recall == pytest.approx(1.0)
 
-    # Bands: HMDA 2024 for the June 2025 release; TX_RURAL (00000) has no band.
-    hi = r[("list", "hmda_minority", "high")]
+    # Median sides: HMDA 2024 for the June 2025 release; TX_RURAL (00000) has no share.
+    hi = r[("list", "hmda_minority", "above_median")]  # metro 11111, share 0.6 > 0.4
     assert (hi.active_loans, hi.flagged_loans, hi.hmda_year) == (4, 3, 2024)
-    lo = r[("list", "hmda_minority", "low")]
+    lo = r[("list", "hmda_minority", "at_or_below_median")]  # metro 22222, share 0.2
     assert (lo.active_loans, lo.flagged_loans) == (3, 1)
     assert lo.precision == 0.0
     assert pd.isna(lo.recall)
-    assert r[("list", "hmda_age62", "high")].active_loans == 3
-    assert ("list", "hmda_minority", "middle") not in r  # no loans in a middle-band metro
+    assert r[("list", "hmda_age62", "above_median")].active_loans == 3  # metro 22222, share 0.6
+    assert r[("list", "hmda_age62", "at_or_below_median")].active_loans == 4
 
 
 def test_report_matches_the_schema():
@@ -109,6 +110,7 @@ def test_report_matches_the_schema():
     report = fr.build_fairness_report(NOW, snaps, outs, w, bands)
     assert set(report.scope) == {"list", "queue"}
     assert set(report.group_type) == {"state", "hmda_minority", "hmda_age62"}
+    assert set(report.group_value[report.group_type != "state"]) == {"above_median", "at_or_below_median"}
     assert schema_problems(FAIRNESS_REPORT, report) == []
 
 
@@ -147,23 +149,23 @@ def test_empty_release_is_refused():
 
 def test_hmda_year_falls_back_when_the_year_before_is_missing():
     snaps, outs, w, bands = gold()
-    # HMDA 2024 not loaded yet: the June 2025 release uses 2023, where metro 11111 is low.
+    # HMDA 2024 not loaded yet: the June 2025 release uses 2023, where metro 11111 is the only metro,
+    # so its share is the median and it is at or below it.
     older = bands[bands.hmda_year == 2023]
     r = rows(fr.build_fairness_report(NOW, snaps, outs, w, older))
-    low = r[("list", "hmda_minority", "low")]
+    low = r[("list", "hmda_minority", "at_or_below_median")]
     assert low.hmda_year == 2023
     assert low.active_loans == 4
-    assert ("list", "hmda_minority", "high") not in r
+    assert ("list", "hmda_minority", "above_median") not in r
 
 
 def test_a_year_after_the_release_year_minus_one_is_never_used():
     snaps, outs, w, bands = gold()
     later = pd.DataFrame(
-        {"msa": ["11111"], "hmda_year": [2025], "minority_band": ["middle"], "age62_band": ["middle"]}
+        {"msa": ["11111"], "hmda_year": [2025], "minority_share": [0.5], "age62_share": [0.5]}
     )
     r = rows(fr.build_fairness_report(NOW, snaps, outs, w, pd.concat([bands, later])))
-    assert r[("list", "hmda_minority", "high")].hmda_year == 2024
-    assert ("list", "hmda_minority", "middle") not in r
+    assert r[("list", "hmda_minority", "above_median")].hmda_year == 2024  # 2025's row is never used
 
 
 def test_no_hmda_year_at_all_is_refused():

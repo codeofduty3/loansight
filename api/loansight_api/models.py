@@ -336,6 +336,25 @@ class FairnessRow(BaseModel):
     outcome_status: OutcomeStatus
 
 
+class MetroDenialRow(BaseModel):
+    hmda_year: int
+    msa: str
+    applications: int
+    denials: int
+    denial_rate: float
+    minority: int
+    minority_denials: int
+    minority_denial_rate: float | None
+    age62: int
+    age62_denials: int
+    age62_denial_rate: float | None
+
+
+class MetroDenialsReport(BaseModel):
+    release: str
+    rows: list[MetroDenialRow]
+
+
 class FairnessReport(BaseModel):
     release: str
     hmda_year: int | None = None

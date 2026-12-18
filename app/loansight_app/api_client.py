@@ -136,6 +136,9 @@ class LoanSightClient:
     def fairness(self, release: str | None = None, group_type: str = "hmda_minority") -> dict:
         return self.get("/fairness", release=release, group_type=group_type)
 
+    def fairness_metros(self, release: str | None = None) -> dict:
+        return self.get("/fairness/metros", release=release)
+
     def model_registry(self) -> list[dict]:
         return self.get("/model/registry")
 

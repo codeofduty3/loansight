@@ -43,6 +43,7 @@ from loansight_api.models import (
     FromStatus,
     Health,
     LoanDetail,
+    MetroDenialsReport,
     ModelVersion,
     Movement,
     PortfolioSummary,
@@ -58,7 +59,7 @@ from loansight_api.models import (
 )
 from loansight_api.queue_results import read_queue_results
 from loansight_api.releases import read_registry
-from loansight_api.reports import read_fairness, read_portfolio
+from loansight_api.reports import read_fairness, read_metro_denials, read_portfolio
 from loansight_api.reviews import ReviewStore, queued, read_queue, read_reviews, reviewable, reviews_csv
 from loansight_api.security import require_api_key
 from loansight_api.serving import ServingRelease, ServingState
@@ -472,6 +473,19 @@ def create_app(agents_llm: LLMClient | None = None, **serving_options) -> FastAP
         group_type: Literal["state", "hmda_minority", "hmda_age62"] = "hmda_minority",
     ) -> FairnessReport:
         return read_fairness(live.cursor(), release, live.pointer.live_release, group_type)
+
+    @protected.get(
+        "/fairness/metros",
+        tags=["Portfolio and fairness"],
+        operation_id="fairnessMetros",
+        response_model=MetroDenialsReport,
+        responses={**RELEASE_NOT_FOUND, **SERVING_UNAVAILABLE},
+    )
+    def fairness_metros(
+        live: Annotated[ServingRelease, Depends(get_live)],
+        release: Annotated[str, Depends(get_release)],
+    ) -> MetroDenialsReport:
+        return read_metro_denials(live.cursor(), release)
 
     @protected.post(
         "/serving/reload",
