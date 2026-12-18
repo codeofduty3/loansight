@@ -39,6 +39,42 @@ sources:
       - id: B5-2-02
         path: /sel/b5-2-02/manufactured-housing-loan-eligibility
         topics: [property_type]
+      - id: B2-1.5-01
+        path: /sel/b2-1.5-01/loan-limits
+        topics: [loan_limit]
+      - id: B2-2-01
+        path: /sel/b2-2-01/general-borrower-eligibility-requirements
+        topics: [borrower]
+      - id: B2-2-04
+        path: /sel/b2-2-04/guarantors-co-signers-or-non-occupant-borrowers-subject-transaction
+        topics: [borrower]
+      - id: B2-1.2-02
+        path: /sel/b2-1.2-02/combined-loan-value-cltv-ratios
+        topics: [ltv]
+      - id: B2-1.4-02
+        path: /sel/b2-1.4-02/adjustable-rate-mortgages-arms
+        topics: [orig_interest_rate, rate_change]
+      - id: B2-1.4-04
+        path: /sel/b2-1.4-04/temporary-interest-rate-buydowns
+        topics: [orig_interest_rate]
+      - id: B2-1.5-02
+        path: /sel/b2-1.5-02/loan-eligibility
+        topics: [orig_loan_term, loan_age]
+      - id: B3-5.3-02
+        path: /sel/b3-5.3-02/payment-history
+        topics: [delinquency]
+      - id: B3-5.3-07
+        path: /sel/b3-5.3-07/significant-derogatory-credit-events-waiting-periods-and-re-establishing-credit
+        topics: [delinquency]
+      - id: B5-1-01
+        path: /sel/b5-1-01/high-balance-mortgage-loan-eligibility-and-underwriting
+        topics: [loan_limit]
+      - id: B7-1-03
+        path: /sel/b7-1-03/lender-purchased-mortgage-insurance
+        topics: [mortgage_insurance]
+      - id: B7-1-04
+        path: /sel/b7-1-04/financed-borrower-purchased-mortgage-insurance
+        topics: [mortgage_insurance]
   - doc: Servicing Guide
     base_url: https://servicing-guide.fanniemae.com
     sections:
@@ -66,6 +102,18 @@ sources:
       - id: D2-3.2-06
         path: /svc/d2-3.2-06/fannie-mae-flex-modification
         topics: [workout]
+      - id: C-2.1-02
+        path: /svc/c-2.1-02/notifying-borrower-regarding-interest-rate-andor-payment-changes
+        topics: [rate_change]
+      - id: D2-3.2-05
+        path: /svc/d2-3.2-05/disaster-payment-deferral
+        topics: [forbearance]
+      - id: B-8.1-01
+        path: /svc/b-8.1-01/conventional-mortgage-insurance-servicer-responsibilities
+        topics: [mortgage_insurance]
+      - id: B-8.1-04
+        path: /svc/b-8.1-04/termination-conventional-mortgage-insurance
+        topics: [mortgage_insurance]
   # Single-Family Loan Performance Dataset and CRT Glossary and File Layout (11/9/2026 edition), one chunk per
   # field. Its site blocks scripts, so the PDF is saved by hand as rag/raw/<file> and isn't committed; citations
   # link to `url` and the field's page. topics: field position -> topics; fields not listed have none.
