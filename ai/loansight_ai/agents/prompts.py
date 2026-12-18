@@ -241,9 +241,7 @@ RULES
    months"), never as a raw field name or "0 months ago". When the loan has drivers, also explain each in
    plain English: what the value is, whether it raises or lowers the probability, and the value's place
    among typical loans only if the input gives it. When its tier is ordered by the model (order_source
-   'model'), say its place in the tier comes from that probability, and give the probability. Add guidance
-   context from passages only when relevant, and put the passage ids you used in citation_ids. Never cite
-   an id that is not in the input.
+   'model'), say its place in the tier comes from that probability, and give the probability.
 3. This is analytics, not a credit decision: never say approve, deny, decline, creditworthy, or
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
@@ -262,6 +260,11 @@ RULES
    contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver. The typical
    values describe the loans on the list at this release: never call them thresholds, limits or guideline
    values. A driver with a null typical gets its value and odds change only.
+6. Cite guidance wherever a passage is relevant, not only for the tier. Passages on the payment rules and
+   payment record behind the tier go in the "tier" item. A passage on a driver (for example credit score,
+   DTI, LTV, loan age, interest rate or mortgage insurance) goes in that driver's item, when it bears on that
+   driver's value. Put every passage id you used in citation_ids, and never cite an id that is not in the
+   input. Leave citation_ids empty only when no passage bears on that item.
 
 
 Return {"narrative": "<3-5 sentences>", "driver_explanations": [{"feature": "...", "explanation": "...",
