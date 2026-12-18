@@ -13,7 +13,6 @@
 | **API** | Production: `https://api.98-91-144-139.sslip.io` · Staging: [staging-api.98-91-144-139.sslip.io/docs](https://staging-api.98-91-144-139.sslip.io/docs) · requests need an API key ([Secrets](docs/operations.md#secrets)) |
 | **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · staging: [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) |
 | **Codelab** | **[loansight-codelab.vercel.app](https://loansight-codelab.vercel.app)** · [Codelab source](docs/codelab.md) · staging: [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) |
-| **Proof of concept (5.8)** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [Section 5.8](#58-proof-of-concept-data-prototyping) · [notebooks 01–09](research/notebooks/README.md) · [scripts and outputs](research/data-prototyping/README.md) |
 | **Ask the repo** | Open an issue and comment `/ask <your question>` (or add the `agent:ask` label) to ask about this repository. A read-only [GitHub Agentic Workflow](.github/workflows/ask-repo.md) answers in one comment, citing the files it used. |
 | **Video (≤ 10 min)** | [Watch the final video](https://youtu.be/m_1ac87zWM8) |
 | **Proposal** | Frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag |
