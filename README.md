@@ -9,13 +9,11 @@
 | **Team** | Julio Sepulveda · Kahan · Dany |
 | **Final delivery** | December 18, 2026 |
 | **Full report** | This page summarizes each section. The full detail is in **[`docs/report/`](docs/report/README.md)**, one page per section, and the as-built reference is in **[`docs/`](docs/README.md)** (architecture, data, model, agents, evaluation, operations). |
-| **App** | **Production: [app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io)** · Staging: [staging-app.98-91-144-139.sslip.io](https://staging-app.98-91-144-139.sslip.io), rebuilt on every merge to `staging`. No password: each reviewer picks their name at a sign-in step ([Environments](docs/operations.md#environments)) |
-| **API** | Production: `https://api.98-91-144-139.sslip.io` · Staging: [staging-api.98-91-144-139.sslip.io/docs](https://staging-api.98-91-144-139.sslip.io/docs) · requests need an API key ([Secrets](docs/operations.md#secrets)) |
-| **API spec** | [loansight-api-docs.vercel.app](https://loansight-api-docs.vercel.app) · [`docs/api/openapi.yaml`](docs/api/openapi.yaml) · staging: [loansight-api-docs-staging.vercel.app](https://loansight-api-docs-staging.vercel.app) |
-| **Codelab** | **[loansight-codelab.vercel.app](https://loansight-codelab.vercel.app)** · [Codelab source](docs/codelab.md) · staging: [loansight-codelab-staging.vercel.app](https://loansight-codelab-staging.vercel.app) |
-| **Proof of concept (5.8)** | [loansight-poc.streamlit.app](https://loansight-poc.streamlit.app) · [Section 5.8](#58-proof-of-concept-data-prototyping) · [notebooks 01–09](research/notebooks/README.md) · [scripts and outputs](research/data-prototyping/README.md) |
+| **App** | **[app.98-91-144-139.sslip.io](https://app.98-91-144-139.sslip.io)** · No password: each reviewer picks their name at a sign-in step ([Environments](docs/operations.md#environments)) |
+| **API** | **[api.98-91-144-139.sslip.io/docs](https://api.98-91-144-139.sslip.io/docs)** · requests need an API key ([Secrets](docs/operations.md#secrets)) |
+| **Codelab** | **[loansight-codelab-2.vercel.app](https://loansight-codelab-2.vercel.app)** · [Codelab source](docs/codelab.md) |
 | **Ask the repo** | Open an issue and comment `/ask <your question>` (or add the `agent:ask` label) to ask about this repository. A read-only [GitHub Agentic Workflow](.github/workflows/ask-repo.md) answers in one comment, citing the files it used. |
-| **Video (≤ 10 min)** | _The final video link will be added here once it is uploaded._ |
+| **Video (≤ 10 min)** | [Watch the final video](https://youtu.be/m_1ac87zWM8) |
 | **Proposal** | Frozen at the [`proposal-submission`](https://github.com/codeofduty3/loansight/tree/proposal-submission) tag |
 
 ---
