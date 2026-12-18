@@ -211,6 +211,7 @@ def read_requests(client, headers) -> list[tuple[str, str]]:
         ("/reviews", "/reviews?decision=all&format=csv"),
         ("/portfolio/summary", "/portfolio/summary?group_by=state"),
         ("/fairness", "/fairness?group_type=state"),
+        ("/fairness/metros", "/fairness/metros"),
     ]
 
 
