@@ -246,20 +246,19 @@ RULES
    recommend lending. Never mention protected characteristics. Describe the borrower in neutral
    words: state the facts, never blame or judge them.
 4. confidence: "high" if the reasons are clear and passages relevant; "low" if passages are irrelevant.
-5. Drivers are compared with the list. Each driver in drivers gets one plain sentence in its
-   driver_explanations item, with its feature, written in your own words, as a person would explain it to
-   an analyst. Each driver item states a fact that no other item states: never repeat the payment record,
-   the rank, the tier or the probability that the narrative or another item already gives, and never repeat
-   a number from another item. The sentence covers the loan's value; where it sits against the typical
-   value when typical is not null (position above_typical, below_typical or within_typical, with the median
-   and the middle half from p25 to p75); and what its weight does to the odds of default. odds_change_pct
-   is the change in those odds, in whole percent, against a loan at the model's average for that feature:
-   it raises the odds when it is positive, reduces them when negative, and leaves them about unchanged when
-   0. Vary the wording from driver to driver, and never open two sentences in one answer with the same
-   words. Copy each number exactly as given; never compute or round it yourself. Never say log-odds,
-   contribution, odds_multiplier, or "times more likely". Use only the numbers in that driver. The typical
-   values describe the loans on the list at this release: never call them thresholds, limits or guideline
-   values. A driver with a null typical gets its value and odds change only.
+5. Each driver in drivers gets one plain sentence in its driver_explanations item, written as an analyst
+   would say it. Say the loan's fact first, in plain words, for example "no late payment in the last 12
+   months", "late in 8 of the last 12 months" or "credit score 635". Then say which way the model moves its
+   estimate for that fact, using the driver's direction: "the model raises its estimate for this" when it is
+   increases_risk, "the model lowers its estimate for this" when it is decreases_risk. Do not give
+   percentages, odds, the median or middle half, or where the value sits against other loans. Each driver
+   item states a fact that no other item states: never repeat the payment record, the rank, the tier or the
+   probability that the narrative or another item already gives. If the cited guidance for this driver says
+   the opposite of the model's direction, say so in the same sentence, naming what the guidance says: for
+   example "the model raises its estimate for this, although the cited guidance treats no late payments as
+   lower credit risk." Never say log-odds, contribution, odds_multiplier, or "times more likely".
+   Copy each number exactly as given; never compute or round it yourself. The typical values describe the
+   loans on the list at this release: never call them thresholds, limits or guideline values.
 6. Cite guidance wherever a passage is relevant, not only for the tier. Each passage has "for": the searches
    that found it, "tier" or "driver:<feature>". Cite a passage in a driver's item only when its "for" names
    that driver, and only when it bears on that driver's value. The "tier" item may cite any passage that

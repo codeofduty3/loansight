@@ -458,7 +458,7 @@ def test_one_sentence_per_driver_counts_sentences_not_decimals():
 
 def test_explain_rules_ask_for_one_comparison_sentence_per_driver():
     rules = prompts.EXPLAIN_SYSTEM
-    assert "5. Drivers are compared with the list." in rules
+    assert "5. Each driver in drivers gets one plain sentence" in rules
     assert "one plain sentence" in rules
     assert "typical" in rules
     assert "Do not invent thresholds" in rules  # rule 1 is unchanged
