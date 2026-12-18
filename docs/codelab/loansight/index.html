@@ -340,6 +340,72 @@
 
       </google-codelab-step>
     
+      <google-codelab-step label="Architecture: serving file" duration="3">
+        <p>The serving file is the one database the API and the app read. <code>export_serving</code> writes it at the end of each release run, one file per release, and the API downloads it each release. It is a read-only DuckDB file in S3, at <code>serving/{release}/loansight.duckdb</code>, and the first real one came from the backfill: 1.52 GB, 18 releases, from March 2022 to June 2026.</p>
+<table>
+<tr><td colspan="1" rowspan="1"><p>Table</p>
+</td><td colspan="1" rowspan="1"><p>One row per</p>
+</td><td colspan="1" rowspan="1"><p>What the app uses it for</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>watchlist</code></p>
+</td><td colspan="1" rowspan="1"><p>payment-trouble loan × release</p>
+</td><td colspan="1" rowspan="1"><p>The payment-trouble list and each tier&#39;s review queue</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>list_movement</code></p>
+</td><td colspan="1" rowspan="1"><p>release × status at the previous release × status now</p>
+</td><td colspan="1" rowspan="1"><p>The movement table on the payment-trouble page</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>loan_flags</code></p>
+</td><td colspan="1" rowspan="1"><p>payment-trouble loan × release</p>
+</td><td colspan="1" rowspan="1"><p>Why a loan is flagged</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>listed_loans</code></p>
+</td><td colspan="1" rowspan="1"><p>payment-trouble loan × release</p>
+</td><td colspan="1" rowspan="1"><p>Loan detail, and the base for the queue results</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>queue_results</code></p>
+</td><td colspan="1" rowspan="1"><p>release × tier</p>
+</td><td colspan="1" rowspan="1"><p>The queue results on the Releases and model page</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>typical_values</code></p>
+</td><td colspan="1" rowspan="1"><p>release × numeric driver</p>
+</td><td colspan="1" rowspan="1"><p>The Risk Explainer&#39;s typical range for each driver</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>loan_history</code></p>
+</td><td colspan="1" rowspan="1"><p>loan × month</p>
+</td><td colspan="1" rowspan="1"><p>The 36-month payment chart</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>loan_index</code></p>
+</td><td colspan="1" rowspan="1"><p>loan (every loan acquired from 2019 Q1)</p>
+</td><td colspan="1" rowspan="1"><p>Finding a loan, and the confirmed-loans page</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>portfolio_summary</code></p>
+</td><td colspan="1" rowspan="1"><p>release × acquisition year × state × metro × servicer</p>
+</td><td colspan="1" rowspan="1"><p>The Portfolio dashboard</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>fairness_report</code></p>
+</td><td colspan="1" rowspan="1"><p>release × scope × group</p>
+</td><td colspan="1" rowspan="1"><p>The Fairness page</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>model_registry</code></p>
+</td><td colspan="1" rowspan="1"><p>retrain</p>
+</td><td colspan="1" rowspan="1"><p>The Releases and model page</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>design_check</code></p>
+</td><td colspan="1" rowspan="1"><p>population × model × replayed release × tier</p>
+</td><td colspan="1" rowspan="1"><p>The rule-0 card on the Releases and model page</p>
+</td></tr>
+<tr><td colspan="1" rowspan="1"><p><code>code_labels</code></p>
+</td><td colspan="1" rowspan="1"><p>field × code</p>
+</td><td colspan="1" rowspan="1"><p>Text for every code</p>
+</td></tr>
+</table>
+<p>Six tables are copied from gold as they are. The others are built for the file: <code>queue_results</code>, <code>typical_values</code> and <code>code_labels</code> are computed at export, and <code>listed_loans</code>, <code>loan_history</code>, <code>portfolio_summary</code> and <code>loan_index</code> are built from gold or silver. The pointers <code>serving/staging.json</code> and <code>serving/production.json</code> say which release each environment serves; promotion moves the production pointer. Review decisions and the LLM logs are not in the file: they live in SQLite on the API instance, which the agents cannot read.</p>
+<p>Every column and type is in <a href="https://github.com/codeofduty3/loansight/blob/main/docs/data.md#serving-file" target="_blank"><code>docs/data.md</code></a>.</p>
+
+
+      </google-codelab-step>
+    
       <google-codelab-step label="Architecture: default label and the list" duration="3">
         <ul>
 <li><strong>Default:</strong> 90+ days delinquent (field 40 ≥ 3) outside forbearance (field 102 ≠ F), or a default zero-balance code (02, 03, 09, 15).</li>

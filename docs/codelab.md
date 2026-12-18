@@ -211,6 +211,31 @@ Every column of every table is listed in [`docs/data.md`](https://github.com/cod
 
 Each release has a manifest with every file's size, checksum, row count and check results.
 
+## Architecture: serving file
+Duration: 3:00
+
+The serving file is the one database the API and the app read. `export_serving` writes it at the end of each release run, one file per release, and the API downloads it each release. It is a read-only DuckDB file in S3, at `serving/{release}/loansight.duckdb`, and the first real one came from the backfill: 1.52 GB, 18 releases, from March 2022 to June 2026.
+
+| Table | One row per | What the app uses it for |
+|---|---|---|
+| `watchlist` | payment-trouble loan × release | The payment-trouble list and each tier's review queue |
+| `list_movement` | release × status at the previous release × status now | The movement table on the payment-trouble page |
+| `loan_flags` | payment-trouble loan × release | Why a loan is flagged |
+| `listed_loans` | payment-trouble loan × release | Loan detail, and the base for the queue results |
+| `queue_results` | release × tier | The queue results on the Releases and model page |
+| `typical_values` | release × numeric driver | The Risk Explainer's typical range for each driver |
+| `loan_history` | loan × month | The 36-month payment chart |
+| `loan_index` | loan (every loan acquired from 2019 Q1) | Finding a loan, and the confirmed-loans page |
+| `portfolio_summary` | release × acquisition year × state × metro × servicer | The Portfolio dashboard |
+| `fairness_report` | release × scope × group | The Fairness page |
+| `model_registry` | retrain | The Releases and model page |
+| `design_check` | population × model × replayed release × tier | The rule-0 card on the Releases and model page |
+| `code_labels` | field × code | Text for every code |
+
+Six tables are copied from gold as they are. The others are built for the file: `queue_results`, `typical_values` and `code_labels` are computed at export, and `listed_loans`, `loan_history`, `portfolio_summary` and `loan_index` are built from gold or silver. The pointers `serving/staging.json` and `serving/production.json` say which release each environment serves; promotion moves the production pointer. Review decisions and the LLM logs are not in the file: they live in SQLite on the API instance, which the agents cannot read.
+
+Every column and type is in [`docs/data.md`](https://github.com/codeofduty3/loansight/blob/main/docs/data.md#serving-file).
+
 ## Architecture: default label and the list
 Duration: 3:00
 
